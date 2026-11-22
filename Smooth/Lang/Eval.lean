@@ -38,6 +38,7 @@ namespace Smooth.Lang
 open Smooth
 open FloatLib.Numerics.Interval
 open MeasureTheory
+open scoped ContDiff
 
 /-! ### 1. Evaluation Configuration -/
 
@@ -45,6 +46,7 @@ open MeasureTheory
 structure EvalConfig where
   prec : Nat := 24
   quadDepth : Nat := 4
+  quadOrder : Nat := 4
   optSteps : Nat := 32
   rootSteps : Nat := 32
   gaussOrder : Nat := 4
@@ -182,6 +184,340 @@ theorem soundAt_liftPrefix {p : Nat} (ext s : Shape) {c : Carrier s}
         simp only [hsm', Bool.false_eq_true, ↓reduceIte]
         refine ⟨by simpa [Jet.get_ofFn, DomPoint.dropPrefix] using ihc,
           fun h => by simp [Jet.smooth_ofFn] at h⟩
+
+private theorem isFullySmooth_iff {d : Nat} {ds : Shape} (j : Carrier (d :: ds)) :
+    Carrier.isFullySmooth (d :: ds) j = true ↔
+      j.smooth = true ∧ ∀ k : Fin (d + 1), Carrier.isFullySmooth ds (j.get k) = true := by
+  simp only [Carrier.isFullySmooth, Bool.and_eq_true, allUpTo_eq_true]
+  constructor
+  · rintro ⟨hsm, hsub⟩
+    exact ⟨hsm, fun k => by simpa [k.2] using hsub k.1 k.2⟩
+  · rintro ⟨hsm, hsub⟩
+    exact ⟨hsm, fun k hk => by simpa [hk] using hsub ⟨k, hk⟩⟩
+
+private theorem isFullySmooth_lift {d : Nat} {s : Shape} {c : Carrier s}
+    (h : Carrier.isFullySmooth (d :: s) (Carrier.lift d c) = true) :
+    Carrier.isFullySmooth s c = true := by
+  have h0 := ((isFullySmooth_iff _).1 h).2 ⟨0, Nat.zero_lt_succ d⟩
+  simpa [Carrier.lift, Jet.get_ofFn] using h0
+
+private theorem isFullySmooth_liftPrefix (ext s : Shape) (c : Carrier s)
+    (h : Carrier.isFullySmooth (ext ++ s) (Carrier.liftPrefix ext s c) = true) :
+    Carrier.isFullySmooth s c = true := by
+  induction ext with
+  | nil => exact h
+  | cons d ds ih =>
+      unfold Carrier.liftPrefix at h
+      dsimp only at h
+      by_cases hsm : Carrier.isSmooth (ds ++ s) (Carrier.liftPrefix ds s c) = true
+      · simp only [hsm, ↓reduceIte] at h
+        exact ih (isFullySmooth_lift h)
+      · have hsm' : Carrier.isSmooth (ds ++ s) (Carrier.liftPrefix ds s c) = false :=
+          Bool.eq_false_iff.mpr hsm
+        simp only [hsm', Bool.false_eq_true, ↓reduceIte] at h
+        have hs0 := Carrier.isSmooth_of_isFullySmooth h
+        simp [Carrier.isSmooth, Jet.smooth_ofFn] at hs0
+
+private theorem isFullySmooth_nonsmoothValue (d : Nat) (ds : Shape) (I : SInterval) :
+    Carrier.isFullySmooth (d :: ds) (Smooth.Optimize.nonsmoothValue (d :: ds) I) = false := by
+  simp [Carrier.isFullySmooth, Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn]
+
+private theorem isFullySmooth_neg {s : Shape} {a : Carrier s}
+    (h : Carrier.isFullySmooth s (Carrier.neg s a) = true) :
+    Carrier.isFullySmooth s a = true := by
+  induction s with
+  | nil => rfl
+  | cons d ds ih =>
+      obtain ⟨hsm, hsub⟩ := (isFullySmooth_iff _).1 h
+      simp only [Carrier.neg, Jet.smooth_ofFn, Jet.get_ofFn] at hsm hsub
+      exact (isFullySmooth_iff _).2 ⟨hsm, fun k => ih (hsub k)⟩
+
+private theorem isFullySmooth_add {s : Shape} {a b : Carrier s}
+    (h : Carrier.isFullySmooth s (Carrier.add s a b) = true) :
+    Carrier.isFullySmooth s a = true ∧ Carrier.isFullySmooth s b = true := by
+  induction s with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons d ds ih =>
+      obtain ⟨hsm, hsub⟩ := (isFullySmooth_iff _).1 h
+      simp only [Carrier.add, Jet.smooth_ofFn, Bool.and_eq_true, Jet.get_ofFn] at hsm hsub
+      exact ⟨(isFullySmooth_iff _).2 ⟨hsm.1, fun k => (ih (hsub k)).1⟩,
+             (isFullySmooth_iff _).2 ⟨hsm.2, fun k => (ih (hsub k)).2⟩⟩
+
+private theorem isFullySmooth_sub {s : Shape} {a b : Carrier s}
+    (h : Carrier.isFullySmooth s (Carrier.sub s a b) = true) :
+    Carrier.isFullySmooth s a = true ∧ Carrier.isFullySmooth s b = true := by
+  induction s with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons d ds ih =>
+      obtain ⟨hsm, hsub⟩ := (isFullySmooth_iff _).1 h
+      simp only [Carrier.sub, Jet.smooth_ofFn, Bool.and_eq_true, Jet.get_ofFn] at hsm hsub
+      exact ⟨(isFullySmooth_iff _).2 ⟨hsm.1, fun k => (ih (hsub k)).1⟩,
+             (isFullySmooth_iff _).2 ⟨hsm.2, fun k => (ih (hsub k)).2⟩⟩
+
+private theorem isFullySmooth_max_cases {d : Nat} {ds : Shape} {a b : Carrier (d :: ds)}
+    (h : Carrier.isFullySmooth (d :: ds) (Carrier.max (d :: ds) a b) = true) :
+    (a.smooth = true ∧ b.smooth = true ∧
+      (SInterval.sub (Carrier.valInterval (d :: ds) a) (Carrier.valInterval (d :: ds) b)).isPos = true ∧
+      Carrier.isFullySmooth (d :: ds) a = true) ∨
+    (a.smooth = true ∧ b.smooth = true ∧
+      (SInterval.sub (Carrier.valInterval (d :: ds) b) (Carrier.valInterval (d :: ds) a)).isPos = true ∧
+      Carrier.isFullySmooth (d :: ds) b = true) := by
+  unfold Carrier.max at h
+  dsimp only at h
+  by_cases h1 : (a.smooth && b.smooth &&
+      (SInterval.sub (Carrier.valInterval (d :: ds) a) (Carrier.valInterval (d :: ds) b)).isPos) = true
+  · simp only [h1, ↓reduceIte] at h
+    simp only [Bool.and_eq_true] at h1
+    exact Or.inl ⟨h1.1.1, h1.1.2, h1.2, h⟩
+  · simp only [h1, Bool.false_eq_true, ↓reduceIte] at h
+    by_cases h2 : (a.smooth && b.smooth &&
+        (SInterval.sub (Carrier.valInterval (d :: ds) b) (Carrier.valInterval (d :: ds) a)).isPos) = true
+    · simp only [h2, ↓reduceIte] at h
+      simp only [Bool.and_eq_true] at h2
+      exact Or.inr ⟨h2.1.1, h2.1.2, h2.2, h⟩
+    · simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
+      have hsm := Carrier.isSmooth_of_isFullySmooth h
+      simp [Carrier.isSmooth, Jet.smooth_ofFn] at hsm
+
+private theorem isFullySmooth_min_cases {d : Nat} {ds : Shape} {a b : Carrier (d :: ds)}
+    (h : Carrier.isFullySmooth (d :: ds) (Carrier.min (d :: ds) a b) = true) :
+    (a.smooth = true ∧ b.smooth = true ∧
+      (SInterval.sub (Carrier.valInterval (d :: ds) b) (Carrier.valInterval (d :: ds) a)).isPos = true ∧
+      Carrier.isFullySmooth (d :: ds) a = true) ∨
+    (a.smooth = true ∧ b.smooth = true ∧
+      (SInterval.sub (Carrier.valInterval (d :: ds) a) (Carrier.valInterval (d :: ds) b)).isPos = true ∧
+      Carrier.isFullySmooth (d :: ds) b = true) := by
+  unfold Carrier.min at h
+  dsimp only at h
+  by_cases h1 : (a.smooth && b.smooth &&
+      (SInterval.sub (Carrier.valInterval (d :: ds) b) (Carrier.valInterval (d :: ds) a)).isPos) = true
+  · simp only [h1, ↓reduceIte] at h
+    simp only [Bool.and_eq_true] at h1
+    exact Or.inl ⟨h1.1.1, h1.1.2, h1.2, h⟩
+  · simp only [h1, Bool.false_eq_true, ↓reduceIte] at h
+    by_cases h2 : (a.smooth && b.smooth &&
+        (SInterval.sub (Carrier.valInterval (d :: ds) a) (Carrier.valInterval (d :: ds) b)).isPos) = true
+    · simp only [h2, ↓reduceIte] at h
+      simp only [Bool.and_eq_true] at h2
+      exact Or.inr ⟨h2.1.1, h2.1.2, h2.2, h⟩
+    · simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
+      have hsm := Carrier.isSmooth_of_isFullySmooth h
+      simp [Carrier.isSmooth, Jet.smooth_ofFn] at hsm
+
+private theorem isFullySmooth_abs_cases {d : Nat} {ds : Shape} {a : Carrier (d :: ds)}
+    (h : Carrier.isFullySmooth (d :: ds) (Carrier.abs (d :: ds) a) = true) :
+    ((Carrier.valInterval (d :: ds) a).isPos = true ∨
+     (Carrier.valInterval (d :: ds) a).isNeg = true) ∧
+      Carrier.isFullySmooth (d :: ds) a = true := by
+  unfold Carrier.abs at h
+  dsimp only at h
+  by_cases h1 : (a.smooth && (Carrier.valInterval (d :: ds) a).isPos) = true
+  · simp only [h1, ↓reduceIte] at h
+    simp only [Bool.and_eq_true] at h1
+    exact ⟨Or.inl h1.2, h⟩
+  · simp only [h1, Bool.false_eq_true, ↓reduceIte] at h
+    by_cases h2 : (a.smooth && (Carrier.valInterval (d :: ds) a).isNeg) = true
+    · simp only [h2, ↓reduceIte] at h
+      simp only [Bool.and_eq_true] at h2
+      exact ⟨Or.inr h2.2, isFullySmooth_neg h⟩
+    · simp only [h2, Bool.false_eq_true, ↓reduceIte] at h
+      have hsm := Carrier.isSmooth_of_isFullySmooth h
+      simp [Carrier.isSmooth, Jet.smooth_ofFn] at hsm
+
+private theorem uniformPartition_ne_nil (p depth : Nat) :
+    Smooth.Integral.uniformPartition depth 0 (BinaryGrid.scale p) ≠ [] := by
+  have hpart := Smooth.Integral.isValidPartition_uniformPartition depth (BinaryGrid.scale_pos p).le
+  intro hemp
+  rw [hemp] at hpart
+  simp only [Smooth.Integral.isValidPartition, decide_eq_true_eq] at hpart
+  have hpos := BinaryGrid.scale_pos p
+  omega
+
+private theorem foldl_add_smooth_false_of_acc {d : Nat} {ds : Shape} {α : Type}
+    (step : α → Carrier (d :: ds)) (xs : List α) {acc : Carrier (d :: ds)}
+    (hacc : acc.smooth = false) :
+    (xs.foldl (fun a x => Carrier.add (d :: ds) a (step x)) acc).smooth = false := by
+  induction xs generalizing acc with
+  | nil => exact hacc
+  | cons _ _ ih =>
+      simp only [List.foldl_cons]
+      exact ih (by simp [Carrier.add, Jet.smooth_ofFn, hacc])
+
+private theorem sumRiemannCellsCarrier_smooth_false {p d : Nat} {ds : Shape}
+    {f : SInterval → Carrier (d :: ds)} {cells : List (Int × Int)} (hne : cells ≠ [])
+    (hns : ∀ c ∈ cells, (f ⟨.finite c.1, .finite c.2⟩).smooth = false) :
+    (Smooth.Integral.sumRiemannCellsCarrier p (d :: ds) f cells).smooth = false := by
+  cases cells with
+  | nil => exact absurd rfl hne
+  | cons c rest =>
+      simp only [Smooth.Integral.sumRiemannCellsCarrier, List.foldl_cons]
+      refine foldl_add_smooth_false_of_acc _ rest ?_
+      simp [Carrier.add, Smooth.Integral.riemannCellCarrier, Jet.smooth_ofFn, hns c (by simp)]
+
+private theorem sumTaylorCellsCarrier_smooth_false {p n d : Nat} {ds : Shape}
+    {fMid : Int → Int → Carrier (n :: d :: ds)}
+    {fCell : Int → Int → Carrier ((n + 1) :: d :: ds)}
+    {cells : List (Int × Int)} (hne : cells ≠ [])
+    (hns : ∀ c ∈ cells,
+      (fMid c.1 c.2).smooth = false ∧
+      (fCell c.1 c.2).smooth = false ∧
+      ((fCell c.1 c.2).get ⟨0, Nat.zero_lt_succ (n + 1)⟩).smooth = false) :
+    (Smooth.Integral.sumTaylorCellsCarrier p n (d :: ds) fMid fCell cells).smooth = false := by
+  cases cells with
+  | nil => exact absurd rfl hne
+  | cons c rest =>
+      simp only [Smooth.Integral.sumTaylorCellsCarrier, List.foldl_cons]
+      refine foldl_add_smooth_false_of_acc _ rest ?_
+      obtain ⟨hmf, _, hc0f⟩ := hns c (by simp)
+      have hjf : (Smooth.Integral.jetAndSubJetsSmooth (fMid c.1 c.2) &&
+          Smooth.Integral.jetAndSubJetsSmooth (fCell c.1 c.2)) = false := by
+        simp [Smooth.Integral.jetAndSubJetsSmooth, hmf]
+      simp only [Carrier.add, Jet.smooth_ofFn, Smooth.Integral.taylorQuadCellCarrier, hjf,
+        Bool.false_eq_true, ↓reduceIte, hc0f, Smooth.Integral.nonsmoothCarrier, Bool.and_false]
+
+private theorem topologicalSpace_domPoint_eq (s : Shape) :
+    (Smooth.Integral.instNormedAddCommGroupDomPoint s).toUniformSpace.toTopologicalSpace =
+      instTopologicalSpaceDomPoint s := by
+  induction s with
+  | nil => rfl
+  | cons _ ds ih =>
+      change @instTopologicalSpaceProd ℝ (DomPoint ds) _
+        ((Smooth.Integral.instNormedAddCommGroupDomPoint ds).toUniformSpace.toTopologicalSpace) =
+        @instTopologicalSpaceProd ℝ (DomPoint ds) _ (instTopologicalSpaceDomPoint ds)
+      rw [ih]
+
+private theorem contDiff_dropPrefix (ext s : Shape) :
+    ContDiff ℝ ∞ (DomPoint.dropPrefix ext s) := by
+  induction ext with
+  | nil => exact contDiff_id
+  | cons _ _ ih => exact ih.comp contDiff_snd
+
+/-- Local `C^∞` smoothness of `f : DomPoint s → ℝ` on a neighborhood of `x₀`. -/
+def LocalContDiff (s : Shape) (x₀ : DomPoint s) (f : DomPoint s → ℝ) : Prop :=
+  ∃ U : Set (DomPoint s),
+    U ∈ @nhds (DomPoint s) (instTopologicalSpaceDomPoint s) x₀ ∧ ContDiffOn ℝ ∞ f U
+
+private theorem localContDiff_of_nil {x₀ : DomPoint []} (f : DomPoint [] → ℝ) :
+    LocalContDiff [] x₀ f := by
+  refine ⟨Set.univ, Filter.univ_mem, ?_⟩
+  have hconst : f = fun _ => f () := by funext ⟨⟩; rfl
+  rw [hconst]
+  exact contDiffOn_const
+
+private theorem localContDiff_const {s : Shape} {x₀ : DomPoint s} (c : ℝ) :
+    LocalContDiff s x₀ (fun _ => c) :=
+  ⟨Set.univ, Filter.univ_mem, contDiffOn_const⟩
+
+private noncomputable abbrev NormTop (s : Shape) : TopologicalSpace (DomPoint s) :=
+  (Smooth.Integral.instNormedAddCommGroupDomPoint s).toUniformSpace.toTopologicalSpace
+
+private theorem localContDiff_open {s : Shape} {x₀ : DomPoint s} {f : DomPoint s → ℝ}
+    (h : LocalContDiff s x₀ f) :
+    ∃ U : Set (DomPoint s), @IsOpen (DomPoint s) (NormTop s) U ∧ x₀ ∈ U ∧ ContDiffOn ℝ ∞ f U := by
+  rcases h with ⟨U, hU, hcd⟩
+  rw [← topologicalSpace_domPoint_eq s] at hU
+  obtain ⟨V, hVsub, hVopen, hxV⟩ := @mem_nhds_iff (DomPoint s) (NormTop s) x₀ U |>.mp hU
+  exact ⟨V, hVopen, hxV, hcd.mono hVsub⟩
+
+private theorem localContDiff_of_open {s : Shape} {x₀ : DomPoint s} {f : DomPoint s → ℝ}
+    {U : Set (DomPoint s)} (hopen : @IsOpen (DomPoint s) (NormTop s) U) (hx : x₀ ∈ U)
+    (hcd : ContDiffOn ℝ ∞ f U) :
+    LocalContDiff s x₀ f := by
+  refine ⟨U, ?_, hcd⟩
+  rw [← topologicalSpace_domPoint_eq s]
+  exact @IsOpen.mem_nhds (DomPoint s) (NormTop s) _ _ hopen hx
+
+private theorem localContDiff_congr {s : Shape} {x₀ : DomPoint s} {f g : DomPoint s → ℝ}
+    (hfg : f =ᶠ[@nhds (DomPoint s) (instTopologicalSpaceDomPoint s) x₀] g)
+    (hg : LocalContDiff s x₀ g) : LocalContDiff s x₀ f := by
+  obtain ⟨U₁, hU₁open, hxU₁, hcd₁⟩ := localContDiff_open hg
+  have hfg' : f =ᶠ[@nhds (DomPoint s) (NormTop s) x₀] g := by
+    unfold NormTop
+    rw [topologicalSpace_domPoint_eq s]
+    exact hfg
+  obtain ⟨U₂, hU₂sub, hU₂open, hxU₂⟩ :=
+    (@mem_nhds_iff (DomPoint s) (NormTop s) x₀ {y | f y = g y}).mp hfg'
+  have hU₁₂ : @IsOpen (DomPoint s) (NormTop s) (U₁ ∩ U₂) :=
+    @IsOpen.inter (DomPoint s) (NormTop s) _ _ hU₁open hU₂open
+  refine localContDiff_of_open hU₁₂ ⟨hxU₁, hxU₂⟩ ?_
+  exact (hcd₁.mono Set.inter_subset_left).congr fun y hy => hU₂sub hy.2
+
+private theorem localContDiff_dropPrefix (ext s : Shape) {x₀ : DomPoint (ext ++ s)}
+    {f : DomPoint s → ℝ} (h : LocalContDiff s (DomPoint.dropPrefix ext s x₀) f) :
+    LocalContDiff (ext ++ s) x₀ (fun y => f (DomPoint.dropPrefix ext s y)) := by
+  obtain ⟨U, hUopen, hxU, hcd⟩ := localContDiff_open h
+  have hcont_dp : @Continuous (DomPoint (ext ++ s)) (DomPoint s)
+      (NormTop (ext ++ s)) (NormTop s) (DomPoint.dropPrefix ext s) :=
+    (contDiff_dropPrefix ext s).continuous
+  have hpre : @IsOpen (DomPoint (ext ++ s)) (NormTop (ext ++ s))
+      (DomPoint.dropPrefix ext s ⁻¹' U) :=
+    @IsOpen.preimage _ _ (NormTop (ext ++ s)) (NormTop s) _ hcont_dp U hUopen
+  refine localContDiff_of_open hpre hxU ?_
+  exact hcd.comp (contDiff_dropPrefix ext s).contDiffOn (fun _ hy => hy)
+
+private theorem deriv_comp_const_add_eq (c t : ℝ) (h : ℝ → ℝ) :
+    deriv (fun τ => h (c + τ)) t = deriv h (c + t) := by
+  simpa [add_comm] using deriv_comp_add_const h c t
+
+private theorem iteratedDeriv_comp_const_add_eq (n : Nat) (c t : ℝ) (h : ℝ → ℝ) :
+    iteratedDeriv n (fun τ => h (c + τ)) t = iteratedDeriv n h (c + t) := by
+  induction n generalizing t h with
+  | zero => simp
+  | succ n ih =>
+      rw [iteratedDeriv_succ', iteratedDeriv_succ']
+      have heq : deriv (fun τ => h (c + τ)) = fun τ => deriv h (c + τ) := by
+        funext τ
+        exact deriv_comp_const_add_eq c τ h
+      rw [heq]
+      exact ih t (deriv h)
+
+private theorem localContDiff_iteratedDeriv_comp_add {n d : Nat} {ds : Shape}
+    {x₀ : DomPoint (d :: ds)} {g : DomPoint (d :: ds) → ℝ → ℝ} {f : DomPoint (d :: ds) → ℝ}
+    (h : LocalContDiff (n :: d :: ds) (0, x₀) (fun q => g q.2 (f q.2 + q.1))) :
+    LocalContDiff (d :: ds) x₀ (fun y => iteratedDeriv n (g y) (f y)) := by
+  obtain ⟨V, hVopen, h0x, hcdV⟩ := localContDiff_open h
+  have hprod_nhds : @nhds (DomPoint (n :: d :: ds)) (NormTop (n :: d :: ds)) (0, x₀) =
+      @nhds ℝ _ (0 : ℝ) ×ˢ @nhds (DomPoint (d :: ds)) (NormTop (d :: ds)) x₀ := by
+    change @nhds (ℝ × DomPoint (d :: ds))
+      (@instTopologicalSpaceProd ℝ (DomPoint (d :: ds)) _ (NormTop (d :: ds))) (0, x₀) = _
+    exact @nhds_prod_eq ℝ (DomPoint (d :: ds)) _ (NormTop (d :: ds)) 0 x₀
+  have hVmem : V ∈ @nhds ℝ _ (0 : ℝ) ×ˢ @nhds (DomPoint (d :: ds)) (NormTop (d :: ds)) x₀ := by
+    rw [← hprod_nhds]
+    exact @IsOpen.mem_nhds (DomPoint (n :: d :: ds)) (NormTop (n :: d :: ds)) _ _ hVopen h0x
+  obtain ⟨U_t', hUt', U_y', hUy', hsub'⟩ := Filter.mem_prod_iff.mp hVmem
+  obtain ⟨U_t, hUt_sub, hUt_open, h0⟩ := _root_.mem_nhds_iff.mp hUt'
+  obtain ⟨U_y, hUy_sub, hUy_open, hx₀⟩ :=
+    (@mem_nhds_iff (DomPoint (d :: ds)) (NormTop (d :: ds)) x₀ U_y').mp hUy'
+  have hcd_prod : ContDiffOn ℝ ∞
+      (Function.uncurry fun (y : DomPoint (d :: ds)) (t : ℝ) => g y (f y + t))
+      (U_y ×ˢ U_t) := by
+    refine hcdV.comp (contDiff_snd.prodMk contDiff_fst).contDiffOn ?_
+    rintro ⟨y, t⟩ ⟨hy, ht⟩
+    exact hsub' ⟨hUt_sub ht, hUy_sub hy⟩
+  have hiter : ∀ k : Nat, ContDiffOn ℝ ∞
+      (Function.uncurry fun (y : DomPoint (d :: ds)) (t : ℝ) =>
+        iteratedDeriv k (fun σ => g y (f y + σ)) t) (U_y ×ˢ U_t) := by
+    intro k
+    induction k with
+    | zero =>
+        refine hcd_prod.congr fun q _ => ?_
+        simp [iteratedDeriv_zero]
+    | succ k ihk =>
+        have hdf := ContDiffOn.fderiv_right (n := ∞)
+          (f := fun (y : DomPoint (d :: ds)) (t : ℝ) =>
+            iteratedDeriv k (fun σ => g y (f y + σ)) t) hUt_open ihk
+        have happ := hdf.continuousLinearMap_comp (ContinuousLinearMap.apply ℝ ℝ (1 : ℝ))
+        refine happ.congr fun q _ => ?_
+        dsimp only [Function.uncurry]
+        rw [iteratedDeriv_succ]
+        rfl
+  have hslice : ContDiffOn ℝ ∞
+      (fun y : DomPoint (d :: ds) => iteratedDeriv n (fun σ => g y (f y + σ)) 0) U_y := by
+    refine (hiter n).comp (contDiff_id.prodMk contDiff_const).contDiffOn ?_
+    intro y hy
+    exact ⟨hy, h0⟩
+  refine localContDiff_of_open hUy_open hx₀ (hslice.congr fun y _ => ?_)
+  exact ((iteratedDeriv_comp_const_add_eq n (f y) 0 (g y)).trans (by rw [add_zero])).symm
 
 /-- Variable jet `x(y) + t` at `t = 0` preserving nonsmoothness when `isSmooth s x = false`. -/
 def Carrier.varAt' (p d : Nat) (s : Shape) (x : Carrier s) : Carrier (d :: s) :=
@@ -512,8 +848,8 @@ def evalPoissonExpectation (cfg : EvalConfig) (s : Shape) (vlam : Carrier s)
     | _ => SInterval.realLine
   Smooth.Optimize.nonsmoothValue s res
 
-/-- Evaluate a unary real operation on `Carrier s`. -/
-def evalUnaryOp (cfg : EvalConfig) (s : Shape) : UnaryOp → Carrier s → Carrier s
+/-- Raw unary real operation evaluator on `Carrier s`. -/
+def evalUnaryOpRaw (cfg : EvalConfig) (s : Shape) : UnaryOp → Carrier s → Carrier s
   | .neg, a => Carrier.neg s a
   | .recip, a => Carrier.recip cfg.prec s a
   | .exp, a => Carrier.exp cfg.prec (SInterval.defaultTerms cfg.prec) s a
@@ -537,8 +873,17 @@ def evalUnaryOp (cfg : EvalConfig) (s : Shape) : UnaryOp → Carrier s → Carri
   | .gamma, a => Carrier.liftUnaryInterval (Smooth.Probability.gammaFn cfg.prec) s a
   | .logGamma, a => Carrier.liftUnaryInterval (Smooth.Probability.logGamma cfg.prec) s a
 
-/-- Evaluate a binary real operation on `Carrier s`. -/
-def evalBinaryOp (cfg : EvalConfig) (s : Shape) : BinaryOp → Carrier s → Carrier s → Carrier s
+/-- Evaluate a unary real operation on `Carrier s`, safely marking non-fully-smooth parametric
+    inputs (`s = d :: ds`) as non-smooth value enclosures. -/
+def evalUnaryOp (cfg : EvalConfig) : (s : Shape) → UnaryOp → Carrier s → Carrier s
+  | [], op, a => evalUnaryOpRaw cfg [] op a
+  | d :: ds, op, a =>
+      let res := evalUnaryOpRaw cfg (d :: ds) op a
+      if Carrier.isFullySmooth (d :: ds) a then res
+      else Smooth.Optimize.nonsmoothValue (d :: ds) (Carrier.valInterval (d :: ds) res)
+
+/-- Raw binary real operation evaluator on `Carrier s`. -/
+def evalBinaryOpRaw (cfg : EvalConfig) (s : Shape) : BinaryOp → Carrier s → Carrier s → Carrier s
   | .add, a, b => Carrier.add s a b
   | .sub, a, b => Carrier.sub s a b
   | .mul, a, b => Carrier.mul cfg.prec s a b
@@ -546,6 +891,77 @@ def evalBinaryOp (cfg : EvalConfig) (s : Shape) : BinaryOp → Carrier s → Car
   | .max, a, b => Carrier.max s a b
   | .min, a, b => Carrier.min s a b
   | .positivePow, a, b => Smooth.Probability.positivePow cfg.prec s a b
+
+/-- Evaluate a binary real operation on `Carrier s`, propagating full parametric smoothness cleanly. -/
+def evalBinaryOp (cfg : EvalConfig) : (s : Shape) → BinaryOp → Carrier s → Carrier s → Carrier s
+  | [], op, a, b => evalBinaryOpRaw cfg [] op a b
+  | d :: ds, .max, a, b => Carrier.max (d :: ds) a b
+  | d :: ds, .min, a, b => Carrier.min (d :: ds) a b
+  | d :: ds, op, a, b =>
+      let res := evalBinaryOpRaw cfg (d :: ds) op a b
+      if Carrier.isFullySmooth (d :: ds) a && Carrier.isFullySmooth (d :: ds) b then res
+      else Smooth.Optimize.nonsmoothValue (d :: ds) (Carrier.valInterval (d :: ds) res)
+
+/-- Evaluate natural power `a ^ n` on `Carrier s`. -/
+def evalPowNat (p : Nat) : (s : Shape) → Carrier s → Nat → Carrier s
+  | [], a, n => Carrier.pow p [] a n
+  | d :: ds, a, 0 => Carrier.pow p (d :: ds) a 0
+  | d :: ds, a, n + 1 =>
+      let res := Carrier.pow p (d :: ds) a (n + 1)
+      if Carrier.isFullySmooth (d :: ds) a then res
+      else Smooth.Optimize.nonsmoothValue (d :: ds) (Carrier.valInterval (d :: ds) res)
+
+/-- Evaluate `n`-th derivative `dⁿf/dxⁿ(vx)` on `Carrier s`. -/
+def evalDeriv (cfg : EvalConfig) : (s : Shape) → (n : Nat) →
+    ((ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)) → Carrier s → Carrier s
+  | [], n, vf, vx => Carrier.extractDeriv cfg.prec n (vf [n] (Carrier.varAt' cfg.prec n [] vx))
+  | d :: ds, n, vf, vx =>
+      let j := vf [n] (Carrier.varAt' cfg.prec n (d :: ds) vx)
+      let res := Carrier.extractDeriv cfg.prec n j
+      if Carrier.isFullySmooth (n :: d :: ds) j then res
+      else Smooth.Optimize.nonsmoothValue (d :: ds) (Carrier.valInterval (d :: ds) res)
+
+/-- Raw definite integral on `[0, 1]` dispatching between Riemann (`quadOrder = 0`) and
+    higher-order Taylor quadrature (`quadOrder > 0`). -/
+def evalIntegral01Raw (cfg : EvalConfig) (s : Shape)
+    (vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)) : Carrier s :=
+  match cfg.quadOrder with
+  | 0 =>
+      let fC := fun I => vf [] (Carrier.ofSInterval s I)
+      Smooth.Integral.integral01Carrier cfg.prec cfg.quadDepth s fC
+  | _ =>
+      let fMid a b := vf [cfg.quadOrder]
+        (Carrier.varBox cfg.prec cfg.quadOrder (Smooth.Integral.midInterval a b))
+      let fCell a b := vf [cfg.quadOrder + 1]
+        (Carrier.varBox cfg.prec (cfg.quadOrder + 1) ⟨.finite a, .finite b⟩)
+      Smooth.Integral.integral01TaylorCarrier cfg.prec cfg.quadOrder cfg.quadDepth s fMid fCell
+
+private theorem evalIntegral01Raw_zero {cfg : EvalConfig} {s : Shape}
+    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
+    (h : cfg.quadOrder = 0) :
+    evalIntegral01Raw cfg s vf =
+      Smooth.Integral.integral01Carrier cfg.prec cfg.quadDepth s
+        (fun I => vf [] (Carrier.ofSInterval s I)) := by
+  rcases cfg with ⟨prec, quadDepth, quadOrder, optSteps, rootSteps, gaussOrder, gaussRadius,
+    gaussDepth, poissonTerms, gammaRadius, gammaDepth⟩
+  simp only at h
+  subst h
+  rfl
+
+private theorem evalIntegral01Raw_succ {cfg : EvalConfig} {s : Shape}
+    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)} {m : Nat}
+    (h : cfg.quadOrder = m + 1) :
+    evalIntegral01Raw cfg s vf =
+      Smooth.Integral.integral01TaylorCarrier cfg.prec (m + 1) cfg.quadDepth s
+        (fun a b => vf [m + 1]
+          (Carrier.varBox cfg.prec (m + 1) (Smooth.Integral.midInterval a b)))
+        (fun a b => vf [m + 1 + 1]
+          (Carrier.varBox cfg.prec (m + 1 + 1) ⟨.finite a, .finite b⟩)) := by
+  rcases cfg with ⟨prec, quadDepth, quadOrder, optSteps, rootSteps, gaussOrder, gaussRadius,
+    gaussDepth, poissonTerms, gammaRadius, gammaDepth⟩
+  simp only at h
+  subst h
+  rfl
 
 /-- Complete computable presheaf evaluator for all 43 `Smooth.Lang.Term` constructors. -/
 def eval (cfg : EvalConfig) (s : Shape) :
@@ -576,7 +992,7 @@ def eval (cfg : EvalConfig) (s : Shape) :
       Nat.rec vz (fun k acc => (vstep [] (k : Int)) [] acc) n
   | _, _, .unaryOp op e, env => evalUnaryOp cfg s op (eval cfg s e env)
   | _, _, .binaryOp op a b, env => evalBinaryOp cfg s op (eval cfg s a env) (eval cfg s b env)
-  | _, _, .powNat n e, env => Carrier.pow cfg.prec s (eval cfg s e env) n
+  | _, _, .powNat n e, env => evalPowNat cfg.prec s (eval cfg s e env) n
   | _, _, .sboolLit b, _ =>
       if b then Carrier.one cfg.prec s else Carrier.neg s (Carrier.one cfg.prec s)
   | _, _, .ltReal a b, env => Carrier.sub s (eval cfg s b env) (eval cfg s a env)
@@ -584,18 +1000,11 @@ def eval (cfg : EvalConfig) (s : Shape) :
   | _, _, .sNot x, env => Carrier.neg s (eval cfg s x env)
   | _, _, .sAnd a b, env => Carrier.min s (eval cfg s a env) (eval cfg s b env)
   | _, _, .sOr a b, env => Carrier.max s (eval cfg s a env) (eval cfg s b env)
-  | _, _, .deriv f x, env =>
-      let vf := eval cfg s f env
-      let vx := eval cfg s x env
-      Carrier.extractDeriv cfg.prec 1 (vf [1] (Carrier.varAt' cfg.prec 1 s vx))
-  | _, _, .nthDeriv n f x, env =>
-      let vf := eval cfg s f env
-      let vx := eval cfg s x env
-      Carrier.extractDeriv cfg.prec n (vf [n] (Carrier.varAt' cfg.prec n s vx))
+  | _, _, .deriv f x, env => evalDeriv cfg s 1 (eval cfg s f env) (eval cfg s x env)
+  | _, _, .nthDeriv n f x, env => evalDeriv cfg s n (eval cfg s f env) (eval cfg s x env)
   | _, _, .integral01 f, env =>
       let vf := eval cfg s f env
-      let fC := fun I => vf [] (Carrier.ofSInterval s I)
-      let res := Smooth.Integral.integral01Carrier cfg.prec cfg.quadDepth s fC
+      let res := evalIntegral01Raw cfg s vf
       if Carrier.isFullySmooth s res then res
       else Smooth.Optimize.nonsmoothValue s (Carrier.valInterval s res)
   | _, _, .max01 f, env =>
@@ -654,12 +1063,20 @@ def eval (cfg : EvalConfig) (s : Shape) :
 
 /-! ### 5. Fundamental Logical Relation (`ValSound`, `EnvSound`) -/
 
+/-- Local `C^∞` smoothness guard attached to `d :: ds` real/sbool presheaf values. -/
+def ValSmooth : (s : Shape) → Carrier s → DomPoint s → (DomPoint s → ℝ) → Prop
+  | [], _, _, _ => True
+  | d :: ds, c, x₀, f =>
+      Carrier.isFullySmooth (d :: ds) c = true → LocalContDiff (d :: ds) x₀ f
+
 /-- Kripke logical relation linking computable `Val cfg s τ` with `DomPoint s → τ.denote`. -/
 def ValSound (cfg : EvalConfig) (p : Nat) :
     (s : Shape) → (τ : STy) → DomPoint s → Val cfg s τ → (DomPoint s → τ.denote) → Prop
   | _, .unit, _, _, _ => True
-  | s, .real, x₀, c, f => SoundAt p s c x₀ f
-  | s, .sbool, x₀, c, f => SoundAt p s c x₀ f
+  | [], .real, x₀, c, f => SoundAt p [] c x₀ f
+  | d :: ds, .real, x₀, c, f => SoundAt p (d :: ds) c x₀ f ∧ ValSmooth (d :: ds) c x₀ f
+  | [], .sbool, x₀, c, f => SoundAt p [] c x₀ f
+  | d :: ds, .sbool, x₀, c, f => SoundAt p (d :: ds) c x₀ f ∧ ValSmooth (d :: ds) c x₀ f
   | _, .int, x₀, n, f => f =ᶠ[nhds x₀] (fun _ => n)
   | _, .bool, x₀, b, f => f =ᶠ[nhds x₀] (fun _ => b)
   | s, .prod α β, x₀, v, f =>
@@ -672,6 +1089,93 @@ def ValSound (cfg : EvalConfig) (p : Nat) :
         ValSound cfg p (ext ++ s) α y₀ a g →
         ValSound cfg p (ext ++ s) β y₀ (vf ext a)
           (fun y => (f (DomPoint.dropPrefix ext s y)) (g y))
+
+theorem ValSound.soundAt_real {cfg : EvalConfig} {p : Nat} :
+    {s : Shape} → {x₀ : DomPoint s} → {c : Carrier s} → {f : DomPoint s → ℝ} →
+    ValSound cfg p s .real x₀ c f → SoundAt p s c x₀ f
+  | [], _, _, _, h => h
+  | _ :: _, _, _, _, h => h.1
+
+theorem ValSound.soundAt_sbool {cfg : EvalConfig} {p : Nat} :
+    {s : Shape} → {x₀ : DomPoint s} → {c : Carrier s} → {f : DomPoint s → ℝ} →
+    ValSound cfg p s .sbool x₀ c f → SoundAt p s c x₀ f
+  | [], _, _, _, h => h
+  | _ :: _, _, _, _, h => h.1
+
+theorem ValSound.contDiffOn_of_real {cfg : EvalConfig} {p : Nat} :
+    {s : Shape} → {x₀ : DomPoint s} → {c : Carrier s} → {f : DomPoint s → ℝ} →
+    ValSound cfg p s .real x₀ c f → Carrier.isFullySmooth s c = true → LocalContDiff s x₀ f
+  | [], _, _, f, _, _ => localContDiff_of_nil f
+  | _ :: _, _, _, _, h, hsm => h.2 hsm
+
+theorem ValSound.contDiffOn_of_sbool {cfg : EvalConfig} {p : Nat} :
+    {s : Shape} → {x₀ : DomPoint s} → {c : Carrier s} → {f : DomPoint s → ℝ} →
+    ValSound cfg p s .sbool x₀ c f → Carrier.isFullySmooth s c = true → LocalContDiff s x₀ f
+  | [], _, _, f, _, _ => localContDiff_of_nil f
+  | _ :: _, _, _, _, h, hsm => h.2 hsm
+
+private theorem valSound_of_real {cfg : EvalConfig} {p : Nat} :
+    {s : Shape} → {x₀ : DomPoint s} → {c : Carrier s} → {f : DomPoint s → ℝ} →
+    SoundAt p s c x₀ f → ValSmooth s c x₀ f → ValSound cfg p s .real x₀ c f
+  | [], _, _, _, h1, _ => h1
+  | _ :: _, _, _, _, h1, h2 => ⟨h1, h2⟩
+
+private theorem valSound_of_sbool {cfg : EvalConfig} {p : Nat} :
+    {s : Shape} → {x₀ : DomPoint s} → {c : Carrier s} → {f : DomPoint s → ℝ} →
+    SoundAt p s c x₀ f → ValSmooth s c x₀ f → ValSound cfg p s .sbool x₀ c f
+  | [], _, _, _, h1, _ => h1
+  | _ :: _, _, _, _, h1, h2 => ⟨h1, h2⟩
+
+private theorem valSmooth_nonsmoothValue {s : Shape} {I : SInterval}
+    {x₀ : DomPoint s} {f : DomPoint s → ℝ} :
+    ValSmooth s (Smooth.Optimize.nonsmoothValue s I) x₀ f := by
+  cases s with
+  | nil => trivial
+  | cons d ds =>
+      intro hsm
+      rw [isFullySmooth_nonsmoothValue] at hsm
+      exact Bool.noConfusion hsm
+
+private theorem valSound_nonsmooth_real {cfg : EvalConfig} {p : Nat} {s : Shape} {I : SInterval}
+    {x₀ : DomPoint s} {f : DomPoint s → ℝ} (h : SInterval.mem p (f x₀) I) :
+    ValSound cfg p s .real x₀ (Smooth.Optimize.nonsmoothValue s I) f :=
+  valSound_of_real (Smooth.Optimize.soundAt_nonsmoothValue h) valSmooth_nonsmoothValue
+
+private theorem valSound_nonsmooth_sbool {cfg : EvalConfig} {p : Nat} {s : Shape} {I : SInterval}
+    {x₀ : DomPoint s} {f : DomPoint s → ℝ} (h : SInterval.mem p (f x₀) I) :
+    ValSound cfg p s .sbool x₀ (Smooth.Optimize.nonsmoothValue s I) f :=
+  valSound_of_sbool (Smooth.Optimize.soundAt_nonsmoothValue h) valSmooth_nonsmoothValue
+
+private theorem valSound_ofSInterval {cfg : EvalConfig} {p : Nat} {s : Shape} {I : SInterval} {c : ℝ}
+    (hc : SInterval.mem p c I) (x₀ : DomPoint s) :
+    ValSound cfg p s .real x₀ (Carrier.ofSInterval s I) (fun _ => c) := by
+  refine valSound_of_real (Carrier.soundAt_ofSInterval hc x₀) ?_
+  cases s with
+  | nil => trivial
+  | cons _ _ => intro _; exact localContDiff_const c
+
+private theorem valSound_of_real_ext (cfg : EvalConfig) (p : Nat) :
+    ∀ (s' : Shape) {x₀ : DomPoint s'} {c : Carrier s'} {f : DomPoint s' → ℝ},
+    SoundAt p s' c x₀ f →
+    (Carrier.isFullySmooth s' c = true → LocalContDiff s' x₀ f) →
+    ValSound cfg p s' .real x₀ c f
+  | [], _, _, _, h1, _ => h1
+  | _ :: _, _, _, _, h1, h2 => ⟨h1, h2⟩
+
+private theorem valSound_of_sbool_ext (cfg : EvalConfig) (p : Nat) :
+    ∀ (s' : Shape) {x₀ : DomPoint s'} {c : Carrier s'} {f : DomPoint s' → ℝ},
+    SoundAt p s' c x₀ f →
+    (Carrier.isFullySmooth s' c = true → LocalContDiff s' x₀ f) →
+    ValSound cfg p s' .sbool x₀ c f
+  | [], _, _, _, h1, _ => h1
+  | _ :: _, _, _, _, h1, h2 => ⟨h1, h2⟩
+
+private theorem valSound_varBox {cfg : EvalConfig} {p : Nat} (d : Nat) {ds : Shape} {I : SInterval}
+    {t₀ : ℝ} {y₀ : DomPoint ds} (ht : SInterval.mem p t₀ I) :
+    ValSound cfg p (d :: ds) .real (t₀, y₀) (Carrier.varBox p d I) (fun (t, _) => t) := by
+  refine ⟨Carrier.soundAt_varBox d ht, fun _ => ?_⟩
+  exact localContDiff_of_open (@isOpen_univ _ (NormTop (d :: ds))) trivial
+    (contDiff_fst.contDiffOn.congr (by rintro ⟨_, _⟩ _; rfl))
 
 /-- Environment soundness: every de Bruijn variable satisfies `ValSound`. -/
 def EnvSound (cfg : EvalConfig) (p : Nat) (s : Shape) (x₀ : DomPoint s)
@@ -701,8 +1205,16 @@ private theorem valSound_congr {cfg : EvalConfig} {p : Nat} {s : Shape} {τ : ST
     ValSound cfg p s τ x₀ v g := by
   induction τ generalizing s with
   | unit => trivial
-  | real => exact soundAt_congr hfg hf
-  | sbool => exact soundAt_congr hfg hf
+  | real =>
+      cases s with
+      | nil => exact soundAt_congr hfg hf
+      | cons _ _ =>
+          exact ⟨soundAt_congr hfg hf.1, fun hsm => localContDiff_congr hfg.symm (hf.2 hsm)⟩
+  | sbool =>
+      cases s with
+      | nil => exact soundAt_congr hfg hf
+      | cons _ _ =>
+          exact ⟨soundAt_congr hfg hf.1, fun hsm => localContDiff_congr hfg.symm (hf.2 hsm)⟩
   | int => exact hfg.symm.trans hf
   | bool => exact hfg.symm.trans hf
   | prod α β iha ihb =>
@@ -735,8 +1247,16 @@ theorem valSound_liftPrefix {cfg : EvalConfig} {p : Nat} (ext s : Shape) {τ : S
       (fun y => f (DomPoint.dropPrefix ext s y)) := by
   induction τ with
   | unit => trivial
-  | real => exact soundAt_liftPrefix ext s hv
-  | sbool => exact soundAt_liftPrefix ext s hv
+  | real =>
+      refine valSound_of_real_ext cfg p (ext ++ s) (soundAt_liftPrefix ext s hv.soundAt_real) ?_
+      intro hsm
+      exact localContDiff_dropPrefix ext s
+        (hv.contDiffOn_of_real (isFullySmooth_liftPrefix ext s v hsm))
+  | sbool =>
+      refine valSound_of_sbool_ext cfg p (ext ++ s) (soundAt_liftPrefix ext s hv.soundAt_sbool) ?_
+      intro hsm
+      exact localContDiff_dropPrefix ext s
+        (hv.contDiffOn_of_sbool (isFullySmooth_liftPrefix ext s v hsm))
   | int =>
       have hcont : ContinuousAt (DomPoint.dropPrefix ext s) x₀ :=
         (continuous_dropPrefix ext s).continuousAt
@@ -847,6 +1367,53 @@ def IsPureTerm : {Γ : List STy} → {τ : STy} → Term Γ τ → Bool
   | _, _, .poissonExpectation rate f => IsPureTerm rate && IsPureTerm f
   | _, _, _ => false
 
+/-- Parametric smoothness condition required when `evalIntegral01Raw` runs smoothly:
+    at `s = []` only `ContinuousOn` on `A`; at `s = d :: ds` local `ContDiffOn ℝ ∞` on
+    an open product `U_x ×ˢ U` covering `A × {y₀}`. -/
+abbrev IntegralSmoothCond : (s : Shape) → (ℝ × DomPoint s → ℝ) → Set ℝ → DomPoint s → Prop
+  | [], f, A, () => ContinuousOn (fun x => f (x, ())) A
+  | d :: ds, f, A, y₀ =>
+      ∃ U_x : Set ℝ, ∃ U : Set (DomPoint (d :: ds)),
+        IsOpen U_x ∧ A ⊆ U_x ∧
+        U ∈ @nhds (DomPoint (d :: ds)) (instTopologicalSpaceDomPoint (d :: ds)) y₀ ∧
+        ContDiffOn ℝ ∞ f (U_x ×ˢ U)
+
+private theorem paramSmoothOn_of_integralSmoothCond {s : Shape} {f : ℝ × DomPoint s → ℝ}
+    {A : Set ℝ} {y₀ : DomPoint s} (h : IntegralSmoothCond s f A y₀) :
+    Smooth.Integral.ParamSmoothOn s f A y₀ := by
+  cases s with
+  | nil => cases y₀; exact h
+  | cons _ _ =>
+      rcases h with ⟨_, _, _, hAx, hU, hcd⟩
+      exact Smooth.Integral.paramSmoothOn_of_contDiffOn hU (hcd.mono (Set.prod_mono_left hAx))
+
+private theorem paramTaylorSmoothOn_of_integralSmoothCond (n : Nat) {s : Shape}
+    {f : ℝ × DomPoint s → ℝ} {A : Set ℝ} {y₀ : DomPoint s} (h : IntegralSmoothCond s f A y₀) :
+    Smooth.Integral.ParamTaylorSmoothOn n s f A y₀ := by
+  cases s with
+  | nil => cases y₀; exact h
+  | cons _ _ =>
+      rcases h with ⟨U_x, _, hUx, hAx, hU, hcd⟩
+      exact Smooth.Integral.paramTaylorSmoothOn_of_contDiffOn hUx hAx hU hcd
+
+private theorem localContDiff_integral01_of_integralSmoothCond {d : Nat} {ds : Shape}
+    {f : ℝ × DomPoint (d :: ds) → ℝ} {y₀ : DomPoint (d :: ds)}
+    (h : IntegralSmoothCond (d :: ds) f (Set.Icc (0 : ℝ) 1) y₀) :
+    LocalContDiff (d :: ds) y₀ (fun y => ∫ x in (0 : ℝ)..1, f (x, y)) := by
+  rcases h with ⟨_, U, _, h01, hU, hcd⟩
+  rw [← topologicalSpace_domPoint_eq (d :: ds)] at hU
+  obtain ⟨V, hVsub, hVopen, hyV⟩ :=
+    (@mem_nhds_iff (DomPoint (d :: ds)) (NormTop (d :: ds)) y₀ U).mp hU
+  have hcd_swap : ContDiffOn ℝ ∞
+      (Function.uncurry fun (y : DomPoint (d :: ds)) (x : ℝ) => f (x, y))
+      (V ×ˢ Set.uIcc (0 : ℝ) 1) := by
+    refine hcd.comp (contDiff_snd.prodMk contDiff_fst).contDiffOn ?_
+    rintro ⟨y, x⟩ ⟨hy, hx⟩
+    rw [Set.uIcc_of_le zero_le_one] at hx
+    exact ⟨h01 hx, hVsub hy⟩
+  have hint := ContDiffOn.parametric_intervalIntegral (μ := volume) (n := (⊤ : ℕ∞)) hVopen hcd_swap
+  exact localContDiff_of_open hVopen hyV hint
+
 /-- Structural regularity side-condition predicate indexed by evaluation environment. -/
 def TermRegularWith (cfg : EvalConfig) (s : Shape) (x₀ : DomPoint s) :
     {Γ : List STy} → {τ : STy} → Term Γ τ → EvalEnv cfg s Γ → (DomPoint s → DenoteEnv Γ) → Prop
@@ -911,11 +1478,9 @@ def TermRegularWith (cfg : EvalConfig) (s : Shape) (x₀ : DomPoint s) :
   | _, _, .integral01 f, env, envDen =>
       TermRegularWith cfg s x₀ f env envDen ∧
       ContinuousOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1) ∧
-      (Carrier.isFullySmooth s
-        (Smooth.Integral.integral01Carrier cfg.prec cfg.quadDepth s
-          (fun I => (eval cfg s f env) [] (Carrier.ofSInterval s I))) = true →
-        Smooth.Integral.ParamSmoothOn s
-          (fun (t, y) => (f.denote (envDen y)) t) (Set.Icc (0 : ℝ) 1) x₀)
+      (Carrier.isFullySmooth s (evalIntegral01Raw cfg s (eval cfg s f env)) = true →
+        IntegralSmoothCond s
+          (fun q : ℝ × DomPoint s => (f.denote (envDen q.2)) q.1) (Set.Icc (0 : ℝ) 1) x₀)
   | _, _, .max01 f, env, envDen =>
       TermRegularWith cfg s x₀ f env envDen ∧
       ContinuousOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1)
@@ -1094,22 +1659,6 @@ theorem termRegularWith_of_termRegular {cfg : EvalConfig} {s : Shape} {Γ : List
 
 /-! ### 7. Proof Helpers for Calculus, Quadrature, Optimization, Roots, and Probability -/
 
-private theorem deriv_comp_const_add_eq (c t : ℝ) (h : ℝ → ℝ) :
-    deriv (fun τ => h (c + τ)) t = deriv h (c + t) := by
-  simpa [add_comm] using deriv_comp_add_const h c t
-
-private theorem iteratedDeriv_comp_const_add_eq (n : Nat) (c t : ℝ) (h : ℝ → ℝ) :
-    iteratedDeriv n (fun τ => h (c + τ)) t = iteratedDeriv n h (c + t) := by
-  induction n generalizing t h with
-  | zero => simp
-  | succ n ih =>
-      rw [iteratedDeriv_succ', iteratedDeriv_succ']
-      have heq : deriv (fun τ => h (c + τ)) = fun τ => deriv h (c + τ) := by
-        funext τ
-        exact deriv_comp_const_add_eq c τ h
-      rw [heq]
-      exact ih t (deriv h)
-
 private theorem soundAt_eval1DAtWork {cfg : EvalConfig} {s : Shape}
     {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
     {fDen : DomPoint s → ℝ → ℝ} {y₀ : DomPoint s}
@@ -1123,10 +1672,13 @@ private theorem soundAt_eval1DAtWork {cfg : EvalConfig} {s : Shape}
   have hlt := soundAt_liftTail (s := s) (y₀ := y₀) hcoarsen
   have harg : ValSound cfg cfg.prec ([d] ++ s) .real (x, y₀)
       (Carrier.liftTail d s (Carrier.coarsen 32 [d] (Carrier.varBox (cfg.prec + 32) d I)))
-      (fun (t, _) => t) := hlt
+      (fun (t, _) => t) := by
+    refine ⟨hlt, fun _ => ?_⟩
+    exact localContDiff_of_open (@isOpen_univ _ (NormTop ([d] ++ s))) trivial
+      (contDiff_fst.contDiffOn.congr (by rintro ⟨_, _⟩ _; rfl))
   have hdrop : DomPoint.dropPrefix [d] s (x, y₀) = y₀ := rfl
   have hres := hvf [d] (x, y₀) _ (fun (t, _) => t) hdrop harg
-  have hcol := soundAt_collapseTail hres
+  have hcol := soundAt_collapseTail hres.1
   have hsh := soundAt_shiftLeft (k := 32) hcol
   simpa [eval1DAtWork, DomPoint.dropPrefix] using hsh
 
@@ -1421,10 +1973,9 @@ private theorem soundAt_evalPoissonExpectation {cfg : EvalConfig} {s : Shape} {y
                 ((Carrier.valInterval s
                   (vf [] (Carrier.ofSInterval s (SInterval.ofInt p k)))).shiftLeft 32) := by
               intro k
-              have hk_arg : SoundAt p s (Carrier.ofSInterval s (SInterval.ofInt p k)) y₀
-                  (fun _ => (k : ℝ)) :=
-                Carrier.soundAt_ofSInterval (by simpa using SInterval.mem_ofInt p k) y₀
-              have hres := hvf [] y₀ _ (fun _ => (k : ℝ)) rfl hk_arg
+              have hk_arg := valSound_ofSInterval (cfg := cfg) (p := p) (s := s)
+                (by simpa using SInterval.mem_ofInt p k) y₀
+              have hres := (hvf [] y₀ _ (fun _ => (k : ℝ)) rfl hk_arg).soundAt_real
               exact SInterval.mem_shiftLeft (Carrier.mem_valInterval hres)
             have hpmf := Smooth.Probability.mem_poissonExpectationWith
               (N := max cfg.poissonTerms (4 * ⌈BinaryGrid.toRat pWork u⌉.toNat + 2 * m + 16))
@@ -1541,10 +2092,121 @@ private theorem soundAt_evalGammaExpectation {cfg : EvalConfig} {s : Shape} {y�
     · simp only [hsm, Bool.not_false, ↓reduceIte]
       exact SInterval.mem_realLine p _
 
-private theorem soundAt_evalUnaryOp {cfg : EvalConfig} {s : Shape} {op : UnaryOp}
+private theorem isOpen_inter_norm {s : Shape} {U V : Set (DomPoint s)}
+    (hU : @IsOpen (DomPoint s) (NormTop s) U) (hV : @IsOpen (DomPoint s) (NormTop s) V) :
+    @IsOpen (DomPoint s) (NormTop s) (U ∩ V) :=
+  @IsOpen.inter (DomPoint s) (NormTop s) _ _ hU hV
+
+private theorem continuousAt_norm_of_contDiffOn {s : Shape} {x₀ : DomPoint s}
+    {f : DomPoint s → ℝ} {U : Set (DomPoint s)}
+    (hU : @IsOpen (DomPoint s) (NormTop s) U) (hx : x₀ ∈ U) (hcd : ContDiffOn ℝ ∞ f U) :
+    @ContinuousAt (DomPoint s) ℝ (NormTop s) _ f x₀ := by
+  have h1 : @ContinuousOn (DomPoint s) ℝ (NormTop s) _ f U := hcd.continuousOn
+  have h2 : U ∈ @nhds (DomPoint s) (NormTop s) x₀ :=
+    @IsOpen.mem_nhds (DomPoint s) (NormTop s) _ _ hU hx
+  unfold NormTop at h1 h2 ⊢
+  rw [topologicalSpace_domPoint_eq s] at h1 h2 ⊢
+  exact h1.continuousAt h2
+
+private theorem continuousAt_sub_norm {s : Shape} {x₀ : DomPoint s} {f g : DomPoint s → ℝ}
+    (hf : @ContinuousAt (DomPoint s) ℝ (NormTop s) _ f x₀)
+    (hg : @ContinuousAt (DomPoint s) ℝ (NormTop s) _ g x₀) :
+    @ContinuousAt (DomPoint s) ℝ (NormTop s) _ (fun y => f y - g y) x₀ := by
+  unfold NormTop at hf hg ⊢
+  rw [topologicalSpace_domPoint_eq s] at hf hg ⊢
+  exact hf.sub hg
+
+private theorem open_nhds_mem_of_continuousAt {s : Shape} {x₀ : DomPoint s} {φ : DomPoint s → ℝ}
+    (hφ : @ContinuousAt (DomPoint s) ℝ (NormTop s) _ φ x₀)
+    {S : Set ℝ} (hS : IsOpen S) (hx : φ x₀ ∈ S) :
+    ∃ U : Set (DomPoint s), @IsOpen (DomPoint s) (NormTop s) U ∧ x₀ ∈ U ∧ ∀ y ∈ U, φ y ∈ S := by
+  obtain ⟨U, hUsub, hUopen, hxU⟩ :=
+    (@mem_nhds_iff (DomPoint s) (NormTop s) x₀ (φ ⁻¹' S)).mp
+      (@ContinuousAt.preimage_mem_nhds (DomPoint s) ℝ (NormTop s) _ φ x₀ S hφ (hS.mem_nhds hx))
+  exact ⟨U, hUopen, hxU, fun y hy => hUsub hy⟩
+
+private theorem localContDiff_max_of_carrier {p d : Nat} {ds : Shape}
+    {a b : Carrier (d :: ds)} {x₀ : DomPoint (d :: ds)} {f g : DomPoint (d :: ds) → ℝ}
+    (ha_s : SoundAt p (d :: ds) a x₀ f) (hb_s : SoundAt p (d :: ds) b x₀ g)
+    (ha_l : Carrier.isFullySmooth (d :: ds) a = true → LocalContDiff (d :: ds) x₀ f)
+    (hb_l : Carrier.isFullySmooth (d :: ds) b = true → LocalContDiff (d :: ds) x₀ g)
+    (hsm : Carrier.isFullySmooth (d :: ds) (Carrier.max (d :: ds) a b) = true) :
+    LocalContDiff (d :: ds) x₀ (fun y => max (f y) (g y)) := by
+  rcases isFullySmooth_max_cases hsm with ⟨_, hbsm, hpos, hfa⟩ | ⟨hasm, _, hpos, hfb⟩
+  · obtain ⟨U₁, hU₁open, hxU₁, hcd₁⟩ := localContDiff_open (ha_l hfa)
+    have hcont_f := continuousAt_norm_of_contDiffOn hU₁open hxU₁ hcd₁
+    have hcont_g : @ContinuousAt (DomPoint (d :: ds)) ℝ (NormTop (d :: ds)) _ g x₀ := by
+      unfold NormTop
+      rw [topologicalSpace_domPoint_eq (d :: ds)]
+      exact continuousAt_of_soundAt_isSmooth hb_s hbsm
+    have hcont_sub := continuousAt_sub_norm hcont_f hcont_g
+    have hdiff_pos : 0 < f x₀ - g x₀ :=
+      SInterval.pos_of_isPos hpos
+        (SInterval.mem_sub (Carrier.mem_valInterval ha_s) (Carrier.mem_valInterval hb_s))
+    obtain ⟨U₂, hU₂open, hxU₂, hU₂pos⟩ :=
+      open_nhds_mem_of_continuousAt hcont_sub isOpen_Ioi hdiff_pos
+    refine localContDiff_of_open (isOpen_inter_norm hU₁open hU₂open) ⟨hxU₁, hxU₂⟩ ?_
+    exact (hcd₁.mono Set.inter_subset_left).congr fun y hy =>
+      max_eq_left (sub_pos.mp (hU₂pos y hy.2)).le
+  · obtain ⟨U₁, hU₁open, hxU₁, hcd₁⟩ := localContDiff_open (hb_l hfb)
+    have hcont_g := continuousAt_norm_of_contDiffOn hU₁open hxU₁ hcd₁
+    have hcont_f : @ContinuousAt (DomPoint (d :: ds)) ℝ (NormTop (d :: ds)) _ f x₀ := by
+      unfold NormTop
+      rw [topologicalSpace_domPoint_eq (d :: ds)]
+      exact continuousAt_of_soundAt_isSmooth ha_s hasm
+    have hcont_sub := continuousAt_sub_norm hcont_g hcont_f
+    have hdiff_pos : 0 < g x₀ - f x₀ :=
+      SInterval.pos_of_isPos hpos
+        (SInterval.mem_sub (Carrier.mem_valInterval hb_s) (Carrier.mem_valInterval ha_s))
+    obtain ⟨U₂, hU₂open, hxU₂, hU₂pos⟩ :=
+      open_nhds_mem_of_continuousAt hcont_sub isOpen_Ioi hdiff_pos
+    refine localContDiff_of_open (isOpen_inter_norm hU₁open hU₂open) ⟨hxU₁, hxU₂⟩ ?_
+    exact (hcd₁.mono Set.inter_subset_left).congr fun y hy =>
+      max_eq_right (sub_pos.mp (hU₂pos y hy.2)).le
+
+private theorem localContDiff_min_of_carrier {p d : Nat} {ds : Shape}
+    {a b : Carrier (d :: ds)} {x₀ : DomPoint (d :: ds)} {f g : DomPoint (d :: ds) → ℝ}
+    (ha_s : SoundAt p (d :: ds) a x₀ f) (hb_s : SoundAt p (d :: ds) b x₀ g)
+    (ha_l : Carrier.isFullySmooth (d :: ds) a = true → LocalContDiff (d :: ds) x₀ f)
+    (hb_l : Carrier.isFullySmooth (d :: ds) b = true → LocalContDiff (d :: ds) x₀ g)
+    (hsm : Carrier.isFullySmooth (d :: ds) (Carrier.min (d :: ds) a b) = true) :
+    LocalContDiff (d :: ds) x₀ (fun y => min (f y) (g y)) := by
+  rcases isFullySmooth_min_cases hsm with ⟨_, hbsm, hpos, hfa⟩ | ⟨hasm, _, hpos, hfb⟩
+  · obtain ⟨U₁, hU₁open, hxU₁, hcd₁⟩ := localContDiff_open (ha_l hfa)
+    have hcont_f := continuousAt_norm_of_contDiffOn hU₁open hxU₁ hcd₁
+    have hcont_g : @ContinuousAt (DomPoint (d :: ds)) ℝ (NormTop (d :: ds)) _ g x₀ := by
+      unfold NormTop
+      rw [topologicalSpace_domPoint_eq (d :: ds)]
+      exact continuousAt_of_soundAt_isSmooth hb_s hbsm
+    have hcont_sub := continuousAt_sub_norm hcont_g hcont_f
+    have hdiff_pos : 0 < g x₀ - f x₀ :=
+      SInterval.pos_of_isPos hpos
+        (SInterval.mem_sub (Carrier.mem_valInterval hb_s) (Carrier.mem_valInterval ha_s))
+    obtain ⟨U₂, hU₂open, hxU₂, hU₂pos⟩ :=
+      open_nhds_mem_of_continuousAt hcont_sub isOpen_Ioi hdiff_pos
+    refine localContDiff_of_open (isOpen_inter_norm hU₁open hU₂open) ⟨hxU₁, hxU₂⟩ ?_
+    exact (hcd₁.mono Set.inter_subset_left).congr fun y hy =>
+      min_eq_left (sub_pos.mp (hU₂pos y hy.2)).le
+  · obtain ⟨U₁, hU₁open, hxU₁, hcd₁⟩ := localContDiff_open (hb_l hfb)
+    have hcont_g := continuousAt_norm_of_contDiffOn hU₁open hxU₁ hcd₁
+    have hcont_f : @ContinuousAt (DomPoint (d :: ds)) ℝ (NormTop (d :: ds)) _ f x₀ := by
+      unfold NormTop
+      rw [topologicalSpace_domPoint_eq (d :: ds)]
+      exact continuousAt_of_soundAt_isSmooth ha_s hasm
+    have hcont_sub := continuousAt_sub_norm hcont_f hcont_g
+    have hdiff_pos : 0 < f x₀ - g x₀ :=
+      SInterval.pos_of_isPos hpos
+        (SInterval.mem_sub (Carrier.mem_valInterval ha_s) (Carrier.mem_valInterval hb_s))
+    obtain ⟨U₂, hU₂open, hxU₂, hU₂pos⟩ :=
+      open_nhds_mem_of_continuousAt hcont_sub isOpen_Ioi hdiff_pos
+    refine localContDiff_of_open (isOpen_inter_norm hU₁open hU₂open) ⟨hxU₁, hxU₂⟩ ?_
+    exact (hcd₁.mono Set.inter_subset_left).congr fun y hy =>
+      min_eq_right (sub_pos.mp (hU₂pos y hy.2)).le
+
+private theorem soundAt_evalUnaryOpRaw {cfg : EvalConfig} {s : Shape} {op : UnaryOp}
     {a : Carrier s} {x₀ : DomPoint s} {g : DomPoint s → ℝ}
     (ha : SoundAt cfg.prec s a x₀ g) :
-    SoundAt cfg.prec s (evalUnaryOp cfg s op a) x₀ (fun x => op.denote (g x)) := by
+    SoundAt cfg.prec s (evalUnaryOpRaw cfg s op a) x₀ (fun x => op.denote (g x)) := by
   cases op with
   | neg => exact Carrier.soundAt_neg ha
   | recip => exact Carrier.soundAt_recip ha
@@ -1569,10 +2231,142 @@ private theorem soundAt_evalUnaryOp {cfg : EvalConfig} {s : Shape} {op : UnaryOp
   | gamma => exact soundAt_liftUnaryInterval Smooth.Probability.mem_gammaFn ha
   | logGamma => exact soundAt_liftUnaryInterval Smooth.Probability.mem_logGamma ha
 
-private theorem soundAt_evalBinaryOp {cfg : EvalConfig} {s : Shape} {op : BinaryOp}
+private theorem valSound_evalUnaryOp {cfg : EvalConfig} {s : Shape} {op : UnaryOp}
+    {a : Carrier s} {x₀ : DomPoint s} {g : DomPoint s → ℝ}
+    (ha : ValSound cfg cfg.prec s .real x₀ a g) :
+    ValSound cfg cfg.prec s .real x₀ (evalUnaryOp cfg s op a) (fun x => op.denote (g x)) := by
+  have hs0 : SoundAt cfg.prec s (evalUnaryOpRaw cfg s op a) x₀ (fun x => op.denote (g x)) :=
+    soundAt_evalUnaryOpRaw ha.soundAt_real
+  cases s with
+  | nil => exact hs0
+  | cons d ds =>
+      unfold evalUnaryOp
+      dsimp only
+      by_cases hsm_a : Carrier.isFullySmooth (d :: ds) a = true
+      · simp only [hsm_a, ↓reduceIte]
+        refine ⟨hs0, fun hsm => ?_⟩
+        have hsmooth0 := Carrier.isSmooth_of_isFullySmooth hsm
+        obtain ⟨U, hUopen, hxU, hcd⟩ := localContDiff_open (ha.2 hsm_a)
+        have hcont := continuousAt_norm_of_contDiffOn hUopen hxU hcd
+        cases op with
+        | neg => exact localContDiff_of_open hUopen hxU hcd.neg
+        | exp => exact localContDiff_of_open hUopen hxU (Real.contDiff_exp.comp_contDiffOn hcd)
+        | sin => exact localContDiff_of_open hUopen hxU (Real.contDiff_sin.comp_contDiffOn hcd)
+        | cos => exact localContDiff_of_open hUopen hxU (Real.contDiff_cos.comp_contDiffOn hcd)
+        | atan => exact localContDiff_of_open hUopen hxU (Real.contDiff_arctan.comp_contDiffOn hcd)
+        | sinh => exact localContDiff_of_open hUopen hxU (Real.contDiff_sinh.comp_contDiffOn hcd)
+        | cosh => exact localContDiff_of_open hUopen hxU (Real.contDiff_cosh.comp_contDiffOn hcd)
+        | tanh =>
+            refine localContDiff_of_open hUopen hxU ?_
+            exact ((Real.contDiff_sinh.comp_contDiffOn hcd).div
+              (Real.contDiff_cosh.comp_contDiffOn hcd) (fun _ _ => (Real.cosh_pos _).ne')).congr
+              (fun y _ => Real.tanh_eq_sinh_div_cosh (g y))
+        | erf =>
+            have hcd_erf : ContDiff ℝ ∞ Smooth.Probability.erfReal :=
+              contDiff_infty.mpr Smooth.Probability.contDiff_erfReal
+            exact localContDiff_of_open hUopen hxU (hcd_erf.comp_contDiffOn hcd)
+        | asin | acos | asinh | acosh | atanh | gamma | logGamma =>
+            simp [evalUnaryOpRaw, Carrier.liftUnaryInterval, Carrier.isSmooth,
+              Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn] at hsmooth0
+        | recip =>
+            have hv0 : ((Carrier.valInterval ds (a.get ⟨0, Nat.zero_lt_succ d⟩)).isPos ||
+                (Carrier.valInterval ds (a.get ⟨0, Nat.zero_lt_succ d⟩)).isNeg) = true := by
+              by_contra hnot
+              rcases Bool.or_eq_false_iff.1 (Bool.eq_false_iff.mpr hnot) with ⟨hp', hn'⟩
+              have hp : (Carrier.valInterval ds (a.get 0)).isPos = false := hp'
+              have hn : (Carrier.valInterval ds (a.get 0)).isNeg = false := hn'
+              simp [evalUnaryOpRaw, Carrier.recip, hp, hn, Carrier.isSmooth,
+                Jet.smooth_ofFn] at hsmooth0
+            have hmem : SInterval.mem cfg.prec (g x₀)
+                (Carrier.valInterval ds (a.get ⟨0, Nat.zero_lt_succ d⟩)) :=
+              Carrier.mem_valInterval ha.1
+            have hne : g x₀ ≠ 0 := by
+              rcases Bool.or_eq_true_iff.1 hv0 with hp | hn
+              · exact (SInterval.pos_of_isPos hp hmem).ne'
+              · exact (SInterval.neg_of_isNeg hn hmem).ne
+            obtain ⟨V, hVopen, hxV, hVne⟩ :=
+              open_nhds_mem_of_continuousAt hcont isOpen_compl_singleton hne
+            refine localContDiff_of_open (isOpen_inter_norm hUopen hVopen) ⟨hxU, hxV⟩ ?_
+            exact (hcd.mono Set.inter_subset_left).inv (fun y hy => hVne y hy.2)
+        | log =>
+            have hv0 : (Carrier.valInterval ds (a.get ⟨0, Nat.zero_lt_succ d⟩)).isPos = true := by
+              by_contra hnot
+              have hp : (Carrier.valInterval ds (a.get 0)).isPos = false := Bool.eq_false_iff.mpr hnot
+              simp [evalUnaryOpRaw, Carrier.log, hp, Carrier.isSmooth, Jet.smooth_ofFn] at hsmooth0
+            have hpos : 0 < g x₀ := SInterval.pos_of_isPos hv0 (Carrier.mem_valInterval ha.1)
+            obtain ⟨V, hVopen, hxV, hVpos⟩ := open_nhds_mem_of_continuousAt hcont isOpen_Ioi hpos
+            refine localContDiff_of_open (isOpen_inter_norm hUopen hVopen) ⟨hxU, hxV⟩ ?_
+            exact (hcd.mono Set.inter_subset_left).log (fun y hy => (hVpos y hy.2).ne')
+        | sqrt =>
+            have hv0 : (Carrier.valInterval ds (a.get ⟨0, Nat.zero_lt_succ d⟩)).isPos = true := by
+              by_contra hnot
+              have hp : (Carrier.valInterval ds (a.get 0)).isPos = false := Bool.eq_false_iff.mpr hnot
+              simp [evalUnaryOpRaw, Carrier.sqrt, hp, Carrier.isSmooth,
+                Jet.smooth_ofFn] at hsmooth0
+            have hpos : 0 < g x₀ := SInterval.pos_of_isPos hv0 (Carrier.mem_valInterval ha.1)
+            obtain ⟨V, hVopen, hxV, hVpos⟩ := open_nhds_mem_of_continuousAt hcont isOpen_Ioi hpos
+            have hUV := isOpen_inter_norm hUopen hVopen
+            refine localContDiff_of_open hUV ⟨hxU, hxV⟩ ?_
+            have hcd' : ContDiffOn ℝ ∞ g (U ∩ V) := hcd.mono Set.inter_subset_left
+            exact fun y hy =>
+              ((Real.contDiffAt_sqrt (hVpos y hy.2).ne').comp y
+                (hcd'.contDiffAt (@IsOpen.mem_nhds (DomPoint (d :: ds)) (NormTop (d :: ds))
+                  _ _ hUV hy))).contDiffWithinAt
+        | tan =>
+            set cosJ := (Carrier.sinCos cfg.prec (SInterval.defaultTerms cfg.prec) (d :: ds) a).2
+            have hcos_rec : (Carrier.recip cfg.prec (d :: ds) cosJ).smooth = true := by
+              have htan : (Carrier.mul cfg.prec (d :: ds)
+                  (Carrier.sinCos cfg.prec (SInterval.defaultTerms cfg.prec) (d :: ds) a).1
+                  (Carrier.recip cfg.prec (d :: ds) cosJ)).smooth = true := hsmooth0
+              simp only [Carrier.mul, Jet.smooth_ofFn, Bool.and_eq_true] at htan
+              exact htan.2
+            have hv0 : ((Carrier.valInterval ds (cosJ.get ⟨0, Nat.zero_lt_succ d⟩)).isPos ||
+                (Carrier.valInterval ds (cosJ.get ⟨0, Nat.zero_lt_succ d⟩)).isNeg) = true := by
+              by_contra hnot
+              rcases Bool.or_eq_false_iff.1 (Bool.eq_false_iff.mpr hnot) with ⟨hp', hn'⟩
+              have hp : (Carrier.valInterval ds (cosJ.get 0)).isPos = false := hp'
+              have hn : (Carrier.valInterval ds (cosJ.get 0)).isNeg = false := hn'
+              simp [Carrier.recip, hp, hn, Jet.smooth_ofFn] at hcos_rec
+            have hcos_s := (Carrier.soundAt_sinCos (terms := SInterval.defaultTerms cfg.prec) ha.1).2
+            have hmem : SInterval.mem cfg.prec (Real.cos (g x₀))
+                (Carrier.valInterval ds (cosJ.get ⟨0, Nat.zero_lt_succ d⟩)) :=
+              Carrier.mem_valInterval hcos_s
+            have hne : Real.cos (g x₀) ≠ 0 := by
+              rcases Bool.or_eq_true_iff.1 hv0 with hp | hn
+              · exact (SInterval.pos_of_isPos hp hmem).ne'
+              · exact (SInterval.neg_of_isNeg hn hmem).ne
+            have hcont_cos : @ContinuousAt (DomPoint (d :: ds)) ℝ (NormTop (d :: ds)) _
+                (fun y => Real.cos (g y)) x₀ :=
+              @ContinuousAt.comp (DomPoint (d :: ds)) ℝ ℝ (NormTop (d :: ds)) _ _ _ _ _
+                Real.continuous_cos.continuousAt hcont
+            obtain ⟨V, hVopen, hxV, hVne⟩ :=
+              open_nhds_mem_of_continuousAt hcont_cos isOpen_compl_singleton hne
+            refine localContDiff_of_open (isOpen_inter_norm hUopen hVopen) ⟨hxU, hxV⟩ ?_
+            have hcd' : ContDiffOn ℝ ∞ g (U ∩ V) := hcd.mono Set.inter_subset_left
+            exact ((Real.contDiff_sin.comp_contDiffOn hcd').div
+              (Real.contDiff_cos.comp_contDiffOn hcd') (fun y hy => hVne y hy.2)).congr
+              (fun y _ => Real.tan_eq_sin_div_cos (g y))
+        | abs =>
+            rcases (isFullySmooth_abs_cases hsm).1 with hp | hn
+            · have hpos : 0 < g x₀ := SInterval.pos_of_isPos hp (Carrier.mem_valInterval ha.1)
+              obtain ⟨V, hVopen, hxV, hVpos⟩ := open_nhds_mem_of_continuousAt hcont isOpen_Ioi hpos
+              refine localContDiff_of_open (isOpen_inter_norm hUopen hVopen) ⟨hxU, hxV⟩ ?_
+              exact (hcd.mono Set.inter_subset_left).congr fun y hy => abs_of_pos (hVpos y hy.2)
+            · have hneg : g x₀ < 0 := SInterval.neg_of_isNeg hn (Carrier.mem_valInterval ha.1)
+              obtain ⟨V, hVopen, hxV, hVneg⟩ := open_nhds_mem_of_continuousAt hcont isOpen_Iio hneg
+              refine localContDiff_of_open (isOpen_inter_norm hUopen hVopen) ⟨hxU, hxV⟩ ?_
+              exact (hcd.mono Set.inter_subset_left).neg.congr fun y hy => abs_of_neg (hVneg y hy.2)
+        | relu =>
+            exact localContDiff_max_of_carrier (Carrier.soundAt_zero cfg.prec (d :: ds) x₀) ha.1
+              (fun _ => localContDiff_const 0) ha.2 hsm
+      · have hsm_af : Carrier.isFullySmooth (d :: ds) a = false := Bool.eq_false_iff.mpr hsm_a
+        simp only [hsm_af, Bool.false_eq_true, ↓reduceIte]
+        exact valSound_nonsmooth_real (Carrier.mem_valInterval hs0)
+
+private theorem soundAt_evalBinaryOpRaw {cfg : EvalConfig} {s : Shape} {op : BinaryOp}
     {a b : Carrier s} {x₀ : DomPoint s} {f g : DomPoint s → ℝ}
     (ha : SoundAt cfg.prec s a x₀ f) (hb : SoundAt cfg.prec s b x₀ g) :
-    SoundAt cfg.prec s (evalBinaryOp cfg s op a b) x₀ (fun x => op.denote (f x) (g x)) := by
+    SoundAt cfg.prec s (evalBinaryOpRaw cfg s op a b) x₀ (fun x => op.denote (f x) (g x)) := by
   cases op with
   | add => exact Carrier.soundAt_add ha hb
   | sub => exact Carrier.soundAt_sub ha hb
@@ -1581,6 +2375,346 @@ private theorem soundAt_evalBinaryOp {cfg : EvalConfig} {s : Shape} {op : Binary
   | max => exact Carrier.soundAt_max ha hb
   | min => exact Carrier.soundAt_min ha hb
   | positivePow => exact Smooth.Probability.soundAt_positivePow ha hb
+
+private theorem valSound_evalBinaryOp {cfg : EvalConfig} {s : Shape} {op : BinaryOp}
+    {a b : Carrier s} {x₀ : DomPoint s} {f g : DomPoint s → ℝ}
+    (ha : ValSound cfg cfg.prec s .real x₀ a f)
+    (hb : ValSound cfg cfg.prec s .real x₀ b g) :
+    ValSound cfg cfg.prec s .real x₀ (evalBinaryOp cfg s op a b) (fun x => op.denote (f x) (g x)) := by
+  have hs0 : SoundAt cfg.prec s (evalBinaryOpRaw cfg s op a b) x₀ (fun x => op.denote (f x) (g x)) :=
+    soundAt_evalBinaryOpRaw ha.soundAt_real hb.soundAt_real
+  cases s with
+  | nil => exact hs0
+  | cons d ds =>
+      cases op with
+      | max =>
+          exact ⟨hs0, fun hsm => localContDiff_max_of_carrier ha.1 hb.1 ha.2 hb.2 hsm⟩
+      | min =>
+          exact ⟨hs0, fun hsm => localContDiff_min_of_carrier ha.1 hb.1 ha.2 hb.2 hsm⟩
+      | add | sub | mul | div | positivePow =>
+          unfold evalBinaryOp
+          dsimp only
+          by_cases hsm_ab : (Carrier.isFullySmooth (d :: ds) a &&
+              Carrier.isFullySmooth (d :: ds) b) = true
+          · simp only [hsm_ab, ↓reduceIte]
+            refine ⟨hs0, fun hsm => ?_⟩
+            rcases Bool.and_eq_true_iff.1 hsm_ab with ⟨hsm_a, hsm_b⟩
+            obtain ⟨U₁, hU₁open, hxU₁, hcd₁⟩ := localContDiff_open (ha.2 hsm_a)
+            obtain ⟨U₂, hU₂open, hxU₂, hcd₂⟩ := localContDiff_open (hb.2 hsm_b)
+            have hUopen := isOpen_inter_norm hU₁open hU₂open
+            have hxU : x₀ ∈ U₁ ∩ U₂ := ⟨hxU₁, hxU₂⟩
+            have hcd₁' : ContDiffOn ℝ ∞ f (U₁ ∩ U₂) := hcd₁.mono Set.inter_subset_left
+            have hcd₂' : ContDiffOn ℝ ∞ g (U₁ ∩ U₂) := hcd₂.mono Set.inter_subset_right
+            first
+            | exact localContDiff_of_open hUopen hxU (hcd₁'.add hcd₂')
+            | exact localContDiff_of_open hUopen hxU (hcd₁'.sub hcd₂')
+            | exact localContDiff_of_open hUopen hxU (hcd₁'.mul hcd₂')
+            | (have hsm0 := Carrier.isSmooth_of_isFullySmooth hsm
+               have hrec : (Carrier.recip cfg.prec (d :: ds) b).smooth = true := by
+                 have hdiv : (Carrier.mul cfg.prec (d :: ds) a
+                     (Carrier.recip cfg.prec (d :: ds) b)).smooth = true := hsm0
+                 simp only [Carrier.mul, Jet.smooth_ofFn, Bool.and_eq_true] at hdiv
+                 exact hdiv.2
+               have hv0 : ((Carrier.valInterval ds (b.get ⟨0, Nat.zero_lt_succ d⟩)).isPos ||
+                   (Carrier.valInterval ds (b.get ⟨0, Nat.zero_lt_succ d⟩)).isNeg) = true := by
+                 by_contra hnot
+                 rcases Bool.or_eq_false_iff.1 (Bool.eq_false_iff.mpr hnot) with ⟨hp', hn'⟩
+                 have hp : (Carrier.valInterval ds (b.get 0)).isPos = false := hp'
+                 have hn : (Carrier.valInterval ds (b.get 0)).isNeg = false := hn'
+                 simp [Carrier.recip, hp, hn, Jet.smooth_ofFn] at hrec
+               have hmem : SInterval.mem cfg.prec (g x₀)
+                   (Carrier.valInterval ds (b.get ⟨0, Nat.zero_lt_succ d⟩)) :=
+                 Carrier.mem_valInterval hb.1
+               have hne : g x₀ ≠ 0 := by
+                 rcases Bool.or_eq_true_iff.1 hv0 with hp | hn
+                 · exact (SInterval.pos_of_isPos hp hmem).ne'
+                 · exact (SInterval.neg_of_isNeg hn hmem).ne
+               have hcont_g := continuousAt_norm_of_contDiffOn hUopen hxU hcd₂'
+               obtain ⟨V, hVopen, hxV, hVne⟩ :=
+                 open_nhds_mem_of_continuousAt hcont_g isOpen_compl_singleton hne
+               refine localContDiff_of_open (isOpen_inter_norm hUopen hVopen) ⟨hxU, hxV⟩ ?_
+               exact (hcd₁'.mono Set.inter_subset_left).div
+                 (hcd₂'.mono Set.inter_subset_left) (fun y hy => hVne y hy.2))
+            | (have hsm0 := Carrier.isSmooth_of_isFullySmooth hsm
+               have hv0 : (Carrier.valInterval (d :: ds) a).isPos = true := by
+                 unfold evalBinaryOpRaw Smooth.Probability.positivePow at hsm0
+                 dsimp only at hsm0
+                 by_cases hp : (Carrier.valInterval (d :: ds) a).isPos = true
+                 · exact hp
+                 · have hpf : _ = false := Bool.eq_false_iff.mpr hp
+                   simp [hpf, Carrier.isSmooth, Carrier.realLine, Jet.smooth_ofFn] at hsm0
+               have hpos : 0 < f x₀ := SInterval.pos_of_isPos hv0 (Carrier.mem_valInterval ha.1)
+               have hcont_f := continuousAt_norm_of_contDiffOn hUopen hxU hcd₁'
+               obtain ⟨V, hVopen, hxV, hVpos⟩ :=
+                 open_nhds_mem_of_continuousAt hcont_f isOpen_Ioi hpos
+               refine localContDiff_of_open (isOpen_inter_norm hUopen hVopen) ⟨hxU, hxV⟩ ?_
+               have h1 : ContDiffOn ℝ ∞ f ((U₁ ∩ U₂) ∩ V) := hcd₁'.mono Set.inter_subset_left
+               have h2 : ContDiffOn ℝ ∞ g ((U₁ ∩ U₂) ∩ V) := hcd₂'.mono Set.inter_subset_left
+               have hexp := Real.contDiff_exp.comp_contDiffOn
+                 ((h1.log fun y hy => (hVpos y hy.2).ne').mul h2)
+               exact hexp.congr fun y hy => Real.rpow_def_of_pos (hVpos y hy.2) (g y))
+          · have hsm_abf : (Carrier.isFullySmooth (d :: ds) a &&
+                Carrier.isFullySmooth (d :: ds) b) = false := Bool.eq_false_iff.mpr hsm_ab
+            simp only [hsm_abf, Bool.false_eq_true, ↓reduceIte]
+            exact valSound_nonsmooth_real (Carrier.mem_valInterval hs0)
+
+private theorem valSound_evalPowNat {cfg : EvalConfig} {s : Shape} {a : Carrier s} {n : Nat}
+    {x₀ : DomPoint s} {f : DomPoint s → ℝ}
+    (ha : ValSound cfg cfg.prec s .real x₀ a f) :
+    ValSound cfg cfg.prec s .real x₀ (evalPowNat cfg.prec s a n) (fun x => (f x) ^ n) := by
+  have hs0 : SoundAt cfg.prec s (Carrier.pow cfg.prec s a n) x₀ (fun x => (f x) ^ n) :=
+    Carrier.soundAt_pow ha.soundAt_real n
+  cases s with
+  | nil => exact hs0
+  | cons d ds =>
+      cases n with
+      | zero =>
+          refine ⟨hs0, fun _ => ?_⟩
+          simpa using localContDiff_const (s := d :: ds) (x₀ := x₀) (1 : ℝ)
+      | succ m =>
+          unfold evalPowNat
+          dsimp only
+          by_cases hsm : Carrier.isFullySmooth (d :: ds) a = true
+          · simp only [hsm, ↓reduceIte]
+            refine ⟨hs0, fun _ => ?_⟩
+            obtain ⟨U, hUopen, hxU, hcd⟩ := localContDiff_open (ha.2 hsm)
+            exact localContDiff_of_open hUopen hxU (hcd.pow (m + 1))
+          · have hsmf : Carrier.isFullySmooth (d :: ds) a = false := Bool.eq_false_iff.mpr hsm
+            simp only [hsmf, Bool.false_eq_true, ↓reduceIte]
+            exact valSound_nonsmooth_real (Carrier.mem_valInterval hs0)
+
+private theorem valSound_varAt' {cfg : EvalConfig} {d : Nat} {s : Shape} {vx : Carrier s}
+    {x₀ : DomPoint s} {g : DomPoint s → ℝ}
+    (hx : ValSound cfg cfg.prec s .real x₀ vx g) :
+    ValSound cfg cfg.prec (d :: s) .real (0, x₀) (Carrier.varAt' cfg.prec d s vx)
+      (fun (t, y) => g y + t) := by
+  refine ⟨soundAt_varAt' hx.soundAt_real, fun hsm => ?_⟩
+  unfold Carrier.varAt' at hsm
+  by_cases hsm0 : Carrier.isSmooth s vx = true
+  · simp only [hsm0, ↓reduceIte] at hsm
+    have hvx : Carrier.isFullySmooth s vx = true := by
+      have h0 := ((isFullySmooth_iff _).1 hsm).2 ⟨0, Nat.zero_lt_succ d⟩
+      simpa [Carrier.varAt, Jet.get_ofFn] using h0
+    obtain ⟨U, hUopen, hxU, hcd⟩ := localContDiff_open (hx.contDiffOn_of_real hvx)
+    have hprod : @IsOpen (DomPoint (d :: s)) (NormTop (d :: s)) (Set.univ ×ˢ U) :=
+      @IsOpen.prod ℝ (DomPoint s) _ (NormTop s) Set.univ U isOpen_univ hUopen
+    refine localContDiff_of_open hprod ⟨trivial, hxU⟩ ?_
+    exact ((hcd.comp contDiffOn_snd (fun (q : ℝ × DomPoint s) (hq : q ∈ Set.univ ×ˢ U) => hq.2)).add
+      contDiffOn_fst).congr (by rintro ⟨_, _⟩ _; rfl)
+  · have hsm0f : Carrier.isSmooth s vx = false := Bool.eq_false_iff.mpr hsm0
+    simp only [hsm0f, Bool.false_eq_true, ↓reduceIte] at hsm
+    have hf := Carrier.isSmooth_of_isFullySmooth hsm
+    simp [Carrier.isSmooth, Jet.smooth_ofFn] at hf
+
+private theorem valSound_evalDeriv {cfg : EvalConfig} {s : Shape} (n : Nat)
+    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
+    {fDen : DomPoint s → ℝ → ℝ}
+    {vx : Carrier s} {xDen : DomPoint s → ℝ} {x₀ : DomPoint s}
+    (hvf : ValSound cfg cfg.prec s (.fn .real .real) x₀ vf fDen)
+    (hx : ValSound cfg cfg.prec s .real x₀ vx xDen) :
+    ValSound cfg cfg.prec s .real x₀ (evalDeriv cfg s n vf vx)
+      (fun y => iteratedDeriv n (fDen y) (xDen y)) := by
+  have harg := valSound_varAt' (cfg := cfg) (d := n) hx
+  have hres := hvf [n] (0, x₀) (Carrier.varAt' cfg.prec n s vx)
+    (fun (t, y) => xDen y + t) rfl harg
+  have hex := Carrier.soundAt_extractDeriv hres.1
+  have hex' : SoundAt cfg.prec s (Carrier.extractDeriv cfg.prec n
+      (vf [n] (Carrier.varAt' cfg.prec n s vx))) x₀
+      (fun y => iteratedDeriv n (fDen y) (xDen y)) := by
+    refine soundAt_congr (Filter.Eventually.of_forall fun y => ?_) hex
+    dsimp only [DomPoint.dropPrefix]
+    rw [iteratedDeriv_comp_const_add_eq, add_zero]
+  cases s with
+  | nil => exact hex'
+  | cons d ds =>
+      unfold evalDeriv
+      dsimp only
+      by_cases hsm : Carrier.isFullySmooth (n :: d :: ds)
+          (vf [n] (Carrier.varAt' cfg.prec n (d :: ds) vx)) = true
+      · simp only [hsm, ↓reduceIte]
+        refine ⟨hex', fun _ => ?_⟩
+        exact localContDiff_iteratedDeriv_comp_add (hres.2 hsm)
+      · have hsmf : Carrier.isFullySmooth (n :: d :: ds)
+            (vf [n] (Carrier.varAt' cfg.prec n (d :: ds) vx)) = false :=
+          Bool.eq_false_iff.mpr hsm
+        simp only [hsmf, Bool.false_eq_true, ↓reduceIte]
+        exact valSound_nonsmooth_real (Carrier.mem_valInterval hex')
+
+private theorem valSound_evalIntegral01 {cfg : EvalConfig} {s : Shape} {x₀ : DomPoint s}
+    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
+    {fDen : DomPoint s → ℝ → ℝ}
+    (hvf : ValSound cfg cfg.prec s (.fn .real .real) x₀ vf fDen)
+    (hcont : ContinuousOn (fun t => fDen x₀ t) (Set.Icc (0 : ℝ) 1))
+    (hsmooth_cond : Carrier.isFullySmooth s (evalIntegral01Raw cfg s vf) = true →
+      IntegralSmoothCond s (fun q : ℝ × DomPoint s => fDen q.2 q.1) (Set.Icc (0 : ℝ) 1) x₀) :
+    ValSound cfg cfg.prec s .real x₀
+      (let res := evalIntegral01Raw cfg s vf
+       if Carrier.isFullySmooth s res then res
+       else Smooth.Optimize.nonsmoothValue s (Carrier.valInterval s res))
+      (fun y => ∫ t in (0 : ℝ)..1, fDen y t) := by
+  dsimp only
+  set res := evalIntegral01Raw cfg s vf
+  have hfC : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
+      SoundAt cfg.prec s (vf [] (Carrier.ofSInterval s I)) x₀ (fun y => fDen y x) := fun I x hx =>
+    (hvf [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl
+      (valSound_ofSInterval hx x₀)).soundAt_real
+  have hfMid : ∀ (m : Nat) (a b : Int), 0 ≤ a → a ≤ b → b ≤ BinaryGrid.scale cfg.prec →
+      SoundAt cfg.prec (m :: s)
+        (vf [m] (Carrier.varBox cfg.prec m (Smooth.Integral.midInterval a b)))
+        ((BinaryGrid.value cfg.prec a + BinaryGrid.value cfg.prec b) / 2, x₀)
+        (fun q : ℝ × DomPoint s => fDen q.2 q.1) := by
+    intro m a b _ _ _
+    have harg := valSound_varBox (cfg := cfg) (p := cfg.prec) (ds := s) m
+      (Smooth.Integral.mem_midInterval cfg.prec a b) (y₀ := x₀)
+    exact (hvf [m] (_, x₀) _ (fun (t, _) => t) rfl harg).1
+  have hfCell : ∀ (m : Nat) (a b : Int), 0 ≤ a → a ≤ b → b ≤ BinaryGrid.scale cfg.prec →
+      ∀ x ∈ Set.Icc (BinaryGrid.value cfg.prec a) (BinaryGrid.value cfg.prec b),
+        SoundAt cfg.prec (m :: s)
+          (vf [m] (Carrier.varBox cfg.prec m ⟨.finite a, .finite b⟩))
+          (x, x₀) (fun q : ℝ × DomPoint s => fDen q.2 q.1) := by
+    intro m a b _ _ _ x hx
+    have hxI : SInterval.mem cfg.prec x ⟨.finite a, .finite b⟩ :=
+      ⟨by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.1,
+       by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.2⟩
+    have harg := valSound_varBox (cfg := cfg) (p := cfg.prec) (ds := s) m hxI (y₀ := x₀)
+    exact (hvf [m] (x, x₀) _ (fun (t, _) => t) rfl harg).1
+  by_cases hsm : Carrier.isFullySmooth s res = true
+  · simp only [hsm, ↓reduceIte]
+    have hsound : SoundAt cfg.prec s res x₀ (fun y => ∫ t in (0 : ℝ)..1, fDen y t) := by
+      cases hqo : cfg.quadOrder with
+      | zero =>
+          rw [show res = evalIntegral01Raw cfg s vf from rfl, evalIntegral01Raw_zero hqo]
+          exact Smooth.Integral.soundAt_integral01Carrier hfC
+            (paramSmoothOn_of_integralSmoothCond (hsmooth_cond hsm))
+      | succ m =>
+          rw [show res = evalIntegral01Raw cfg s vf from rfl, evalIntegral01Raw_succ hqo]
+          exact Smooth.Integral.soundAt_integral01TaylorCarrier
+            (hfMid (m + 1)) (hfCell (m + 1 + 1))
+            (paramTaylorSmoothOn_of_integralSmoothCond (m + 1) (hsmooth_cond hsm))
+    refine valSound_of_real hsound ?_
+    cases s with
+    | nil => trivial
+    | cons d ds =>
+        intro _
+        exact localContDiff_integral01_of_integralSmoothCond (hsmooth_cond hsm)
+  · simp only [hsm, Bool.false_eq_true, ↓reduceIte]
+    have hmem : SInterval.mem cfg.prec (∫ t in (0 : ℝ)..1, fDen x₀ t)
+        (Carrier.valInterval s res) := by
+      cases hqo : cfg.quadOrder with
+      | zero =>
+          rw [show res = evalIntegral01Raw cfg s vf from rfl, evalIntegral01Raw_zero hqo]
+          exact Smooth.Integral.mem_valInterval_integral01Carrier
+            (f := fun q : ℝ × DomPoint s => fDen q.2 q.1) hfC hcont
+      | succ m =>
+          rw [show res = evalIntegral01Raw cfg s vf from rfl, evalIntegral01Raw_succ hqo]
+          exact Smooth.Integral.mem_valInterval_integral01TaylorCarrier
+            (hfMid (m + 1)) (hfCell (m + 1 + 1)) hcont
+    exact valSound_nonsmooth_real hmem
+
+private theorem valSound_real_sub_sbool {cfg : EvalConfig} {s : Shape}
+    {a b : Carrier s} {x₀ : DomPoint s} {f g : DomPoint s → ℝ}
+    (ha : ValSound cfg cfg.prec s .real x₀ a f)
+    (hb : ValSound cfg cfg.prec s .real x₀ b g) :
+    ValSound cfg cfg.prec s .sbool x₀ (Carrier.sub s a b) (fun y => f y - g y) := by
+  refine valSound_of_sbool (Carrier.soundAt_sub ha.soundAt_real hb.soundAt_real) ?_
+  cases s with
+  | nil => trivial
+  | cons d ds =>
+      intro hsm
+      obtain ⟨hsma, hsmb⟩ := isFullySmooth_sub hsm
+      obtain ⟨U₁, hU₁open, hxU₁, hcd₁⟩ := localContDiff_open (ha.2 hsma)
+      obtain ⟨U₂, hU₂open, hxU₂, hcd₂⟩ := localContDiff_open (hb.2 hsmb)
+      exact localContDiff_of_open (isOpen_inter_norm hU₁open hU₂open) ⟨hxU₁, hxU₂⟩
+        ((hcd₁.mono Set.inter_subset_left).sub (hcd₂.mono Set.inter_subset_right))
+
+private theorem valSound_neg_sbool {cfg : EvalConfig} {s : Shape}
+    {a : Carrier s} {x₀ : DomPoint s} {f : DomPoint s → ℝ}
+    (ha : ValSound cfg cfg.prec s .sbool x₀ a f) :
+    ValSound cfg cfg.prec s .sbool x₀ (Carrier.neg s a) (fun y => -f y) := by
+  refine valSound_of_sbool (Carrier.soundAt_neg ha.soundAt_sbool) ?_
+  cases s with
+  | nil => trivial
+  | cons d ds =>
+      intro hsm
+      obtain ⟨U, hUopen, hxU, hcd⟩ := localContDiff_open (ha.2 (isFullySmooth_neg hsm))
+      exact localContDiff_of_open hUopen hxU hcd.neg
+
+private theorem valSound_min_sbool {cfg : EvalConfig} {s : Shape}
+    {a b : Carrier s} {x₀ : DomPoint s} {f g : DomPoint s → ℝ}
+    (ha : ValSound cfg cfg.prec s .sbool x₀ a f)
+    (hb : ValSound cfg cfg.prec s .sbool x₀ b g) :
+    ValSound cfg cfg.prec s .sbool x₀ (Carrier.min s a b) (fun y => min (f y) (g y)) := by
+  refine valSound_of_sbool (Carrier.soundAt_min ha.soundAt_sbool hb.soundAt_sbool) ?_
+  cases s with
+  | nil => trivial
+  | cons d ds =>
+      intro hsm
+      exact localContDiff_min_of_carrier ha.1 hb.1 ha.2 hb.2 hsm
+
+private theorem valSound_max_sbool {cfg : EvalConfig} {s : Shape}
+    {a b : Carrier s} {x₀ : DomPoint s} {f g : DomPoint s → ℝ}
+    (ha : ValSound cfg cfg.prec s .sbool x₀ a f)
+    (hb : ValSound cfg cfg.prec s .sbool x₀ b g) :
+    ValSound cfg cfg.prec s .sbool x₀ (Carrier.max s a b) (fun y => max (f y) (g y)) := by
+  refine valSound_of_sbool (Carrier.soundAt_max ha.soundAt_sbool hb.soundAt_sbool) ?_
+  cases s with
+  | nil => trivial
+  | cons d ds =>
+      intro hsm
+      exact localContDiff_max_of_carrier ha.1 hb.1 ha.2 hb.2 hsm
+
+private theorem mem_valInterval_eval0 {cfg : EvalConfig} {s : Shape} {x₀ : DomPoint s}
+    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
+    {fDen : DomPoint s → ℝ → ℝ}
+    (hvf : ValSound cfg cfg.prec s (.fn .real .real) x₀ vf fDen) :
+    ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
+      SInterval.mem cfg.prec (fDen x₀ x)
+        (Carrier.valInterval s (vf [] (Carrier.ofSInterval s I))) := fun I x hx =>
+  Carrier.mem_valInterval
+    ((hvf [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl
+      (valSound_ofSInterval hx x₀)).soundAt_real)
+
+private theorem mem_valInterval_eval0_sbool {cfg : EvalConfig} {s : Shape} {x₀ : DomPoint s}
+    {vp : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
+    {pDen : DomPoint s → ℝ → ℝ}
+    (hvp : ValSound cfg cfg.prec s (.fn .real .sbool) x₀ vp pDen) :
+    ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
+      SInterval.mem cfg.prec (pDen x₀ x)
+        (Carrier.valInterval s (vp [] (Carrier.ofSInterval s I))) := fun I x hx =>
+  Carrier.mem_valInterval
+    ((hvp [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl
+      (valSound_ofSInterval hx x₀)).soundAt_sbool)
+
+private theorem soundAt_collapseTail_eval1 {cfg : EvalConfig} {s : Shape} {x₀ : DomPoint s}
+    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
+    {fDen : DomPoint s → ℝ → ℝ}
+    (hvf : ValSound cfg cfg.prec s (.fn .real .real) x₀ vf fDen) :
+    ∀ (I : SInterval) (t₀ : ℝ), SInterval.mem cfg.prec t₀ I →
+      SoundAt cfg.prec [1] (Carrier.collapseTail 1 s (vf [1] (Carrier.varBox cfg.prec 1 I)))
+        (t₀, ()) (fun q => fDen x₀ q.1) := fun I t₀ ht =>
+  soundAt_collapseTail ((hvf [1] (t₀, x₀) (Carrier.varBox cfg.prec 1 I) (fun (t, _) => t) rfl
+    (valSound_varBox 1 ht)).1)
+
+private theorem valSmooth_evalGaussianIntegral {cfg : EvalConfig} {s : Shape}
+    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
+    {x₀ : DomPoint s} {f : DomPoint s → ℝ} :
+    ValSmooth s (evalGaussianIntegral cfg s vf) x₀ f := by
+  unfold evalGaussianIntegral
+  exact valSmooth_nonsmoothValue
+
+private theorem valSmooth_evalGammaExpectation {cfg : EvalConfig} {s : Shape}
+    {vα : Carrier s} {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
+    {x₀ : DomPoint s} {f : DomPoint s → ℝ} :
+    ValSmooth s (evalGammaExpectation cfg s vα vf) x₀ f := by
+  unfold evalGammaExpectation
+  exact valSmooth_nonsmoothValue
+
+private theorem valSmooth_evalPoissonExpectation {cfg : EvalConfig} {s : Shape}
+    {vlam : Carrier s} {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
+    {x₀ : DomPoint s} {f : DomPoint s → ℝ} :
+    ValSmooth s (evalPoissonExpectation cfg s vlam vf) x₀ f := by
+  unfold evalPoissonExpectation
+  exact valSmooth_nonsmoothValue
 
 /-! ### 8. Main Soundness Theorems (`eval_sound`, `eval_sound_pure`) -/
 
@@ -1613,8 +2747,17 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
       exact ⟨iha s x₀ env envDen henv hreg.1, ihb s x₀ env envDen henv hreg.2⟩
   | fst p ih => exact (ih s x₀ env envDen henv hreg).1
   | snd p ih => exact (ih s x₀ env envDen henv hreg).2
-  | ratLit q => exact Carrier.soundAt_ofRat cfg.prec s q x₀
-  | pi => exact Carrier.soundAt_pi cfg.prec (SInterval.defaultTerms cfg.prec) s x₀
+  | ratLit q =>
+      refine valSound_of_real (Carrier.soundAt_ofRat cfg.prec s q x₀) ?_
+      cases s with
+      | nil => trivial
+      | cons _ _ => intro _; exact localContDiff_const _
+  | pi =>
+      refine valSound_of_real
+        (Carrier.soundAt_pi cfg.prec (SInterval.defaultTerms cfg.prec) s x₀) ?_
+      cases s with
+      | nil => trivial
+      | cons _ _ => intro _; exact localContDiff_const _
   | intLit n => exact Filter.EventuallyEq.rfl
   | intToReal e ih =>
       have he := ih s x₀ env envDen henv hreg
@@ -1623,8 +2766,9 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
         he.mono fun y hy => by
           dsimp only [Term.denote]
           exact congrArg (Int.cast : Int → ℝ) hy.symm
-      refine soundAt_congr heCast ?_
-      exact Carrier.soundAt_ofSInterval (by simpa using SInterval.mem_ofInt cfg.prec (eval cfg s e env)) x₀
+      refine valSound_congr (τ := .real) heCast ?_
+      exact valSound_ofSInterval
+        (by simpa using SInterval.mem_ofInt cfg.prec (eval cfg s e env)) x₀
   | intAdd a b iha ihb =>
       have ha := iha s x₀ env envDen henv hreg.1
       have hb := ihb s x₀ env envDen henv hreg.2
@@ -1682,160 +2826,92 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
           exact (hstep [] x₀ (k : Int) (fun _ => (k : Int)) rfl Filter.EventuallyEq.rfl)
             [] x₀ _ _ rfl ihk
   | unaryOp op e ih =>
-      exact soundAt_evalUnaryOp (ih s x₀ env envDen henv hreg)
+      exact valSound_evalUnaryOp (ih s x₀ env envDen henv hreg)
   | binaryOp op a b iha ihb =>
-      exact soundAt_evalBinaryOp
+      exact valSound_evalBinaryOp
         (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
   | powNat n e ih =>
-      exact Carrier.soundAt_pow (ih s x₀ env envDen henv hreg) n
+      exact valSound_evalPowNat (ih s x₀ env envDen henv hreg)
   | sboolLit b =>
       cases b
-      · simpa [ValSound, eval, Term.denote] using Carrier.soundAt_neg (Carrier.soundAt_one cfg.prec s x₀)
-      · simpa [ValSound, eval, Term.denote] using Carrier.soundAt_one cfg.prec s x₀
+      · refine valSound_neg_sbool (valSound_of_sbool (Carrier.soundAt_one cfg.prec s x₀) ?_)
+        cases s with
+        | nil => trivial
+        | cons _ _ => intro _; exact localContDiff_const _
+      · refine valSound_of_sbool (Carrier.soundAt_one cfg.prec s x₀) ?_
+        cases s with
+        | nil => trivial
+        | cons _ _ => intro _; exact localContDiff_const _
   | ltReal a b iha ihb =>
-      exact Carrier.soundAt_sub (ihb s x₀ env envDen henv hreg.2) (iha s x₀ env envDen henv hreg.1)
+      exact valSound_real_sub_sbool
+        (ihb s x₀ env envDen henv hreg.2) (iha s x₀ env envDen henv hreg.1)
   | gtReal a b iha ihb =>
-      exact Carrier.soundAt_sub (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
+      exact valSound_real_sub_sbool
+        (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
   | sNot x ih =>
-      exact Carrier.soundAt_neg (ih s x₀ env envDen henv hreg)
+      exact valSound_neg_sbool (ih s x₀ env envDen henv hreg)
   | sAnd a b iha ihb =>
-      exact Carrier.soundAt_min (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
+      exact valSound_min_sbool
+        (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
   | sOr a b iha ihb =>
-      exact Carrier.soundAt_max (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
+      exact valSound_max_sbool
+        (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
   | deriv f x ihf ihx =>
-      have hf := ihf s x₀ env envDen henv hreg.1
-      have hx := ihx s x₀ env envDen henv hreg.2
-      have harg := soundAt_varAt' (p := cfg.prec) (d := 1) hx
-      have hres := hf [1] (0, x₀) (Carrier.varAt' cfg.prec 1 s (eval cfg s x env))
-        (fun (t, y) => x.denote (envDen y) + t) rfl harg
-      have hex := Carrier.soundAt_extractDeriv hres
-      refine soundAt_congr (Filter.Eventually.of_forall fun y => ?_) hex
-      dsimp only [DomPoint.dropPrefix, Term.denote]
-      rw [iteratedDeriv_one, deriv_comp_const_add_eq, add_zero]
+      have hdv := valSound_evalDeriv (cfg := cfg) 1
+        (ihf s x₀ env envDen henv hreg.1) (ihx s x₀ env envDen henv hreg.2)
+      refine valSound_congr (τ := .real) (Filter.Eventually.of_forall fun y => ?_) hdv
+      simp only [Term.denote, iteratedDeriv_one]
   | nthDeriv n f x ihf ihx =>
-      have hf := ihf s x₀ env envDen henv hreg.1
-      have hx := ihx s x₀ env envDen henv hreg.2
-      have harg := soundAt_varAt' (p := cfg.prec) (d := n) hx
-      have hres := hf [n] (0, x₀) (Carrier.varAt' cfg.prec n s (eval cfg s x env))
-        (fun (t, y) => x.denote (envDen y) + t) rfl harg
-      have hex := Carrier.soundAt_extractDeriv hres
-      refine soundAt_congr (Filter.Eventually.of_forall fun y => ?_) hex
-      dsimp only [DomPoint.dropPrefix, Term.denote]
-      rw [iteratedDeriv_comp_const_add_eq, add_zero]
+      exact valSound_evalDeriv (cfg := cfg) n
+        (ihf s x₀ env envDen henv hreg.1) (ihx s x₀ env envDen henv hreg.2)
   | integral01 f ih =>
-      rcases hreg with ⟨hreg_f, hcont, hparam⟩
-      have hf := ih s x₀ env envDen henv hreg_f
-      have hfC : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
-          SoundAt cfg.prec s ((eval cfg s f env) [] (Carrier.ofSInterval s I)) x₀
-            (fun y => (f.denote (envDen y)) x) := fun I x hx =>
-        hf [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl (Carrier.soundAt_ofSInterval hx x₀)
-      dsimp only [eval]
-      set res := Smooth.Integral.integral01Carrier cfg.prec cfg.quadDepth s
-        (fun I => (eval cfg s f env) [] (Carrier.ofSInterval s I))
-      by_cases hsm : Carrier.isFullySmooth s res = true
-      · simp only [hsm, ↓reduceIte]
-        exact Smooth.Integral.soundAt_integral01Carrier hfC (hparam hsm)
-      · simp only [hsm, Bool.false_eq_true, ↓reduceIte]
-        exact Smooth.Optimize.soundAt_nonsmoothValue
-          (Smooth.Integral.mem_valInterval_integral01Carrier
-            (f := fun (x, y) => (f.denote (envDen y)) x) hfC hcont)
+      rcases hreg with ⟨hreg_f, hcont, hsmooth_cond⟩
+      exact valSound_evalIntegral01 (ih s x₀ env envDen henv hreg_f) hcont hsmooth_cond
   | max01 f ih =>
       rcases hreg with ⟨hreg_f, hcont⟩
       have hf := ih s x₀ env envDen henv hreg_f
-      have hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
-          SInterval.mem cfg.prec ((f.denote (envDen x₀)) x)
-            (Carrier.valInterval s ((eval cfg s f env) [] (Carrier.ofSInterval s I))) :=
-        fun I x hx => Carrier.mem_valInterval
-          (hf [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl (Carrier.soundAt_ofSInterval hx x₀))
-      have hf1 : ∀ (I : SInterval) (t₀ : ℝ), SInterval.mem cfg.prec t₀ I →
-          SoundAt cfg.prec [1]
-            (Carrier.collapseTail 1 s ((eval cfg s f env) [1] (Carrier.varBox cfg.prec 1 I)))
-            (t₀, ()) (fun q => (f.denote (envDen x₀)) q.1) := fun I t₀ ht =>
-        soundAt_collapseTail (hf [1] (t₀, x₀) (Carrier.varBox cfg.prec 1 I) (fun (t, _) => t) rfl
-          (Carrier.soundAt_varBox 1 ht))
-      exact Smooth.Optimize.soundAt_nonsmoothValue (Smooth.Optimize.mem_max01 hfI hf1 hcont)
+      exact valSound_nonsmooth_real
+        (Smooth.Optimize.mem_max01 (mem_valInterval_eval0 hf) (soundAt_collapseTail_eval1 hf) hcont)
   | min01 f ih =>
       rcases hreg with ⟨hreg_f, hcont⟩
       have hf := ih s x₀ env envDen henv hreg_f
-      have hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
-          SInterval.mem cfg.prec ((f.denote (envDen x₀)) x)
-            (Carrier.valInterval s ((eval cfg s f env) [] (Carrier.ofSInterval s I))) :=
-        fun I x hx => Carrier.mem_valInterval
-          (hf [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl (Carrier.soundAt_ofSInterval hx x₀))
-      have hf1 : ∀ (I : SInterval) (t₀ : ℝ), SInterval.mem cfg.prec t₀ I →
-          SoundAt cfg.prec [1]
-            (Carrier.collapseTail 1 s ((eval cfg s f env) [1] (Carrier.varBox cfg.prec 1 I)))
-            (t₀, ()) (fun q => (f.denote (envDen x₀)) q.1) := fun I t₀ ht =>
-        soundAt_collapseTail (hf [1] (t₀, x₀) (Carrier.varBox cfg.prec 1 I) (fun (t, _) => t) rfl
-          (Carrier.soundAt_varBox 1 ht))
-      exact Smooth.Optimize.soundAt_nonsmoothValue (Smooth.Optimize.mem_min01 hfI hf1 hcont)
+      exact valSound_nonsmooth_real
+        (Smooth.Optimize.mem_min01 (mem_valInterval_eval0 hf) (soundAt_collapseTail_eval1 hf) hcont)
   | argmax01 f ih =>
       rcases hreg with ⟨hreg_f, hcont⟩
       have hf := ih s x₀ env envDen henv hreg_f
-      have hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
-          SInterval.mem cfg.prec ((f.denote (envDen x₀)) x)
-            (Carrier.valInterval s ((eval cfg s f env) [] (Carrier.ofSInterval s I))) :=
-        fun I x hx => Carrier.mem_valInterval
-          (hf [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl (Carrier.soundAt_ofSInterval hx x₀))
-      have hf1 : ∀ (I : SInterval) (t₀ : ℝ), SInterval.mem cfg.prec t₀ I →
-          SoundAt cfg.prec [1]
-            (Carrier.collapseTail 1 s ((eval cfg s f env) [1] (Carrier.varBox cfg.prec 1 I)))
-            (t₀, ()) (fun q => (f.denote (envDen x₀)) q.1) := fun I t₀ ht =>
-        soundAt_collapseTail (hf [1] (t₀, x₀) (Carrier.varBox cfg.prec 1 I) (fun (t, _) => t) rfl
-          (Carrier.soundAt_varBox 1 ht))
-      exact Smooth.Optimize.soundAt_nonsmoothValue (Smooth.Optimize.mem_sInf_argmax01 hfI hf1 hcont)
+      exact valSound_nonsmooth_real
+        (Smooth.Optimize.mem_sInf_argmax01 (mem_valInterval_eval0 hf) (soundAt_collapseTail_eval1 hf) hcont)
   | argmin01 f ih =>
       rcases hreg with ⟨hreg_f, hcont⟩
       have hf := ih s x₀ env envDen henv hreg_f
-      have hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
-          SInterval.mem cfg.prec ((f.denote (envDen x₀)) x)
-            (Carrier.valInterval s ((eval cfg s f env) [] (Carrier.ofSInterval s I))) :=
-        fun I x hx => Carrier.mem_valInterval
-          (hf [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl (Carrier.soundAt_ofSInterval hx x₀))
-      have hf1 : ∀ (I : SInterval) (t₀ : ℝ), SInterval.mem cfg.prec t₀ I →
-          SoundAt cfg.prec [1]
-            (Carrier.collapseTail 1 s ((eval cfg s f env) [1] (Carrier.varBox cfg.prec 1 I)))
-            (t₀, ()) (fun q => (f.denote (envDen x₀)) q.1) := fun I t₀ ht =>
-        soundAt_collapseTail (hf [1] (t₀, x₀) (Carrier.varBox cfg.prec 1 I) (fun (t, _) => t) rfl
-          (Carrier.soundAt_varBox 1 ht))
-      exact Smooth.Optimize.soundAt_nonsmoothValue (Smooth.Optimize.mem_sInf_argmin01 hfI hf1 hcont)
+      exact valSound_nonsmooth_real
+        (Smooth.Optimize.mem_sInf_argmin01 (mem_valInterval_eval0 hf) (soundAt_collapseTail_eval1 hf) hcont)
   | forall01 p ih =>
       rcases hreg with ⟨hreg_p, hcont⟩
       have hp := ih s x₀ env envDen henv hreg_p
-      have hpI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
-          SInterval.mem cfg.prec ((p.denote (envDen x₀)) x)
-            (Carrier.valInterval s ((eval cfg s p env) [] (Carrier.ofSInterval s I))) :=
-        fun I x hx => Carrier.mem_valInterval
-          (hp [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl (Carrier.soundAt_ofSInterval hx x₀))
-      exact Smooth.Optimize.soundAt_nonsmoothValue (Smooth.Optimize.mem_forall01 hpI hcont)
+      exact valSound_nonsmooth_sbool
+        (Smooth.Optimize.mem_forall01 (mem_valInterval_eval0_sbool hp) hcont)
   | exists01 p ih =>
       rcases hreg with ⟨hreg_p, hcont⟩
       have hp := ih s x₀ env envDen henv hreg_p
-      have hpI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
-          SInterval.mem cfg.prec ((p.denote (envDen x₀)) x)
-            (Carrier.valInterval s ((eval cfg s p env) [] (Carrier.ofSInterval s I))) :=
-        fun I x hx => Carrier.mem_valInterval
-          (hp [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl (Carrier.soundAt_ofSInterval hx x₀))
-      exact Smooth.Optimize.soundAt_nonsmoothValue (Smooth.Optimize.mem_exists01 hpI hcont)
+      exact valSound_nonsmooth_sbool
+        (Smooth.Optimize.mem_exists01 (mem_valInterval_eval0_sbool hp) hcont)
   | cutRoot f ih =>
       rcases hreg with ⟨hreg_f, hcont, hdiff, hmono, hroot⟩
       have hf := ih s x₀ env envDen henv hreg_f
       have hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
           SInterval.mem cfg.prec ((f.denote (envDen x₀)) x)
             (Carrier.valInterval s ((eval cfg s f env) [] (Carrier.ofSInterval s I))) :=
-        fun I x hx => Carrier.mem_valInterval
-          (hf [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl (Carrier.soundAt_ofSInterval hx x₀))
+        mem_valInterval_eval0 hf
       have hdfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
           SInterval.mem cfg.prec (_root_.deriv (f.denote (envDen x₀)) x)
             (Carrier.extractDeriv cfg.prec 1
               (Carrier.collapseTail 1 s ((eval cfg s f env) [1] (Carrier.varBox cfg.prec 1 I)))) := by
         intro I x hx
-        have h1 := soundAt_collapseTail
-          (hf [1] (x, x₀) (Carrier.varBox cfg.prec 1 I) (fun (t, _) => t) rfl
-            (Carrier.soundAt_varBox 1 hx))
-        have hex := Carrier.soundAt_extractDeriv h1
+        have hex := Carrier.soundAt_extractDeriv (soundAt_collapseTail_eval1 hf I x hx)
         simpa [SoundAt, DomPoint.dropPrefix, iteratedDeriv_one] using hex
-      apply Smooth.Optimize.soundAt_nonsmoothValue
+      apply valSound_nonsmooth_real
       dsimp only [eval, Term.denote]
       set fDen := f.denote (envDen x₀)
       set fI := fun I => Carrier.valInterval s ((eval cfg s f env) [] (Carrier.ofSInterval s I))
@@ -1941,19 +3017,15 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
       have hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
           SInterval.mem cfg.prec ((f.denote (envDen x₀)) x)
             (Carrier.valInterval s ((eval cfg s f env) [] (Carrier.ofSInterval s I))) :=
-        fun I x hx => Carrier.mem_valInterval
-          (hf [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl (Carrier.soundAt_ofSInterval hx x₀))
+        mem_valInterval_eval0 hf
       have hdfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
           SInterval.mem cfg.prec (_root_.deriv (f.denote (envDen x₀)) x)
             (Carrier.extractDeriv cfg.prec 1
               (Carrier.collapseTail 1 s ((eval cfg s f env) [1] (Carrier.varBox cfg.prec 1 I)))) := by
         intro I x hx
-        have h1 := soundAt_collapseTail
-          (hf [1] (x, x₀) (Carrier.varBox cfg.prec 1 I) (fun (t, _) => t) rfl
-            (Carrier.soundAt_varBox 1 hx))
-        have hex := Carrier.soundAt_extractDeriv h1
+        have hex := Carrier.soundAt_extractDeriv (soundAt_collapseTail_eval1 hf I x hx)
         simpa [SoundAt, DomPoint.dropPrefix, iteratedDeriv_one] using hex
-      apply Smooth.Optimize.soundAt_nonsmoothValue
+      apply valSound_nonsmooth_real
       dsimp only [eval, Term.denote]
       have hm := Smooth.Root.mem_firstRoot (p := cfg.prec) (scanDepth := min cfg.rootSteps 12)
         (refineSteps := cfg.rootSteps) hcont hdiff hfI hdfI
@@ -1972,13 +3044,19 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
       simp only [hiff, Bool.false_eq_true, ↓reduceIte] at *
       exact hm.2.2.2 hroot hnotpos
   | gaussianIntegral f ih =>
-      exact soundAt_evalGaussianIntegral (ih s x₀ env envDen henv hreg)
+      exact valSound_of_real
+        (soundAt_evalGaussianIntegral (ih s x₀ env envDen henv hreg))
+        valSmooth_evalGaussianIntegral
   | gammaExpectation α f iha ihf =>
-      exact soundAt_evalGammaExpectation
-        (iha s x₀ env envDen henv hreg.1) (ihf s x₀ env envDen henv hreg.2)
+      exact valSound_of_real
+        (soundAt_evalGammaExpectation
+          (iha s x₀ env envDen henv hreg.1).soundAt_real (ihf s x₀ env envDen henv hreg.2))
+        valSmooth_evalGammaExpectation
   | poissonExpectation rate f ihr ihf =>
-      exact soundAt_evalPoissonExpectation
-        (ihr s x₀ env envDen henv hreg.1) (ihf s x₀ env envDen henv hreg.2)
+      exact valSound_of_real
+        (soundAt_evalPoissonExpectation
+          (ihr s x₀ env envDen henv hreg.1).soundAt_real (ihf s x₀ env envDen henv hreg.2))
+        valSmooth_evalPoissonExpectation
 
 /-- Fundamental soundness theorem for `Smooth.Lang.eval` against `Term.denote`. -/
 theorem eval_sound (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy}
@@ -2216,5 +3294,127 @@ theorem termForallExpGtId_pos : 0 < termForallExpGtId.denote .nil := by
     simp [Term.denote, UnaryOp.denote, DenoteEnv.lookup]
   rw [hfun]
   fun_prop
+
+theorem check_termIntegralExpNegSq_tight :
+    checkClosedBound { prec := 24, quadDepth := 3, quadOrder := 6 }
+      termIntegralExpNegSq (7468 / 10000) (7469 / 10000) = true := by
+  decide +kernel
+
+theorem termIntegralExpNegSq_tight_mem_Icc :
+    (∫ x in (0 : ℝ)..1, Real.exp (-(x ^ 2))) ∈
+      Set.Icc (7468 / 10000 : ℝ) (7469 / 10000) := by
+  have hmem : termIntegralExpNegSq.denote .nil ∈
+      Set.Icc ((7468 / 10000 : Rat) : ℝ) ((7469 / 10000 : Rat) : ℝ) :=
+    mem_Icc_of_checkClosedBound
+      (termRegular_integral01_closed (by decide) (by
+        have hfun :
+            (Term.lam (.unaryOp .exp (.unaryOp .neg (.powNat 2 (.var .here)))) :
+              Term [] (.fn .real .real)).denote .nil = fun x => Real.exp (-(x ^ 2)) := by
+          funext x
+          simp [Term.denote, UnaryOp.denote, DenoteEnv.lookup]
+        rw [hfun]
+        fun_prop))
+      check_termIntegralExpNegSq_tight
+  have hden : termIntegralExpNegSq.denote .nil = ∫ x in (0 : ℝ)..1, Real.exp (-(x ^ 2)) := by
+    simp [termIntegralExpNegSq, Term.denote, UnaryOp.denote, DenoteEnv.lookup]
+  rw [hden] at hmem
+  norm_num at hmem ⊢
+  exact hmem
+
+/-- Closed term computing `iteratedDeriv 2 (fun t => ∫ x in (0 : ℝ)..1, Real.exp (t * x)) 1`. -/
+def termSecondDerivIntegralExpMul : Term [] .real :=
+  .nthDeriv 2
+    (.lam (.integral01 (.lam (.unaryOp .exp (.binaryOp .mul (.var (.there .here)) (.var .here))))))
+    (.ratLit 1)
+
+theorem check_termSecondDerivIntegralExpMul :
+    checkClosedBound { prec := 24, quadDepth := 2, quadOrder := 4 }
+      termSecondDerivIntegralExpMul (718 / 1000) (719 / 1000) = true := by
+  decide +kernel
+
+theorem termSecondDerivIntegralExpMul_mem_Icc :
+    iteratedDeriv 2 (fun t => ∫ x in (0 : ℝ)..1, Real.exp (t * x)) 1 ∈
+      Set.Icc (718 / 1000 : ℝ) (719 / 1000) := by
+  let cfg : EvalConfig := { prec := 24, quadDepth := 2, quadOrder := 4 }
+  have hreg : TermRegular cfg [] termSecondDerivIntegralExpMul (fun _ => .nil) := by
+    intro x₀ env _
+    cases x₀
+    dsimp only [termSecondDerivIntegralExpMul, TermRegularWith]
+    refine ⟨?_, trivial⟩
+    intro ext y₀ varg argDen _ harg
+    refine ⟨fun _ _ _ _ _ _ => ⟨trivial, trivial⟩, ?_, ?_⟩
+    · simp only [Term.denote, UnaryOp.denote, BinaryOp.denote, DenoteEnv.lookup]
+      fun_prop
+    · cases ext with
+      | nil =>
+          intro _
+          cases y₀
+          simp only [List.nil_append, IntegralSmoothCond, Term.denote, UnaryOp.denote,
+            BinaryOp.denote, DenoteEnv.lookup]
+          fun_prop
+      | cons d ds =>
+          intro hsm
+          have hvarg : Carrier.isFullySmooth (d :: ds ++ []) varg = true := by
+            by_contra hnot
+            have hstep : ∀ (m : Nat) (a : Carrier (m :: (d :: ds ++ []))),
+                let res := eval cfg (m :: (d :: ds ++ []))
+                  (.unaryOp .exp (.binaryOp .mul (.var (.there .here)) (.var .here)))
+                  (.cons a (EvalEnv.liftPrefix [m] (d :: ds ++ [])
+                    (.cons varg (env.liftPrefix (d :: ds) []))))
+                res.smooth = false ∧
+                (res.get ⟨0, Nat.zero_lt_succ m⟩).smooth = false := by
+              intro m a
+              have hlft : Carrier.isFullySmooth (m :: (d :: ds ++ []))
+                  (Carrier.liftPrefix [m] (d :: ds ++ []) varg) = false := by
+                by_contra hlt
+                exact hnot (isFullySmooth_liftPrefix [m] (d :: ds ++ []) varg
+                  (by cases h : Carrier.isFullySmooth _ _ <;> simp_all))
+              have hmul : Carrier.isFullySmooth (m :: (d :: ds ++ []))
+                  (evalBinaryOp cfg (m :: (d :: ds ++ [])) .mul
+                    (Carrier.liftPrefix [m] (d :: ds ++ []) varg) a) = false := by
+                simp only [evalBinaryOp, hlft, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+                  isFullySmooth_nonsmoothValue]
+              dsimp only
+              simp only [eval, EvalEnv.lookup, EvalEnv.liftPrefix, Val.liftPrefix,
+                evalUnaryOp, hmul, Bool.false_eq_true, ↓reduceIte,
+                Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn, Jet.get_ofFn]
+              exact ⟨trivial, rfl⟩
+            have hpart_ne := uniformPartition_ne_nil cfg.prec cfg.quadDepth
+            have hres_sm : (evalIntegral01Raw cfg (d :: ds ++ [])
+                (eval cfg (d :: ds ++ [])
+                  (.lam (.unaryOp .exp (.binaryOp .mul (.var (.there .here)) (.var .here))))
+                  (.cons varg (env.liftPrefix (d :: ds) [])))).smooth = false := by
+              rw [evalIntegral01Raw_succ (m := 3) rfl]
+              dsimp only [cfg, Smooth.Integral.integral01TaylorCarrier]
+              refine sumTaylorCellsCarrier_smooth_false hpart_ne (fun c _ => ?_)
+              have h1 := hstep 4 (Carrier.varBox 24 4 (Smooth.Integral.midInterval c.1 c.2))
+              have h2 := hstep 5 (Carrier.varBox 24 5 ⟨.finite c.1, .finite c.2⟩)
+              exact ⟨h1.1, h2.1, h2.2⟩
+            have hs0 : (evalIntegral01Raw cfg (d :: ds ++ [])
+                (eval cfg (d :: ds ++ [])
+                  (.lam (.unaryOp .exp (.binaryOp .mul (.var (.there .here)) (.var .here))))
+                  (.cons varg (env.liftPrefix (d :: ds) [])))).smooth = true :=
+              Carrier.isSmooth_of_isFullySmooth hsm
+            rw [hres_sm] at hs0
+            exact Bool.noConfusion hs0
+          obtain ⟨U, hUopen, hxU, hcd⟩ := localContDiff_open (harg.2 hvarg)
+          refine ⟨Set.univ, U, isOpen_univ, Set.subset_univ _, ?_, ?_⟩
+          · have hUmem : U ∈ @nhds (DomPoint (d :: ds ++ [])) (NormTop (d :: ds ++ [])) y₀ :=
+              @IsOpen.mem_nhds (DomPoint (d :: ds ++ [])) (NormTop (d :: ds ++ [])) _ _ hUopen hxU
+            unfold NormTop at hUmem
+            rw [topologicalSpace_domPoint_eq (d :: ds ++ [])] at hUmem
+            exact hUmem
+          · dsimp only [Term.denote, UnaryOp.denote, BinaryOp.denote, DenoteEnv.lookup]
+            exact Real.contDiff_exp.comp_contDiffOn
+              ((hcd.comp (contDiffOn_snd (s := Set.univ ×ˢ U)) fun _ h => h.2).mul
+                (contDiffOn_fst (s := Set.univ ×ˢ U)))
+  have hmem := mem_Icc_of_checkClosedBound hreg check_termSecondDerivIntegralExpMul
+  have hden : termSecondDerivIntegralExpMul.denote .nil =
+      iteratedDeriv 2 (fun t => ∫ x in (0 : ℝ)..1, Real.exp (t * x)) 1 := by
+    simp [termSecondDerivIntegralExpMul, Term.denote, UnaryOp.denote, BinaryOp.denote,
+      DenoteEnv.lookup]
+  rw [hden] at hmem
+  norm_num at hmem ⊢
+  exact hmem
 
 end Smooth.Lang

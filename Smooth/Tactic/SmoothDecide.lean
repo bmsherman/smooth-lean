@@ -12,6 +12,8 @@ public import Smooth.Cert.Probability
 public meta import Smooth.Cert.Probability
 public import Smooth.Tactic.Reify
 public meta import Smooth.Tactic.Reify
+public import Smooth.Tactic.Reflect
+public meta import Smooth.Tactic.Reflect
 public meta import Lean
 public meta import Lean.Meta.Native
 
@@ -41,333 +43,6 @@ goals via kernel-checked reflection into `Smooth.Lang.Term` and `Smooth.Lang.eva
 -/
 
 namespace Smooth.Tactic
-
-section Helpers
-
-@[expose] public section
-
-open Smooth
-open Smooth.Lang
-open FloatLib.Numerics.Interval
-
-/-! ### Additional Rational Cast Helpers -/
-
-theorem ratCast_add {q₁ q₂ : ℚ} {x₁ x₂ : ℝ} (h₁ : (q₁ : ℝ) = x₁) (h₂ : (q₂ : ℝ) = x₂) :
-    ((q₁ + q₂ : ℚ) : ℝ) = x₁ + x₂ := by
-  rw [Rat.cast_add, h₁, h₂]
-
-theorem ratCast_sub {q₁ q₂ : ℚ} {x₁ x₂ : ℝ} (h₁ : (q₁ : ℝ) = x₁) (h₂ : (q₂ : ℝ) = x₂) :
-    ((q₁ - q₂ : ℚ) : ℝ) = x₁ - x₂ := by
-  rw [Rat.cast_sub, h₁, h₂]
-
-theorem ratCast_mul {q₁ q₂ : ℚ} {x₁ x₂ : ℝ} (h₁ : (q₁ : ℝ) = x₁) (h₂ : (q₂ : ℝ) = x₂) :
-    ((q₁ * q₂ : ℚ) : ℝ) = x₁ * x₂ := by
-  rw [Rat.cast_mul, h₁, h₂]
-
-theorem ratCast_pow {q : ℚ} {x : ℝ} (n : ℕ) (h : (q : ℝ) = x) :
-    ((q ^ n : ℚ) : ℝ) = x ^ n := by
-  rw [Rat.cast_pow, h]
-
-theorem ratCast_zpow {q : ℚ} {x : ℝ} (z : ℤ) (h : (q : ℝ) = x) :
-    ((q ^ z : ℚ) : ℝ) = x ^ z := by
-  rw [Rat.cast_zpow, h]
-
-/-! ### One-Sided & Generalized Bound Reflection Helpers -/
-
-/-- Computable kernel-checkable lower bound checker `lo ≤ t.denote .nil`. -/
-def checkClosedLower (cfg : EvalConfig) (t : Term [] .real) (lo : Rat) : Bool :=
-  Smooth.Cert.checkLowerRat cfg.prec (evalClosed cfg t) lo
-
-/-- Computable kernel-checkable upper bound checker `t.denote .nil ≤ hi`. -/
-def checkClosedUpper (cfg : EvalConfig) (t : Term [] .real) (hi : Rat) : Bool :=
-  Smooth.Cert.checkUpperRat cfg.prec (evalClosed cfg t) hi
-
-theorem le_of_checkClosedLower {cfg : EvalConfig} {t : Term [] .real} {lo : Rat}
-    (hreg : TermRegular cfg [] t (fun _ => .nil))
-    (hchk : checkClosedLower cfg t lo = true) :
-    (lo : ℝ) ≤ t.denote .nil :=
-  Smooth.Cert.le_of_checkLowerRat hchk
-    (eval_sound cfg [] t Unit.unit .nil (fun _ => .nil) (EnvSound.nil _) hreg)
-
-theorem le_of_checkClosedUpper {cfg : EvalConfig} {t : Term [] .real} {hi : Rat}
-    (hreg : TermRegular cfg [] t (fun _ => .nil))
-    (hchk : checkClosedUpper cfg t hi = true) :
-    t.denote .nil ≤ (hi : ℝ) :=
-  Smooth.Cert.le_of_checkUpperRat hchk
-    (eval_sound cfg [] t Unit.unit .nil (fun _ => .nil) (EnvSound.nil _) hreg)
-
-theorem reify_lower_rat_of_bound {tx : Term [] .real} {qLo : Rat} {lo x : ℝ}
-    (hlo_eq : (qLo : ℝ) = lo) (hx : tx.denote .nil = x)
-    (hlo : (qLo : ℝ) ≤ tx.denote .nil) :
-    lo ≤ x := by
-  rw [← hlo_eq, ← hx]
-  exact hlo
-
-theorem reify_upper_rat_of_bound {tx : Term [] .real} {qHi : Rat} {x hi : ℝ}
-    (hhi_eq : (qHi : ℝ) = hi) (hx : tx.denote .nil = x)
-    (hhi : tx.denote .nil ≤ (qHi : ℝ)) :
-    x ≤ hi := by
-  rw [← hhi_eq, ← hx]
-  exact hhi
-
-theorem reify_rat_le_of_eq {q : Rat} {lo val : ℝ} (hq : (q : ℝ) = lo) (h : (q : ℝ) ≤ val) :
-    lo ≤ val :=
-  hq ▸ h
-
-theorem reify_le_rat_of_eq {q : Rat} {hi val : ℝ} (hq : (q : ℝ) = hi) (h : val ≤ (q : ℝ)) :
-    val ≤ hi :=
-  hq ▸ h
-
-theorem reify_mem_Ioo_of_pos {Γ : List STy} (env : DenoteEnv Γ)
-    (tlo tx thi : Term Γ .real) (lo x hi : ℝ)
-    (hlo : tlo.denote env = lo) (hx : tx.denote env = x) (hhi : thi.denote env = hi)
-    (hpos : 0 < (Term.sAnd (Term.ltReal tlo tx) (Term.ltReal tx thi)).denote env) :
-    x ∈ Set.Ioo lo hi := by
-  have ⟨h1, h2⟩ := (denote_sAnd_pos_iff (Term.ltReal tlo tx) (Term.ltReal tx thi) env).1 hpos
-  exact ⟨reify_lt_of_pos env tlo tx lo x hlo hx h1, reify_lt_of_pos env tx thi x hi hx hhi h2⟩
-
-theorem reify_mem_Ioc_of_pos {Γ : List STy} (env : DenoteEnv Γ)
-    (tlo tx thi : Term Γ .real) (lo x hi : ℝ)
-    (hlo : tlo.denote env = lo) (hx : tx.denote env = x) (hhi : thi.denote env = hi)
-    (hpos : 0 < (Term.sAnd (Term.ltReal tlo tx) (Term.ltReal tx thi)).denote env) :
-    x ∈ Set.Ioc lo hi := by
-  have ⟨h1, h2⟩ := (denote_sAnd_pos_iff (Term.ltReal tlo tx) (Term.ltReal tx thi) env).1 hpos
-  exact ⟨reify_lt_of_pos env tlo tx lo x hlo hx h1,
-    le_of_lt (reify_lt_of_pos env tx thi x hi hx hhi h2)⟩
-
-theorem reify_mem_Ico_of_pos {Γ : List STy} (env : DenoteEnv Γ)
-    (tlo tx thi : Term Γ .real) (lo x hi : ℝ)
-    (hlo : tlo.denote env = lo) (hx : tx.denote env = x) (hhi : thi.denote env = hi)
-    (hpos : 0 < (Term.sAnd (Term.ltReal tlo tx) (Term.ltReal tx thi)).denote env) :
-    x ∈ Set.Ico lo hi := by
-  have ⟨h1, h2⟩ := (denote_sAnd_pos_iff (Term.ltReal tlo tx) (Term.ltReal tx thi) env).1 hpos
-  exact ⟨le_of_lt (reify_lt_of_pos env tlo tx lo x hlo hx h1),
-    reify_lt_of_pos env tx thi x hi hx hhi h2⟩
-
-theorem reify_ne_of_pos {Γ : List STy} (env : DenoteEnv Γ)
-    (ta tb : Term Γ .real) (a b : ℝ)
-    (ha : ta.denote env = a) (hb : tb.denote env = b)
-    (hpos : 0 < (Term.sOr (Term.ltReal ta tb) (Term.ltReal tb ta)).denote env) :
-    a ≠ b := by
-  rcases (denote_sOr_pos_iff (Term.ltReal ta tb) (Term.ltReal tb ta) env).1 hpos with h1 | h2
-  · exact ne_of_lt (reify_lt_of_pos env ta tb a b ha hb h1)
-  · exact ne_of_gt (reify_lt_of_pos env tb ta b a hb ha h2)
-
-/-! ### Parametric Continuity & Regularity Combinators -/
-
-theorem continuousOn_erf_denote {g : ℝ → ℝ} {s : Set ℝ} (hg : ContinuousOn g s) :
-    ContinuousOn (fun x => (2 / Real.sqrt Real.pi) * ∫ t in (0 : ℝ)..g x, Real.exp (-t ^ 2)) s :=
-  (Smooth.Probability.contDiff_erfReal 0).continuous.comp_continuousOn hg
-
-theorem continuousOn_sInf01_param {F : ℝ → ℝ → ℝ}
-    (hF : ContinuousOn (fun q : ℝ × ℝ => F q.1 q.2) (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1)) :
-    ContinuousOn (fun x => sInf ((F x) '' Set.Icc (0 : ℝ) 1)) (Set.Icc (0 : ℝ) 1) := by
-  have huc : UniformContinuousOn (fun q : ℝ × ℝ => F q.1 q.2)
-      (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1) :=
-    IsCompact.uniformContinuousOn_of_continuous (isCompact_Icc.prod isCompact_Icc) hF
-  refine UniformContinuousOn.continuousOn ?_
-  rw [Metric.uniformContinuousOn_iff]
-  intro ε hε
-  obtain ⟨δ, hδ, hdist⟩ := Metric.uniformContinuousOn_iff.mp huc (ε / 2) (half_pos hε)
-  refine ⟨δ, hδ, fun x hx x' hx' hxx' => ?_⟩
-  have hcont_x : ContinuousOn (F x) (Set.Icc (0 : ℝ) 1) :=
-    hF.comp (continuousOn_const.prodMk continuousOn_id) (fun t ht => ⟨hx, ht⟩)
-  have hcont_x' : ContinuousOn (F x') (Set.Icc (0 : ℝ) 1) :=
-    hF.comp (continuousOn_const.prodMk continuousOn_id) (fun t ht => ⟨hx', ht⟩)
-  have himg_x : ((F x) '' Set.Icc (0 : ℝ) 1).Nonempty := ⟨F x 0, 0, ⟨le_rfl, zero_le_one⟩, rfl⟩
-  have himg_x' : ((F x') '' Set.Icc (0 : ℝ) 1).Nonempty := ⟨F x' 0, 0, ⟨le_rfl, zero_le_one⟩, rfl⟩
-  have hbdd_x : BddBelow ((F x) '' Set.Icc (0 : ℝ) 1) :=
-    (isCompact_Icc.image_of_continuousOn hcont_x).bddBelow
-  have hbdd_x' : BddBelow ((F x') '' Set.Icc (0 : ℝ) 1) :=
-    (isCompact_Icc.image_of_continuousOn hcont_x').bddBelow
-  have hbound : ∀ t ∈ Set.Icc (0 : ℝ) 1, dist (F x t) (F x' t) < ε / 2 := fun t ht => by
-    apply hdist (x, t) ⟨hx, ht⟩ (x', t) ⟨hx', ht⟩
-    simpa [Prod.dist_eq, dist_self, max_eq_left dist_nonneg] using hxx'
-  have h1 : sInf ((F x') '' Set.Icc (0 : ℝ) 1) - ε / 2 ≤ sInf ((F x) '' Set.Icc (0 : ℝ) 1) := by
-    apply le_csInf himg_x
-    rintro _ ⟨t, ht, rfl⟩
-    have hpt := abs_sub_lt_iff.mp (by simpa [Real.dist_eq] using hbound t ht)
-    have hinf := csInf_le hbdd_x' (Set.mem_image_of_mem (F x') ht)
-    linarith
-  have h2 : sInf ((F x) '' Set.Icc (0 : ℝ) 1) - ε / 2 ≤ sInf ((F x') '' Set.Icc (0 : ℝ) 1) := by
-    apply le_csInf himg_x'
-    rintro _ ⟨t, ht, rfl⟩
-    have hpt := abs_sub_lt_iff.mp (by simpa [Real.dist_eq] using hbound t ht)
-    have hinf := csInf_le hbdd_x (Set.mem_image_of_mem (F x) ht)
-    linarith
-  rw [Real.dist_eq, abs_sub_lt_iff]
-  constructor <;> linarith
-
-theorem continuousOn_sSup01_param {F : ℝ → ℝ → ℝ}
-    (hF : ContinuousOn (fun q : ℝ × ℝ => F q.1 q.2) (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1)) :
-    ContinuousOn (fun x => sSup ((F x) '' Set.Icc (0 : ℝ) 1)) (Set.Icc (0 : ℝ) 1) := by
-  have huc : UniformContinuousOn (fun q : ℝ × ℝ => F q.1 q.2)
-      (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1) :=
-    IsCompact.uniformContinuousOn_of_continuous (isCompact_Icc.prod isCompact_Icc) hF
-  refine UniformContinuousOn.continuousOn ?_
-  rw [Metric.uniformContinuousOn_iff]
-  intro ε hε
-  obtain ⟨δ, hδ, hdist⟩ := Metric.uniformContinuousOn_iff.mp huc (ε / 2) (half_pos hε)
-  refine ⟨δ, hδ, fun x hx x' hx' hxx' => ?_⟩
-  have hcont_x : ContinuousOn (F x) (Set.Icc (0 : ℝ) 1) :=
-    hF.comp (continuousOn_const.prodMk continuousOn_id) (fun t ht => ⟨hx, ht⟩)
-  have hcont_x' : ContinuousOn (F x') (Set.Icc (0 : ℝ) 1) :=
-    hF.comp (continuousOn_const.prodMk continuousOn_id) (fun t ht => ⟨hx', ht⟩)
-  have himg_x : ((F x) '' Set.Icc (0 : ℝ) 1).Nonempty := ⟨F x 0, 0, ⟨le_rfl, zero_le_one⟩, rfl⟩
-  have himg_x' : ((F x') '' Set.Icc (0 : ℝ) 1).Nonempty := ⟨F x' 0, 0, ⟨le_rfl, zero_le_one⟩, rfl⟩
-  have hbdd_x : BddAbove ((F x) '' Set.Icc (0 : ℝ) 1) :=
-    (isCompact_Icc.image_of_continuousOn hcont_x).bddAbove
-  have hbdd_x' : BddAbove ((F x') '' Set.Icc (0 : ℝ) 1) :=
-    (isCompact_Icc.image_of_continuousOn hcont_x').bddAbove
-  have hbound : ∀ t ∈ Set.Icc (0 : ℝ) 1, dist (F x t) (F x' t) < ε / 2 := fun t ht => by
-    apply hdist (x, t) ⟨hx, ht⟩ (x', t) ⟨hx', ht⟩
-    simpa [Prod.dist_eq, dist_self, max_eq_left dist_nonneg] using hxx'
-  have h1 : sSup ((F x) '' Set.Icc (0 : ℝ) 1) ≤ sSup ((F x') '' Set.Icc (0 : ℝ) 1) + ε / 2 := by
-    apply csSup_le himg_x
-    rintro _ ⟨t, ht, rfl⟩
-    have hpt := abs_sub_lt_iff.mp (by simpa [Real.dist_eq] using hbound t ht)
-    have hsup := le_csSup hbdd_x' (Set.mem_image_of_mem (F x') ht)
-    linarith
-  have h2 : sSup ((F x') '' Set.Icc (0 : ℝ) 1) ≤ sSup ((F x) '' Set.Icc (0 : ℝ) 1) + ε / 2 := by
-    apply csSup_le himg_x'
-    rintro _ ⟨t, ht, rfl⟩
-    have hpt := abs_sub_lt_iff.mp (by simpa [Real.dist_eq] using hbound t ht)
-    have hsup := le_csSup hbdd_x (Set.mem_image_of_mem (F x) ht)
-    linarith
-  rw [Real.dist_eq, abs_sub_lt_iff]
-  constructor <;> linarith
-
-theorem continuousOn_integral01_param {F : ℝ → ℝ → ℝ}
-    (hF : ContinuousOn (fun q : ℝ × ℝ => F q.1 q.2) (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1)) :
-    ContinuousOn (fun x => ∫ t in (0 : ℝ)..1, F x t) (Set.Icc (0 : ℝ) 1) := by
-  have huc : UniformContinuousOn (fun q : ℝ × ℝ => F q.1 q.2)
-      (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1) :=
-    IsCompact.uniformContinuousOn_of_continuous (isCompact_Icc.prod isCompact_Icc) hF
-  refine UniformContinuousOn.continuousOn ?_
-  rw [Metric.uniformContinuousOn_iff]
-  intro ε hε
-  obtain ⟨δ, hδ, hdist⟩ := Metric.uniformContinuousOn_iff.mp huc (ε / 2) (half_pos hε)
-  refine ⟨δ, hδ, fun x hx x' hx' hxx' => ?_⟩
-  have hint_x : IntervalIntegrable (F x) MeasureTheory.volume 0 1 := by
-    apply ContinuousOn.intervalIntegrable
-    rw [Set.uIcc_of_le zero_le_one]
-    exact hF.comp (continuousOn_const.prodMk continuousOn_id) (fun t ht => ⟨hx, ht⟩)
-  have hint_x' : IntervalIntegrable (F x') MeasureTheory.volume 0 1 := by
-    apply ContinuousOn.intervalIntegrable
-    rw [Set.uIcc_of_le zero_le_one]
-    exact hF.comp (continuousOn_const.prodMk continuousOn_id) (fun t ht => ⟨hx', ht⟩)
-  rw [Real.dist_eq, ← intervalIntegral.integral_sub hint_x hint_x']
-  have hnorm : ∀ t ∈ Set.uIoc (0 : ℝ) 1, ‖F x t - F x' t‖ ≤ ε / 2 := fun t ht => by
-    rw [Set.uIoc_of_le zero_le_one] at ht
-    have ht_icc := Set.Ioc_subset_Icc_self ht
-    have hpt := hdist (x, t) ⟨hx, ht_icc⟩ (x', t) ⟨hx', ht_icc⟩
-      (by simpa [Prod.dist_eq, dist_self, max_eq_left dist_nonneg] using hxx')
-    simpa [Real.norm_eq_abs, Real.dist_eq] using hpt.le
-  have hle := intervalIntegral.norm_integral_le_of_norm_le_const hnorm
-  rw [Real.norm_eq_abs, sub_zero, abs_one, mul_one] at hle
-  exact lt_of_le_of_lt hle (half_lt_self hε)
-
-theorem termRegular_closed_of_with {cfg : EvalConfig} {τ : STy} (t : Term [] τ)
-    (h : TermRegularWith cfg [] Unit.unit t .nil (fun _ => .nil)) :
-    TermRegular cfg [] t (fun _ => .nil) := by
-  unfold TermRegular
-  split
-  · trivial
-  · intro x₀ env _
-    cases x₀
-    cases env
-    exact h
-
-theorem termRegularWith_closed_of_reg {cfg : EvalConfig} {τ : STy} (t : Term [] τ)
-    (h : TermRegular cfg [] t (fun _ => .nil)) :
-    TermRegularWith cfg [] Unit.unit t .nil (fun _ => .nil) :=
-  termRegularWith_of_termRegular (EnvSound.nil _) h
-
-theorem termRegularWith_integral01_nil {cfg : EvalConfig} {Γ : List STy}
-    (f : Term Γ (.fn .real .real)) (env : EvalEnv cfg [] Γ) (envDen : DomPoint [] → DenoteEnv Γ)
-    (hf : TermRegularWith cfg [] Unit.unit f env envDen)
-    (hcont : ContinuousOn (fun t => (f.denote (envDen Unit.unit)) t) (Set.Icc (0 : ℝ) 1)) :
-    TermRegularWith cfg [] Unit.unit (.integral01 f) env envDen :=
-  ⟨hf, hcont, fun _ => by simpa [Smooth.Integral.ParamSmoothOn] using hcont⟩
-
-theorem termRegularWith_ifBool_true {cfg : EvalConfig} {s : Shape} {x₀ : DomPoint s}
-    {Γ : List STy} {τ : STy} (c : Term Γ .bool) (t e : Term Γ τ)
-    (env : EvalEnv cfg s Γ) (envDen : DomPoint s → DenoteEnv Γ)
-    (hc_reg : TermRegularWith cfg s x₀ c env envDen)
-    (hc_val : eval cfg s c env = true)
-    (ht_reg : TermRegularWith cfg s x₀ t env envDen) :
-    TermRegularWith cfg s x₀ (.ifBool c t e) env envDen := by
-  refine ⟨hc_reg, ?_⟩
-  simp only [hc_val, ↓reduceIte]
-  exact ht_reg
-
-theorem termRegularWith_ifBool_false {cfg : EvalConfig} {s : Shape} {x₀ : DomPoint s}
-    {Γ : List STy} {τ : STy} (c : Term Γ .bool) (t e : Term Γ τ)
-    (env : EvalEnv cfg s Γ) (envDen : DomPoint s → DenoteEnv Γ)
-    (hc_reg : TermRegularWith cfg s x₀ c env envDen)
-    (hc_val : eval cfg s c env = false)
-    (he_reg : TermRegularWith cfg s x₀ e env envDen) :
-    TermRegularWith cfg s x₀ (.ifBool c t e) env envDen := by
-  refine ⟨hc_reg, ?_⟩
-  simp only [hc_val, Bool.false_eq_true, ↓reduceIte]
-  exact he_reg
-
-theorem termRegularWith_ifBool_both {cfg : EvalConfig} {s : Shape} {x₀ : DomPoint s}
-    {Γ : List STy} {τ : STy} (c : Term Γ .bool) (t e : Term Γ τ)
-    (env : EvalEnv cfg s Γ) (envDen : DomPoint s → DenoteEnv Γ)
-    (hc_reg : TermRegularWith cfg s x₀ c env envDen)
-    (ht_reg : TermRegularWith cfg s x₀ t env envDen)
-    (he_reg : TermRegularWith cfg s x₀ e env envDen) :
-    TermRegularWith cfg s x₀ (.ifBool c t e) env envDen := by
-  refine ⟨hc_reg, ?_⟩
-  split_ifs <;> assumption
-
-theorem termRegular_integral01_closed' {cfg : EvalConfig} (f : Term [] (.fn .real .real))
-    (hf : TermRegular cfg [] f (fun _ => .nil))
-    (hcont : ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.integral01 f) (fun _ => .nil) :=
-  termRegular_closed_of_with _
-    (termRegularWith_integral01_nil f .nil (fun _ => .nil) (termRegularWith_closed_of_reg f hf) hcont)
-
-theorem termRegular_forall01_closed' {cfg : EvalConfig} (p : Term [] (.fn .real .sbool))
-    (hp : TermRegular cfg [] p (fun _ => .nil))
-    (hcont : ContinuousOn (p.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.forall01 p) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg p hp, hcont⟩
-
-theorem termRegular_exists01_closed' {cfg : EvalConfig} (p : Term [] (.fn .real .sbool))
-    (hp : TermRegular cfg [] p (fun _ => .nil))
-    (hcont : ContinuousOn (p.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.exists01 p) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg p hp, hcont⟩
-
-theorem termRegular_max01_closed' {cfg : EvalConfig} (f : Term [] (.fn .real .real))
-    (hf : TermRegular cfg [] f (fun _ => .nil))
-    (hcont : ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.max01 f) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg f hf, hcont⟩
-
-theorem termRegular_min01_closed' {cfg : EvalConfig} (f : Term [] (.fn .real .real))
-    (hf : TermRegular cfg [] f (fun _ => .nil))
-    (hcont : ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.min01 f) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg f hf, hcont⟩
-
-theorem termRegular_argmax01_closed' {cfg : EvalConfig} (f : Term [] (.fn .real .real))
-    (hf : TermRegular cfg [] f (fun _ => .nil))
-    (hcont : ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.argmax01 f) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg f hf, hcont⟩
-
-theorem termRegular_argmin01_closed' {cfg : EvalConfig} (f : Term [] (.fn .real .real))
-    (hf : TermRegular cfg [] f (fun _ => .nil))
-    (hcont : ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.argmin01 f) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg f hf, hcont⟩
-
-end
-
-end Helpers
 
 /-! ### MetaM Proof Synthesis, Escalating Search, Tactics & Command -/
 
@@ -730,6 +405,7 @@ def mkEvalConfigExpr (cfg : EvalConfig) : Expr :=
   mkAppN (mkConst ``EvalConfig.mk) #[
     mkNatLit cfg.prec,
     mkNatLit cfg.quadDepth,
+    mkNatLit cfg.quadOrder,
     mkNatLit cfg.optSteps,
     mkNatLit cfg.rootSteps,
     mkNatLit cfg.gaussOrder,
@@ -751,6 +427,264 @@ def evalSIntervalExpr (e : Expr) : MetaM SInterval :=
 /-- Evaluate an `EvalConfig`-typed closed `Expr` in compiled `MetaM`. -/
 def evalConfigExpr (e : Expr) : MetaM EvalConfig :=
   unsafe evalExpr EvalConfig (mkConst ``EvalConfig) e
+
+/-- Evaluate an `Option Root01Cert`-typed closed `Expr` in compiled `MetaM`. -/
+def evalOptionRootCert (e : Expr) : MetaM (Option Smooth.Cert.Root01Cert) :=
+  unsafe evalExpr (Option Smooth.Cert.Root01Cert)
+    (mkApp (mkConst ``Option [Level.zero]) (mkConst ``Smooth.Cert.Root01Cert)) e
+
+/-- Evaluate an `Option Max01Cert`-typed closed `Expr` in compiled `MetaM`. -/
+def evalOptionMaxCert (e : Expr) : MetaM (Option Smooth.Cert.Max01Cert) :=
+  unsafe evalExpr (Option Smooth.Cert.Max01Cert)
+    (mkApp (mkConst ``Option [Level.zero]) (mkConst ``Smooth.Cert.Max01Cert)) e
+
+/-- Evaluate a `Sigma (Term [])`-typed closed `Expr` in compiled `MetaM`. -/
+def evalBetaNormSigma (e : Expr) : MetaM (Sigma (Term [])) :=
+  let sigmaTy := mkApp2 (mkConst ``Sigma [Level.zero, Level.zero])
+    (mkConst ``STy) (mkApp (mkConst ``Smooth.Lang.Term) mkNilSTy)
+  unsafe evalExpr (Sigma (Term [])) sigmaTy e
+
+private def quoteSTy : STy → Expr
+  | .unit => mkConst ``STy.unit
+  | .real => mkConst ``STy.real
+  | .sbool => mkConst ``STy.sbool
+  | .int => mkConst ``STy.int
+  | .bool => mkConst ``STy.bool
+  | .prod α β => mkApp2 (mkConst ``STy.prod) (quoteSTy α) (quoteSTy β)
+  | .fn α β => mkApp2 (mkConst ``STy.fn) (quoteSTy α) (quoteSTy β)
+
+private def quoteSTyList : List STy → Expr
+  | [] => mkNilSTy
+  | α :: Γ => mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) (quoteSTy α) (quoteSTyList Γ)
+
+private def quoteMember : {τ : STy} → {Γ : List STy} → Member τ Γ → Expr
+  | τ, _ :: Γ, .here => mkApp2 (mkConst ``Member.here) (quoteSTy τ) (quoteSTyList Γ)
+  | τ, σ :: Γ, .there m =>
+      mkApp4 (mkConst ``Member.there) (quoteSTy τ) (quoteSTy σ) (quoteSTyList Γ) (quoteMember m)
+
+private def quoteUnaryOp : UnaryOp → Expr
+  | .neg => mkConst ``UnaryOp.neg
+  | .recip => mkConst ``UnaryOp.recip
+  | .exp => mkConst ``UnaryOp.exp
+  | .log => mkConst ``UnaryOp.log
+  | .sqrt => mkConst ``UnaryOp.sqrt
+  | .sin => mkConst ``UnaryOp.sin
+  | .cos => mkConst ``UnaryOp.cos
+  | .tan => mkConst ``UnaryOp.tan
+  | .atan => mkConst ``UnaryOp.atan
+  | .asin => mkConst ``UnaryOp.asin
+  | .acos => mkConst ``UnaryOp.acos
+  | .sinh => mkConst ``UnaryOp.sinh
+  | .cosh => mkConst ``UnaryOp.cosh
+  | .tanh => mkConst ``UnaryOp.tanh
+  | .asinh => mkConst ``UnaryOp.asinh
+  | .acosh => mkConst ``UnaryOp.acosh
+  | .atanh => mkConst ``UnaryOp.atanh
+  | .abs => mkConst ``UnaryOp.abs
+  | .relu => mkConst ``UnaryOp.relu
+  | .erf => mkConst ``UnaryOp.erf
+  | .gamma => mkConst ``UnaryOp.gamma
+  | .logGamma => mkConst ``UnaryOp.logGamma
+
+private def quoteBinaryOp : BinaryOp → Expr
+  | .add => mkConst ``BinaryOp.add
+  | .sub => mkConst ``BinaryOp.sub
+  | .mul => mkConst ``BinaryOp.mul
+  | .div => mkConst ``BinaryOp.div
+  | .max => mkConst ``BinaryOp.max
+  | .min => mkConst ``BinaryOp.min
+  | .positivePow => mkConst ``BinaryOp.positivePow
+
+private def quoteTerm : {Γ : List STy} → {τ : STy} → Term Γ τ → Expr
+  | Γ, τ, .var m => mkApp3 (mkConst ``Term.var) (quoteSTyList Γ) (quoteSTy τ) (quoteMember m)
+  | Γ, _, @Term.lam _ α β body =>
+      mkApp4 (mkConst ``Term.lam) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β) (quoteTerm body)
+  | Γ, _, @Term.app _ α β f a =>
+      mkApp5 (mkConst ``Term.app) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β)
+        (quoteTerm f) (quoteTerm a)
+  | Γ, _, @Term.letE _ α β e body =>
+      mkApp5 (mkConst ``Term.letE) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β)
+        (quoteTerm e) (quoteTerm body)
+  | Γ, _, .unitLit => mkApp (mkConst ``Term.unitLit) (quoteSTyList Γ)
+  | Γ, _, @Term.pair _ α β a b =>
+      mkApp5 (mkConst ``Term.pair) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β)
+        (quoteTerm a) (quoteTerm b)
+  | Γ, _, @Term.fst _ α β p =>
+      mkApp4 (mkConst ``Term.fst) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β) (quoteTerm p)
+  | Γ, _, @Term.snd _ α β p =>
+      mkApp4 (mkConst ``Term.snd) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β) (quoteTerm p)
+  | Γ, _, .ratLit q => mkApp2 (mkConst ``Term.ratLit) (quoteSTyList Γ) (mkRatExpr q)
+  | Γ, _, .pi => mkApp (mkConst ``Term.pi) (quoteSTyList Γ)
+  | Γ, _, .intLit n => mkApp2 (mkConst ``Term.intLit) (quoteSTyList Γ) (toExpr n)
+  | Γ, _, .intToReal e => mkApp2 (mkConst ``Term.intToReal) (quoteSTyList Γ) (quoteTerm e)
+  | Γ, _, .intAdd a b => mkApp3 (mkConst ``Term.intAdd) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .intSub a b => mkApp3 (mkConst ``Term.intSub) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .intMul a b => mkApp3 (mkConst ``Term.intMul) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .intLe a b => mkApp3 (mkConst ``Term.intLe) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .intEq a b => mkApp3 (mkConst ``Term.intEq) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .boolLit b => mkApp2 (mkConst ``Term.boolLit) (quoteSTyList Γ) (toExpr b)
+  | Γ, τ, .ifBool c t e =>
+      mkApp5 (mkConst ``Term.ifBool) (quoteSTyList Γ) (quoteSTy τ)
+        (quoteTerm c) (quoteTerm t) (quoteTerm e)
+  | Γ, τ, .natRec n z step =>
+      mkApp5 (mkConst ``Term.natRec) (quoteSTyList Γ) (quoteSTy τ)
+        (mkNatLit n) (quoteTerm z) (quoteTerm step)
+  | Γ, _, .unaryOp op e =>
+      mkApp3 (mkConst ``Term.unaryOp) (quoteSTyList Γ) (quoteUnaryOp op) (quoteTerm e)
+  | Γ, _, .binaryOp op a b =>
+      mkApp4 (mkConst ``Term.binaryOp) (quoteSTyList Γ) (quoteBinaryOp op)
+        (quoteTerm a) (quoteTerm b)
+  | Γ, _, .powNat n e =>
+      mkApp3 (mkConst ``Term.powNat) (quoteSTyList Γ) (mkNatLit n) (quoteTerm e)
+  | Γ, _, .sboolLit b => mkApp2 (mkConst ``Term.sboolLit) (quoteSTyList Γ) (toExpr b)
+  | Γ, _, .ltReal a b => mkApp3 (mkConst ``Term.ltReal) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .gtReal a b => mkApp3 (mkConst ``Term.gtReal) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .sNot x => mkApp2 (mkConst ``Term.sNot) (quoteSTyList Γ) (quoteTerm x)
+  | Γ, _, .sAnd a b => mkApp3 (mkConst ``Term.sAnd) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .sOr a b => mkApp3 (mkConst ``Term.sOr) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .deriv f x => mkApp3 (mkConst ``Term.deriv) (quoteSTyList Γ) (quoteTerm f) (quoteTerm x)
+  | Γ, _, .nthDeriv n f x =>
+      mkApp4 (mkConst ``Term.nthDeriv) (quoteSTyList Γ) (mkNatLit n) (quoteTerm f) (quoteTerm x)
+  | Γ, _, .integral01 f => mkApp2 (mkConst ``Term.integral01) (quoteSTyList Γ) (quoteTerm f)
+  | Γ, _, .max01 f => mkApp2 (mkConst ``Term.max01) (quoteSTyList Γ) (quoteTerm f)
+  | Γ, _, .min01 f => mkApp2 (mkConst ``Term.min01) (quoteSTyList Γ) (quoteTerm f)
+  | Γ, _, .argmax01 f => mkApp2 (mkConst ``Term.argmax01) (quoteSTyList Γ) (quoteTerm f)
+  | Γ, _, .argmin01 f => mkApp2 (mkConst ``Term.argmin01) (quoteSTyList Γ) (quoteTerm f)
+  | Γ, _, .forall01 p => mkApp2 (mkConst ``Term.forall01) (quoteSTyList Γ) (quoteTerm p)
+  | Γ, _, .exists01 p => mkApp2 (mkConst ``Term.exists01) (quoteSTyList Γ) (quoteTerm p)
+  | Γ, _, .cutRoot f => mkApp2 (mkConst ``Term.cutRoot) (quoteSTyList Γ) (quoteTerm f)
+  | Γ, _, .firstRoot f => mkApp2 (mkConst ``Term.firstRoot) (quoteSTyList Γ) (quoteTerm f)
+  | Γ, _, .gaussianIntegral f =>
+      mkApp2 (mkConst ``Term.gaussianIntegral) (quoteSTyList Γ) (quoteTerm f)
+  | Γ, _, .gammaExpectation α f =>
+      mkApp3 (mkConst ``Term.gammaExpectation) (quoteSTyList Γ) (quoteTerm α) (quoteTerm f)
+  | Γ, _, .poissonExpectation rate f =>
+      mkApp3 (mkConst ``Term.poissonExpectation) (quoteSTyList Γ) (quoteTerm rate) (quoteTerm f)
+
+private def mkRoot01CertExpr (c : Smooth.Cert.Root01Cert) : Expr :=
+  mkApp3 (mkConst ``Smooth.Cert.Root01Cert.mk)
+    (mkNatLit c.p) (toExpr c.bracket) (toExpr c.prefixCells)
+
+private def mkMax01CertExpr (c : Smooth.Cert.Max01Cert) : Expr :=
+  mkAppN (mkConst ``Smooth.Cert.Max01Cert.mk) #[
+    mkNatLit c.p,
+    toExpr c.cells,
+    toExpr c.witness,
+    mkRatExpr c.lo,
+    mkRatExpr c.hi
+  ]
+
+private partial def needsTermNorm? (e : Expr) : Bool :=
+  let e := e.consumeMData
+  let fn := e.getAppFn
+  let args := e.getAppArgs
+  match fn.constName? with
+  | some ``Term.var | some ``Term.unitLit | some ``Term.ratLit | some ``Term.pi
+  | some ``Term.intLit | some ``Term.boolLit | some ``Term.sboolLit => false
+  | some ``Term.lam => if args.size >= 4 then needsTermNorm? args[3]! else true
+  | some ``Term.pair => if args.size >= 5 then needsTermNorm? args[3]! || needsTermNorm? args[4]! else true
+  | some ``Term.intToReal | some ``Term.sNot | some ``Term.integral01
+  | some ``Term.max01 | some ``Term.min01 | some ``Term.argmax01 | some ``Term.argmin01
+  | some ``Term.forall01 | some ``Term.exists01 | some ``Term.cutRoot | some ``Term.firstRoot
+  | some ``Term.gaussianIntegral =>
+      if args.size >= 2 then needsTermNorm? args[1]! else true
+  | some ``Term.unaryOp | some ``Term.powNat =>
+      if args.size >= 3 then needsTermNorm? args[2]! else true
+  | some ``Term.intAdd | some ``Term.intSub | some ``Term.intMul
+  | some ``Term.intLe | some ``Term.intEq
+  | some ``Term.ltReal | some ``Term.gtReal | some ``Term.sAnd | some ``Term.sOr
+  | some ``Term.deriv | some ``Term.gammaExpectation | some ``Term.poissonExpectation =>
+      if args.size >= 3 then needsTermNorm? args[1]! || needsTermNorm? args[2]! else true
+  | some ``Term.binaryOp | some ``Term.nthDeriv =>
+      if args.size >= 4 then needsTermNorm? args[2]! || needsTermNorm? args[3]! else true
+  | some ``Term.natRec =>
+      if args.size >= 5 then needsTermNorm? args[3]! || needsTermNorm? args[4]! else true
+  | _ => true
+
+private partial def expandTermToConstructors (e : Expr) : MetaM Expr := do
+  let e := (← whnf (← instantiateMVars e)).consumeMData
+  let fn := e.getAppFn
+  let args := e.getAppArgs
+  let rebuildAt (idxs : List Nat) : MetaM Expr := do
+    let mut args' := args
+    for i in idxs do
+      if i < args'.size then
+        args' := args'.set! i (← expandTermToConstructors args'[i]!)
+    return mkAppN fn args'
+  match fn.constName? with
+  | some ``Term.var | some ``Term.unitLit | some ``Term.ratLit | some ``Term.pi
+  | some ``Term.intLit | some ``Term.boolLit | some ``Term.sboolLit =>
+      return e
+  | some ``Term.intToReal | some ``Term.sNot | some ``Term.integral01
+  | some ``Term.max01 | some ``Term.min01 | some ``Term.argmax01 | some ``Term.argmin01
+  | some ``Term.forall01 | some ``Term.exists01 | some ``Term.cutRoot | some ``Term.firstRoot
+  | some ``Term.gaussianIntegral =>
+      rebuildAt [1]
+  | some ``Term.unaryOp | some ``Term.powNat =>
+      rebuildAt [2]
+  | some ``Term.lam | some ``Term.fst | some ``Term.snd =>
+      rebuildAt [3]
+  | some ``Term.intAdd | some ``Term.intSub | some ``Term.intMul
+  | some ``Term.intLe | some ``Term.intEq
+  | some ``Term.ltReal | some ``Term.gtReal | some ``Term.sAnd | some ``Term.sOr
+  | some ``Term.deriv | some ``Term.gammaExpectation | some ``Term.poissonExpectation =>
+      rebuildAt [1, 2]
+  | some ``Term.binaryOp | some ``Term.nthDeriv =>
+      rebuildAt [2, 3]
+  | some ``Term.app | some ``Term.letE | some ``Term.pair | some ``Term.natRec =>
+      rebuildAt [3, 4]
+  | some ``Term.ifBool =>
+      rebuildAt [2, 3, 4]
+  | _ => return e
+
+private def mkDenoteDefEq (τExpr lhs rhs : Expr) : MetaM Expr := do
+  let lhsDen := mkApp4 (mkConst ``Term.denote) mkNilSTy τExpr lhs mkDenoteEnvNil
+  let rhsDen := mkApp4 (mkConst ``Term.denote) mkNilSTy τExpr rhs mkDenoteEnvNil
+  let eqTy ← mkEq lhsDen rhsDen
+  mkExpectedTypeHint (← mkEqRefl rhsDen) eqTy
+
+private def normalizeClosedTerm? (τExpr tExpr : Expr) : MetaM (Option (Expr × Expr)) := do
+  let tExpr := (← instantiateMVars tExpr).consumeMData
+  if !needsTermNorm? tExpr then
+    return none
+  try
+    let tRaw ← expandTermToConstructors tExpr
+    if !needsTermNorm? tRaw then
+      if tRaw == tExpr then
+        return none
+      return some (tRaw, ← mkDenoteDefEq τExpr tRaw tExpr)
+    let nLit16 := mkNatLit 16
+    let sigmaApp16 := mkApp3 (mkConst ``betaNormSigma) τExpr nLit16 tRaw
+    let ⟨_, tNorm⟩ ← evalBetaNormSigma sigmaApp16
+    let tNormExpr := quoteTerm tNorm
+    if tNormExpr == tRaw then
+      if tRaw == tExpr then
+        return none
+      return some (tRaw, ← mkDenoteDefEq τExpr tRaw tExpr)
+    let mut fuelUsed : Nat := 16
+    for k in [1, 2, 3, 4, 5, 6, 8, 12] do
+      let sigmaAppK := mkApp3 (mkConst ``betaNormSigma) τExpr (mkNatLit k) tRaw
+      let ⟨_, tNormK⟩ ← evalBetaNormSigma sigmaAppK
+      if quoteTerm tNormK == tNormExpr then
+        fuelUsed := k
+        break
+    let nLit := mkNatLit fuelUsed
+    let betaApp := mkAppN (mkConst ``betaNorm) #[mkNilSTy, τExpr, nLit, tExpr]
+    let eqTy ← mkEq betaApp tNormExpr
+    let hRefl ← mkEqRefl tNormExpr
+    let lemmaLevels := (collectLevelParams {} eqTy).params.toList
+    let lemmaName ← withOptions (Elab.async.set · false) do
+      mkAuxLemma lemmaLevels eqTy hRefl
+    let hEq := Lean.mkConst lemmaName (lemmaLevels.map .param)
+    let hBeta := mkAppN (mkConst ``denote_betaNorm) #[mkNilSTy, τExpr, nLit, tExpr, mkDenoteEnvNil]
+    let denoteFn := mkLambda `u .default
+      (mkApp2 (mkConst ``Smooth.Lang.Term) mkNilSTy τExpr)
+      (mkApp4 (mkConst ``Term.denote) mkNilSTy τExpr (mkBVar 0) mkDenoteEnvNil)
+    let hCongr ← mkCongrArg denoteFn (← mkEqSymm hEq)
+    let hDen ← mkEqTrans hCongr hBeta
+    return some (tNormExpr, hDen)
+  catch _ =>
+    return none
 
 private partial def isPureTermFast? (tExpr : Expr) : MetaM Bool := do
   let t ← whnf tExpr
@@ -814,8 +748,81 @@ private def tryEvalTacticOnMVar (mvar : MVarId) (tac : Syntax) : MetaM Bool := d
     Core.setMessageLog oldMsgs
     return false
 
-private partial def dischargeContinuousOnGoal (mvar : MVarId) : MetaM Unit := do
+private def hasParamContOp (e : Expr) : Bool :=
+  (e.find? fun sub =>
+    sub.isConstOf ``sSup || sub.isConstOf ``sInf || sub.isConstOf ``intervalIntegral).isSome
+
+private partial def dischargeContinuousOnStep (g : MVarId) : MetaM Unit := do
+  let gType ← instantiateMVars (← g.getType)
   let tac ← `(tactic|
+      (try dsimp only);
+      first
+      | fun_prop
+      | fun_prop (disch := (try intro _ hx; try simp only [Set.mem_prod, Set.mem_Icc] at hx); (try norm_num at *); first | positivity | linarith | nlinarith)
+      | fun_prop [Smooth.Tactic.continuousOn_erf_denote])
+  if ← tryEvalTacticOnMVar g tac.raw then
+    return
+  if !hasParamContOp gType then
+    if ← tryEvalTacticOnMVar g (← `(tactic| continuity)).raw then
+      return
+    throwError "dischargeContinuousOnStep failed:{indentExpr gType}"
+  for lemmaName in [``continuousOn_sInf01_param, ``continuousOn_sSup01_param, ``continuousOn_integral01_param] do
+    let savedLoop ← saveState
+    try
+      let lemmaExpr ← mkConstWithFreshMVarLevels lemmaName
+      let subgoals ← g.apply lemmaExpr
+      for sg in subgoals do
+        dischargeContinuousOnStep sg
+      return
+    catch _ =>
+      restoreState savedLoop
+  for wrapper in [``ContinuousOn.neg, ``ContinuousOn.add, ``ContinuousOn.sub,
+      ``ContinuousOn.mul, ``ContinuousOn.inf, ``ContinuousOn.sup] do
+    let savedWrap ← saveState
+    try
+      let lemmaExpr ← mkConstWithFreshMVarLevels wrapper
+      let subgoals ← g.apply lemmaExpr
+      for sg in subgoals do
+        dischargeContinuousOnStep sg
+      return
+    catch _ =>
+      restoreState savedWrap
+  for contName in [``Real.continuous_sqrt, ``Real.continuous_sin, ``Real.continuous_cos,
+      ``Real.continuous_exp, ``continuous_abs] do
+    let savedCont ← saveState
+    try
+      let contExpr ← mkConstWithFreshMVarLevels contName
+      let lemmaExpr ← mkAppM ``Continuous.comp_continuousOn #[contExpr]
+      let subgoals ← g.apply lemmaExpr
+      for sg in subgoals do
+        dischargeContinuousOnStep sg
+      return
+    catch _ =>
+      restoreState savedCont
+  let savedMin ← saveState
+  try
+    let tacMin ← `(tactic| refine Continuous.comp_continuousOn (Continuous.min continuous_fst continuous_snd) (.prodMk ?_ ?_))
+    let subgoals ← runTacticSyntaxOnMVar g tacMin.raw
+    for sg in subgoals do
+      dischargeContinuousOnStep sg
+    return
+  catch _ =>
+    restoreState savedMin
+  let savedMax ← saveState
+  try
+    let tacMax ← `(tactic| refine Continuous.comp_continuousOn (Continuous.max continuous_fst continuous_snd) (.prodMk ?_ ?_))
+    let subgoals ← runTacticSyntaxOnMVar g tacMax.raw
+    for sg in subgoals do
+      dischargeContinuousOnStep sg
+    return
+  catch _ =>
+    restoreState savedMax
+  throwError "dischargeContinuousOnStep failed:{indentExpr gType}"
+
+private partial def dischargeContinuousOnGoal (mvar : MVarId) : MetaM Unit := do
+  let saved ← saveState
+  try
+    let simpTac ← `(tactic|
       (try simp only [
         Smooth.Lang.Term.denote,
         Smooth.Lang.UnaryOp.denote,
@@ -824,51 +831,20 @@ private partial def dischargeContinuousOnGoal (mvar : MVarId) : MetaM Unit := do
         Smooth.Lang.denote_wk,
         Smooth.Lang.DenoteEnv.wk,
         Smooth.Lang.denote_wkClosed,
+        Smooth.Tactic.ratCast_mkRat,
+        Int.ofNat_eq_natCast,
+        Int.negSucc_eq,
+        Int.cast_neg,
+        Int.cast_add,
+        Int.cast_one,
+        Int.cast_natCast,
+        Nat.cast_ofNat,
         Function.comp_apply
-      ]);
-      first
-      | fun_prop
-      | fun_prop (disch := (try intro _ hx; try simp only [Set.mem_Icc] at hx); (try norm_num at *); first | positivity | linarith | nlinarith)
-      | fun_prop [Smooth.Tactic.continuousOn_erf_denote]
-      | continuity)
-  if ← tryEvalTacticOnMVar mvar tac.raw then
-    return
-  -- Parametric nested fallback: apply continuousOn_{sInf01,sSup01,integral01}_param
-  let saved ← saveState
-  try
-    let simpTac ← `(tactic|
-      simp only [
-        Smooth.Lang.Term.denote,
-        Smooth.Lang.UnaryOp.denote,
-        Smooth.Lang.BinaryOp.denote,
-        Smooth.Lang.DenoteEnv.lookup,
-        Smooth.Lang.denote_wk,
-        Smooth.Lang.DenoteEnv.wk,
-        Smooth.Lang.denote_wkClosed,
-        Function.comp_apply
-      ])
+      ]))
     let goals ← runTacticSyntaxOnMVar mvar simpTac.raw
-    if goals.isEmpty then return
-    let g := goals.head!
-    for lemmaName in [``continuousOn_sInf01_param, ``continuousOn_sSup01_param, ``continuousOn_integral01_param] do
-      let savedLoop ← saveState
-      try
-        let subgoals ← g.apply (mkConst lemmaName)
-        let subTac ← `(tactic|
-          (try dsimp only);
-          first
-          | fun_prop
-          | fun_prop (disch := (try intro _ hx; try simp only [Set.mem_prod, Set.mem_Icc] at hx); (try norm_num at *); first | positivity | linarith | nlinarith)
-          | continuity)
-        for sg in subgoals do
-          if ← tryEvalTacticOnMVar sg subTac.raw then
-            continue
-          else
-            throwError "subgoal failed"
-        return
-      catch _ =>
-        restoreState savedLoop
-    restoreState saved
+    for g in goals do
+      dischargeContinuousOnStep g
+    return
   catch _ =>
     restoreState saved
   throwError "proveTermRegular: failed to discharge ContinuousOn side condition:{indentExpr (← mvar.getType)}"
@@ -883,6 +859,7 @@ private def dischargeDifferentiableOnGoal (mvar : MVarId) : MetaM Unit := do
         Smooth.Lang.denote_wk,
         Smooth.Lang.DenoteEnv.wk,
         Smooth.Lang.denote_wkClosed,
+        Smooth.Tactic.ratCast_mkRat,
         Function.comp_apply
       ]);
       first
@@ -902,6 +879,7 @@ private def dischargeMonoOrAntiOnGoal (mvar : MVarId) : MetaM Unit := do
         Smooth.Lang.denote_wk,
         Smooth.Lang.DenoteEnv.wk,
         Smooth.Lang.denote_wkClosed,
+        Smooth.Tactic.ratCast_mkRat,
         Function.comp_apply
       ]);
       left;
@@ -921,6 +899,7 @@ private def dischargeMonoOrAntiOnGoal (mvar : MVarId) : MetaM Unit := do
         Smooth.Lang.denote_wk,
         Smooth.Lang.DenoteEnv.wk,
         Smooth.Lang.denote_wkClosed,
+        Smooth.Tactic.ratCast_mkRat,
         Function.comp_apply
       ]);
       right;
@@ -943,38 +922,175 @@ private def dischargeRootExistsGoal (mvar : MVarId) : MetaM Unit := do
         Smooth.Lang.denote_wk,
         Smooth.Lang.DenoteEnv.wk,
         Smooth.Lang.denote_wkClosed,
+        Smooth.Tactic.ratCast_mkRat,
+        Int.ofNat_eq_natCast,
+        Int.negSucc_eq,
+        Int.cast_neg,
+        Int.cast_add,
+        Int.cast_one,
+        Int.cast_natCast,
+        Nat.cast_ofNat,
         Function.comp_apply
       ]);
       first
       | exact ⟨1, ⟨zero_le_one, le_rfl⟩, by
           (try simp only [sub_nonpos, Real.cos_zero, Real.sin_zero, Real.exp_zero, Real.log_one]);
           (try norm_num);
-          first
+          all_goals (first
           | positivity
           | exact Real.cos_le_one 1
           | linarith [Real.cos_le_one 1, Real.neg_one_le_cos 1, Real.sin_le_one 1, Real.neg_one_le_sin 1]
           | linarith [Real.exp_one_lt_d9]
-          | nlinarith⟩
+          | nlinarith)⟩
       | exact ⟨0, ⟨le_rfl, zero_le_one⟩, by
           (try simp only [sub_nonpos, Real.cos_zero, Real.sin_zero, Real.exp_zero, Real.log_one]);
           (try norm_num);
-          first
+          all_goals (first
           | positivity
           | exact Real.cos_le_one 0
           | linarith [Real.cos_le_one 0, Real.neg_one_le_cos 0, Real.sin_le_one 0, Real.neg_one_le_sin 0]
-          | nlinarith⟩
+          | nlinarith)⟩
       | exact ⟨1 / 2, ⟨by norm_num, by norm_num⟩, by
           (try simp only [sub_nonpos]);
           (try norm_num);
-          first
+          all_goals (first
           | positivity
           | linarith [Real.cos_le_one (1 / 2), Real.neg_one_le_cos (1 / 2), Real.sin_le_one (1 / 2), Real.neg_one_le_sin (1 / 2)]
-          | nlinarith⟩)
+          | nlinarith)⟩
+      | exact ⟨1 / 4, ⟨by norm_num, by norm_num⟩, by
+          (try simp only [sub_nonpos]);
+          (try norm_num);
+          all_goals (first
+          | positivity
+          | nlinarith)⟩
+      | exact ⟨3 / 4, ⟨by norm_num, by norm_num⟩, by
+          (try simp only [sub_nonpos]);
+          (try norm_num);
+          all_goals (first
+          | positivity
+          | nlinarith)⟩
+      | exact ⟨1 / 3, ⟨by norm_num, by norm_num⟩, by
+          (try simp only [sub_nonpos]);
+          (try norm_num);
+          all_goals (first
+          | positivity
+          | nlinarith)⟩
+      | exact ⟨2 / 3, ⟨by norm_num, by norm_num⟩, by
+          (try simp only [sub_nonpos]);
+          (try norm_num);
+          all_goals (first
+          | positivity
+          | nlinarith)⟩)
   if ← tryEvalTacticOnMVar mvar tac.raw then
     return
   throwError "proveTermRegular: failed to discharge root existence side condition:{indentExpr (← mvar.getType)}"
 
-private partial def proveTermRegularWithMVar (cfgExpr tExpr : Expr) (mvar : MVarId) : MetaM Unit := do
+private def mkKernelBoolTrueProof (chkExpr : Expr) : MetaM Expr := do
+  let expectedType ← mkEq chkExpr (mkConst ``Bool.true)
+  let lemmaLevels := (collectLevelParams {} expectedType).params.toList
+  let hRefl ← mkEqRefl (mkConst ``Bool.true)
+  let lemmaName ← withOptions (Elab.async.set · false) do
+    mkAuxLemma lemmaLevels expectedType hRefl
+  return Lean.mkConst lemmaName (lemmaLevels.map .param)
+
+private partial def collectRealVarsInContext (tailΓ : Expr) (wrapThere : Expr → Expr) :
+    MetaM (List Expr) := do
+  let tailΓ ← whnf tailΓ
+  match_expr tailΓ with
+  | List.nil _ => return []
+  | List.cons _ σ rest =>
+      let mut acc : List Expr := []
+      if ← isDefEq σ (mkConst ``STy.real) then
+        acc := acc.concat (wrapThere (mkApp2 (mkConst ``Member.here) (mkConst ``STy.real) rest))
+      let tailVars ← collectRealVarsInContext rest
+        (fun e => wrapThere (mkApp4 (mkConst ``Member.there) (mkConst ``STy.real) σ rest e))
+      return acc ++ tailVars
+  | _ => return []
+
+private def dischargeIntegralSmoothCondGoal (cfgExpr fExpr : Expr) (gs : MVarId) : MetaM Unit := do
+  let (fvs, isBodyMVar) ← gs.introN 7
+  let dFv := fvs[0]!
+  let dsFv := fvs[1]!
+  let x0Fv := fvs[2]!
+  let envFv := fvs[3]!
+  let envDenFv := fvs[4]!
+  let henvFv := fvs[5]!
+  let hsmFv := fvs[6]!
+  isBodyMVar.withContext do
+    let fRed ← whnf fExpr
+    let mut hlocProofs : List Expr := []
+    if fRed.isAppOf ``Term.lam then
+      let fArgs := fRed.getAppArgs
+      let outerΓExpr := fArgs[0]!
+      let bodyExpr := fArgs[3]!
+      let realVars ← collectRealVarsInContext outerΓExpr id
+      let hNonVarCheck ← mkAppM ``isNonVarStrict #[bodyExpr]
+      let nvOk ← try evalBoolExpr hNonVarCheck catch _ => withTransparency .all (isDefEq hNonVarCheck (mkConst ``Bool.true))
+      if nvOk then
+        let hnvProof ← mkKernelBoolTrueProof hNonVarCheck
+        for mExpr in realVars do
+          let mThere := mkApp4 (mkConst ``Member.there) (mkConst ``STy.real) (mkConst ``STy.real) outerΓExpr mExpr
+          let hUseCheck ← mkAppM ``usesVarStrictly #[mThere, bodyExpr]
+          let useOk ← try evalBoolExpr hUseCheck catch _ => withTransparency .all (isDefEq hUseCheck (mkConst ``Bool.true))
+          if useOk then
+            let huseProof ← mkKernelBoolTrueProof hUseCheck
+            let hvk ← mkAppOptM ``smooth_var_of_integral01Raw #[
+              some cfgExpr, some (mkFVar dFv), some (mkFVar dsFv), some outerΓExpr,
+              some bodyExpr, some (mkFVar envFv), some mExpr, some (mkFVar hsmFv),
+              some huseProof, some hnvProof
+            ]
+            let hValSnd := mkApp2 (mkFVar henvFv) (mkConst ``STy.real) mExpr
+            let hloc ← mkAppM ``ValSound.contDiffOn_of_real #[hValSnd, hvk]
+            hlocProofs := hlocProofs.concat hloc
+    let chosenLocs := hlocProofs.take 2
+    let mut g := isBodyMVar
+    for hloc in chosenLocs.reverse do
+      g ← g.assert `_hloc (← inferType hloc) hloc
+    let tac ← match chosenLocs.length with
+      | 0 => `(tactic|
+          refine ⟨Set.univ, Set.univ, isOpen_univ, Set.subset_univ _, Filter.univ_mem, ?_⟩;
+          simp only [
+            Smooth.Lang.Term.denote, Smooth.Lang.UnaryOp.denote, Smooth.Lang.BinaryOp.denote,
+            Smooth.Lang.DenoteEnv.lookup, Smooth.Lang.denote_wk, Smooth.Lang.DenoteEnv.wk,
+            Smooth.Lang.denote_wkClosed, Smooth.Tactic.ratCast_mkRat, Function.comp_apply
+          ];
+          first
+          | fun_prop
+          | fun_prop (disch := (try intro _ hx; try simp only [Set.mem_prod, Set.mem_univ, true_and] at hx); (try norm_num at *); first | positivity | linarith | nlinarith))
+      | 1 => `(tactic|
+          intro _hloc0;
+          rcases _hloc0 with ⟨_U0, _hU0, _hcd0⟩;
+          refine ⟨Set.univ, _U0, isOpen_univ, Set.subset_univ _, _hU0, ?_⟩;
+          have _hcdProd0 := Smooth.Tactic.localContDiff_snd_prod_univ _hcd0;
+          simp only [
+            Smooth.Lang.Term.denote, Smooth.Lang.UnaryOp.denote, Smooth.Lang.BinaryOp.denote,
+            Smooth.Lang.DenoteEnv.lookup, Smooth.Lang.denote_wk, Smooth.Lang.DenoteEnv.wk,
+            Smooth.Lang.denote_wkClosed, Smooth.Tactic.ratCast_mkRat, Function.comp_apply
+          ];
+          first
+          | fun_prop
+          | fun_prop (disch := (try intro _ hx; try simp only [Set.mem_prod, Set.mem_univ, true_and] at hx); (try norm_num at *); first | positivity | linarith | nlinarith))
+      | _ => `(tactic|
+          intro _hloc0 _hloc1;
+          rcases _hloc0 with ⟨_U0, _hU0, _hcd0⟩;
+          rcases _hloc1 with ⟨_U1, _hU1, _hcd1⟩;
+          refine ⟨Set.univ, _U0 ∩ _U1, isOpen_univ, Set.subset_univ _, Filter.inter_mem _hU0 _hU1, ?_⟩;
+          have _hcdProd0 := Smooth.Tactic.localContDiff_snd_prod_univ (_hcd0.mono Set.inter_subset_left);
+          have _hcdProd1 := Smooth.Tactic.localContDiff_snd_prod_univ (_hcd1.mono Set.inter_subset_right);
+          simp only [
+            Smooth.Lang.Term.denote, Smooth.Lang.UnaryOp.denote, Smooth.Lang.BinaryOp.denote,
+            Smooth.Lang.DenoteEnv.lookup, Smooth.Lang.denote_wk, Smooth.Lang.DenoteEnv.wk,
+            Smooth.Lang.denote_wkClosed, Smooth.Tactic.ratCast_mkRat, Function.comp_apply
+          ];
+          first
+          | fun_prop
+          | fun_prop (disch := (try intro _ hx; try simp only [Set.mem_prod, Set.mem_univ, true_and] at hx); (try norm_num at *); first | positivity | linarith | nlinarith))
+    if ← tryEvalTacticOnMVar g tac.raw then
+      return
+    let _ := (x0Fv, envDenFv)
+    throwError "proveTermRegular: failed to discharge IntegralSmoothCond (locs={chosenLocs.length}):{indentExpr (← g.getType)}"
+
+private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mvar : MVarId) : MetaM Unit := do
   let tExpr := (← instantiateMVars tExpr).consumeMData
   if ← isPureTermFast? tExpr then
     let tac ← `(tactic| exact Smooth.Lang.termRegularWith_of_isPureTerm _ (by decide) _ _ _ _)
@@ -982,7 +1098,11 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr : Expr) (mvar : MVar
       return
   let tReduced ← do
     let fn := tExpr.getAppFn
-    if fn.isConstOf ``Term.wk || !fn.isConst then whnf tExpr else pure tExpr
+    let shouldUnfold := match fn.constName? with
+      | some nm => nm == ``Term.wk || nm == ``Term.wkClosed ||
+          !(nm.toString.startsWith "Smooth.Lang.Term.")
+      | none => true
+    if shouldUnfold then whnf tExpr else pure tExpr
   let fn := tReduced.getAppFn
   let args := tReduced.getAppArgs
   match fn.constName? with
@@ -990,87 +1110,114 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr : Expr) (mvar : MVar
   | some ``Term.intLit | some ``Term.boolLit | some ``Term.sboolLit =>
       mvar.assign (mkConst ``True.intro)
   | some ``Term.lam =>
-      let (_, bodyMVar) ← mvar.introN 6
-      proveTermRegularWithMVar cfgExpr args[3]! bodyMVar
+      let (fvs, bodyMVar) ← mvar.introN 6
+      let extFv := fvs[0]!
+      let hdropFv := fvs[4]!
+      let hargFv := fvs[5]!
+      let henvNext ← bodyMVar.withContext do
+        let hlft ← mkAppOptM ``envSound_liftPrefix
+          #[none, none, some (mkFVar extFv), none, none, none, none, some (mkFVar hdropFv),
+            none, none, some henvExpr]
+        mkAppM ``EnvSound.cons #[mkFVar hargFv, hlft]
+      proveTermRegularWithMVar cfgExpr args[3]! henvNext bodyMVar
   | some ``Term.app =>
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for app"
-      proveTermRegularWithMVar cfgExpr args[3]! g1
-      proveTermRegularWithMVar cfgExpr args[4]! g2
+      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g1
+      proveTermRegularWithMVar cfgExpr args[4]! henvExpr g2
   | some ``Term.letE =>
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for letE"
-      proveTermRegularWithMVar cfgExpr args[3]! g1
-      proveTermRegularWithMVar cfgExpr args[4]! g2
+      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g1
+      let hregE ← instantiateMVars (mkMVar g1)
+      let henvNext ← g2.withContext do
+        let hvE ← mkAppOptM ``eval_sound_with
+          #[some cfgExpr, none, none, none, some args[3]!, none, none, none, some henvExpr, some hregE]
+        mkAppM ``EnvSound.cons #[hvE, henvExpr]
+      proveTermRegularWithMVar cfgExpr args[4]! henvNext g2
   | some ``Term.pair =>
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for pair"
-      proveTermRegularWithMVar cfgExpr args[3]! g1
-      proveTermRegularWithMVar cfgExpr args[4]! g2
-  | some ``Term.fst => proveTermRegularWithMVar cfgExpr args[3]! mvar
-  | some ``Term.snd => proveTermRegularWithMVar cfgExpr args[3]! mvar
-  | some ``Term.intToReal => proveTermRegularWithMVar cfgExpr args[1]! mvar
+      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g1
+      proveTermRegularWithMVar cfgExpr args[4]! henvExpr g2
+  | some ``Term.fst => proveTermRegularWithMVar cfgExpr args[3]! henvExpr mvar
+  | some ``Term.snd => proveTermRegularWithMVar cfgExpr args[3]! henvExpr mvar
+  | some ``Term.intToReal => proveTermRegularWithMVar cfgExpr args[1]! henvExpr mvar
   | some ``Term.intAdd | some ``Term.intSub | some ``Term.intMul
   | some ``Term.intLe | some ``Term.intEq =>
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for int binop"
-      proveTermRegularWithMVar cfgExpr args[1]! g1
-      proveTermRegularWithMVar cfgExpr args[2]! g2
+      proveTermRegularWithMVar cfgExpr args[1]! henvExpr g1
+      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g2
   | some ``Term.ifBool =>
       let [gc, gt, ge] ← mvar.apply (mkConst ``termRegularWith_ifBool_both)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for ifBool"
-      proveTermRegularWithMVar cfgExpr args[2]! gc
-      proveTermRegularWithMVar cfgExpr args[3]! gt
-      proveTermRegularWithMVar cfgExpr args[4]! ge
+      proveTermRegularWithMVar cfgExpr args[2]! henvExpr gc
+      proveTermRegularWithMVar cfgExpr args[3]! henvExpr gt
+      proveTermRegularWithMVar cfgExpr args[4]! henvExpr ge
   | some ``Term.natRec =>
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for natRec"
-      proveTermRegularWithMVar cfgExpr args[3]! g1
-      proveTermRegularWithMVar cfgExpr args[4]! g2
-  | some ``Term.unaryOp => proveTermRegularWithMVar cfgExpr args[2]! mvar
+      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g1
+      proveTermRegularWithMVar cfgExpr args[4]! henvExpr g2
+  | some ``Term.unaryOp => proveTermRegularWithMVar cfgExpr args[2]! henvExpr mvar
   | some ``Term.binaryOp =>
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for binaryOp"
-      proveTermRegularWithMVar cfgExpr args[2]! g1
-      proveTermRegularWithMVar cfgExpr args[3]! g2
-  | some ``Term.powNat => proveTermRegularWithMVar cfgExpr args[2]! mvar
+      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g1
+      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g2
+  | some ``Term.powNat => proveTermRegularWithMVar cfgExpr args[2]! henvExpr mvar
   | some ``Term.ltReal | some ``Term.gtReal | some ``Term.sAnd | some ``Term.sOr =>
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for sbool binop"
-      proveTermRegularWithMVar cfgExpr args[1]! g1
-      proveTermRegularWithMVar cfgExpr args[2]! g2
-  | some ``Term.sNot => proveTermRegularWithMVar cfgExpr args[1]! mvar
+      proveTermRegularWithMVar cfgExpr args[1]! henvExpr g1
+      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g2
+  | some ``Term.sNot => proveTermRegularWithMVar cfgExpr args[1]! henvExpr mvar
   | some ``Term.deriv =>
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for deriv"
-      proveTermRegularWithMVar cfgExpr args[1]! g1
-      proveTermRegularWithMVar cfgExpr args[2]! g2
+      proveTermRegularWithMVar cfgExpr args[1]! henvExpr g1
+      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g2
   | some ``Term.nthDeriv =>
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for nthDeriv"
-      proveTermRegularWithMVar cfgExpr args[2]! g1
-      proveTermRegularWithMVar cfgExpr args[3]! g2
-  | some ``Term.gaussianIntegral => proveTermRegularWithMVar cfgExpr args[1]! mvar
+      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g1
+      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g2
+  | some ``Term.gaussianIntegral => proveTermRegularWithMVar cfgExpr args[1]! henvExpr mvar
   | some ``Term.gammaExpectation | some ``Term.poissonExpectation =>
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for expectation"
-      proveTermRegularWithMVar cfgExpr args[1]! g1
-      proveTermRegularWithMVar cfgExpr args[2]! g2
+      proveTermRegularWithMVar cfgExpr args[1]! henvExpr g1
+      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g2
   | some ``Term.integral01 =>
-      let [gf, gc] ← mvar.apply (mkConst ``termRegularWith_integral01_nil)
-        | throwError "proveTermRegularWithMVar: integral01 only supported at top-level shape []"
-      proveTermRegularWithMVar cfgExpr args[1]! gf
-      dischargeContinuousOnGoal gc
+      let saved ← saveState
+      let nilRes? ← try
+        let sub ← mvar.apply (mkConst ``termRegularWith_integral01_nil)
+        pure (some sub)
+      catch _ =>
+        restoreState saved
+        pure none
+      match nilRes? with
+      | some [gf, gc] =>
+          proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
+          dischargeContinuousOnGoal gc
+      | _ =>
+          let [gf, gc, gs, ghenv] ← mvar.apply (mkConst ``termRegularWith_integral01_of_smoothCond)
+            | throwError "proveTermRegularWithMVar: unexpected subgoals for integral01"
+          ghenv.assign henvExpr
+          proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
+          dischargeContinuousOnGoal gc
+          dischargeIntegralSmoothCondGoal cfgExpr args[1]! gs
   | some ``Term.max01 | some ``Term.min01 | some ``Term.argmax01
   | some ``Term.argmin01 | some ``Term.forall01 | some ``Term.exists01 =>
       let [gf, gc] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for compact op"
-      proveTermRegularWithMVar cfgExpr args[1]! gf
+      proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
       dischargeContinuousOnGoal gc
   | some ``Term.cutRoot =>
       let [gf, rest1] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for cutRoot"
-      proveTermRegularWithMVar cfgExpr args[1]! gf
+      proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
       let [gc, rest2] ← rest1.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for cutRoot (2)"
       dischargeContinuousOnGoal gc
@@ -1084,7 +1231,7 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr : Expr) (mvar : MVar
   | some ``Term.firstRoot =>
       let [gf, rest1] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for firstRoot"
-      proveTermRegularWithMVar cfgExpr args[1]! gf
+      proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
       let [gc, rest2] ← rest1.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for firstRoot (2)"
       dischargeContinuousOnGoal gc
@@ -1113,7 +1260,9 @@ def proveTermRegular (cfgExpr tExpr : Expr) : MetaM Expr := do
   let mvar ← mkFreshExprMVar goalTy
   let [withMVar] ← mvar.mvarId!.apply (mkAppN (mkConst ``termRegular_closed_of_with) #[cfgExpr, τExpr, tExpr])
     | throwError "proveTermRegular: internal error applying termRegular_closed_of_with"
-  proveTermRegularWithMVar cfgExpr tExpr withMVar
+  let precExpr := mkApp (mkConst ``EvalConfig.prec) cfgExpr
+  let henv0 := mkAppN (mkConst ``EnvSound.nil) #[cfgExpr, precExpr, mkNilShape, mkConst ``Unit.unit, denNil]
+  proveTermRegularWithMVar cfgExpr tExpr henv0 withMVar
   instantiateMVars mvar
 
 /-! ### Pretty Printing for `SInterval` -/
@@ -1164,19 +1313,31 @@ def formatSInterval (p : Nat) (I : SInterval) : String :=
 /-- Default sequence of escalating `EvalConfig`s tested in `MetaM` before running the kernel. -/
 def defaultEscalationConfigs (includeHuge : Bool := false) : List EvalConfig :=
   let base : List EvalConfig :=
-    [ { prec := 16, quadDepth := 3, optSteps := 16, rootSteps := 16 }
-    , { prec := 20, quadDepth := 3, optSteps := 16, rootSteps := 24 }
-    , { prec := 24, quadDepth := 4, optSteps := 32, rootSteps := 32 }
-    , { prec := 28, quadDepth := 4, optSteps := 32, rootSteps := 32 }
-    , { prec := 32, quadDepth := 5, optSteps := 48, rootSteps := 48,
+    [ { prec := 16, quadDepth := 2, quadOrder := 4, optSteps := 2, rootSteps := 12,
+        gaussOrder := 4, gaussRadius := 4, gaussDepth := 3, poissonTerms := 16 }
+    , { prec := 16, quadDepth := 2, quadOrder := 4, optSteps := 4, rootSteps := 12,
+        gaussOrder := 4, gaussRadius := 4, gaussDepth := 3, poissonTerms := 16 }
+    , { prec := 16, quadDepth := 2, quadOrder := 4, optSteps := 8, rootSteps := 16,
+        gaussOrder := 4, gaussRadius := 4, gaussDepth := 3, poissonTerms := 16 }
+    , { prec := 16, quadDepth := 2, quadOrder := 4, optSteps := 16, rootSteps := 16,
+        gaussOrder := 6, gaussRadius := 4, gaussDepth := 4, poissonTerms := 16 }
+    , { prec := 20, quadDepth := 3, quadOrder := 4, optSteps := 24, rootSteps := 24,
+        gaussOrder := 6, gaussRadius := 5, gaussDepth := 4, poissonTerms := 24 }
+    , { prec := 24, quadDepth := 2, quadOrder := 4, optSteps := 32, rootSteps := 32,
+        gaussOrder := 6, gaussRadius := 6, gaussDepth := 5, poissonTerms := 32 }
+    , { prec := 24, quadDepth := 3, quadOrder := 6, optSteps := 32, rootSteps := 32,
+        gaussOrder := 6, gaussRadius := 6, gaussDepth := 5, poissonTerms := 32 }
+    , { prec := 28, quadDepth := 4, quadOrder := 6, optSteps := 32, rootSteps := 32,
         gaussOrder := 6, gaussDepth := 5, poissonTerms := 48 }
-    , { prec := 36, quadDepth := 5, optSteps := 64, rootSteps := 64,
-        gaussOrder := 6, gaussDepth := 5, poissonTerms := 64 }
-    , { prec := 48, quadDepth := 6, optSteps := 96, rootSteps := 96,
+    , { prec := 32, quadDepth := 4, quadOrder := 6, optSteps := 48, rootSteps := 48,
+        gaussOrder := 6, gaussDepth := 5, poissonTerms := 48 }
+    , { prec := 36, quadDepth := 5, quadOrder := 8, optSteps := 64, rootSteps := 64,
+        gaussOrder := 8, gaussDepth := 5, poissonTerms := 64 }
+    , { prec := 48, quadDepth := 6, quadOrder := 8, optSteps := 96, rootSteps := 96,
         gaussOrder := 8, gaussDepth := 6, poissonTerms := 96 }
     ]
   if includeHuge then
-    base ++ [{ prec := 64, quadDepth := 7, optSteps := 128, rootSteps := 128,
+    base ++ [{ prec := 64, quadDepth := 6, quadOrder := 10, optSteps := 128, rootSteps := 128,
                gaussOrder := 8, gaussRadius := 8, gaussDepth := 6,
                poissonTerms := 128, gammaRadius := 24, gammaDepth := 5 }]
   else base
@@ -1196,12 +1357,7 @@ private def mkBoolTrueProof (native : Bool) (chkExpr : Expr) : MetaM Expr := do
     | .success proof => return proof
     | .notTrue => throwError "smooth_decide!: native evaluation returned false on {chkExpr}"
   else
-    let expectedType ← mkEq chkExpr (mkConst ``Bool.true)
-    let lemmaLevels := (collectLevelParams {} expectedType).params.toList
-    let hRefl ← mkEqRefl (mkConst ``Bool.true)
-    let lemmaName ← withOptions (Elab.async.set · false) do
-      mkAuxLemma lemmaLevels expectedType hRefl
-    return mkConst lemmaName (lemmaLevels.map .param)
+    mkKernelBoolTrueProof chkExpr
 
 private def diagnoseInterval (cfg : EvalConfig) (termExpr : Expr) (isSBool : Bool) : MetaM String := do
   let cfgExpr := mkEvalConfigExpr cfg
@@ -1211,65 +1367,262 @@ private def diagnoseInterval (cfg : EvalConfig) (termExpr : Expr) (isSBool : Boo
 
 /-! ### Core Tactic Solvers -/
 
-private def solveClosedBound (configs : List EvalConfig) (native : Bool)
-    (tx _hx : Expr) (qLo qHi : Rat) (mkTargetProof : Expr → Expr → Expr) : MetaM Expr := do
+private def trySolveDynamicMax01? (configs : List EvalConfig) (native : Bool)
+    (tf : Expr) (qLo qHi : Rat) : MetaM (Option Expr) := do
   let qLoExpr := mkRatExpr qLo
   let qHiExpr := mkRatExpr qHi
+  let precs : List Nat :=
+    if configs.length == 1 then [(configs.headD {}).prec]
+    else [13, 16, 20, 24, 28]
+  for p in precs do
+    let pLit := mkNatLit p
+    let fIApp := mkApp2 (mkConst ``termFunI) pLit tf
+    let f1App := mkApp2 (mkConst ``termJet1) pLit tf
+    let genApp := mkAppN (mkConst ``Smooth.Cert.genMax01Cert) #[pLit, mkNatLit 512, fIApp, f1App]
+    if let some cert ← evalOptionMaxCert genApp then
+      let certExpr := mkMax01CertExpr cert
+      let chkExpr := mkAppN (mkConst ``checkMax01InIcc) #[certExpr, tf, qLoExpr, qHiExpr]
+      if ← evalBoolExpr chkExpr then
+        let hreg ← proveTermRegular (mkEvalConfigExpr { prec := cert.p }) tf
+        let hchk ← mkBoolTrueProof native chkExpr
+        return some (mkAppN (mkConst ``mem_Icc_of_checkMax01InIcc)
+          #[certExpr, tf, qLoExpr, qHiExpr, hreg, hchk])
+  return none
+
+private def trySolveDynamicMin01? (configs : List EvalConfig) (native : Bool)
+    (tf : Expr) (qLo qHi : Rat) : MetaM (Option Expr) := do
+  let negTf := mkApp (mkConst ``negRealFn) tf
+  let nLoExpr := mkRatExpr (-qHi)
+  let nHiExpr := mkRatExpr (-qLo)
+  let qLoExpr := mkRatExpr qLo
+  let qHiExpr := mkRatExpr qHi
+  let precs : List Nat :=
+    if configs.length == 1 then [(configs.headD {}).prec]
+    else [13, 16, 20, 24, 28]
+  for p in precs do
+    let pLit := mkNatLit p
+    let fIApp := mkApp2 (mkConst ``termFunI) pLit negTf
+    let f1App := mkApp2 (mkConst ``termJet1) pLit negTf
+    let genApp := mkAppN (mkConst ``Smooth.Cert.genMax01Cert) #[pLit, mkNatLit 512, fIApp, f1App]
+    if let some cert ← evalOptionMaxCert genApp then
+      let certExpr := mkMax01CertExpr cert
+      let chkExpr := mkAppN (mkConst ``checkMax01InIcc) #[certExpr, negTf, nLoExpr, nHiExpr]
+      if ← evalBoolExpr chkExpr then
+        let hreg ← proveTermRegular (mkEvalConfigExpr { prec := cert.p }) negTf
+        let hchk ← mkBoolTrueProof native chkExpr
+        return some (mkAppN (mkConst ``mem_Icc_of_checkMin01InIcc)
+          #[certExpr, tf, qLoExpr, qHiExpr, hreg, hchk])
+  return none
+
+private def trySolveDynamicFirstRoot? (configs : List EvalConfig) (native : Bool)
+    (tf : Expr) (qLo qHi : Rat) : MetaM (Option Expr) := do
+  let qLoExpr := mkRatExpr qLo
+  let qHiExpr := mkRatExpr qHi
+  let precs : List Nat :=
+    if configs.length == 1 then [(configs.headD {}).prec]
+    else [14, 16, 20, 24, 28]
+  for p in precs do
+    let pLit := mkNatLit p
+    let fIApp := mkApp2 (mkConst ``termFunI) pLit tf
+    let dfIApp := mkApp2 (mkConst ``termDerivI) pLit tf
+    let genApp := mkAppN (mkConst ``Smooth.Cert.genFirstRootCert)
+      #[pLit, mkNatLit 8, mkNatLit 32, fIApp, dfIApp]
+    if let some cert ← evalOptionRootCert genApp then
+      let certExpr := mkRoot01CertExpr cert
+      let chkExpr := mkAppN (mkConst ``checkFirstRootInIcc) #[certExpr, tf, qLoExpr, qHiExpr]
+      if ← evalBoolExpr chkExpr then
+        let hreg ← proveTermRegular (mkEvalConfigExpr { prec := cert.p }) tf
+        let fDen := mkApp4 (mkConst ``Term.denote) mkNilSTy
+          (mkApp2 (mkConst ``STy.fn) (mkConst ``STy.real) (mkConst ``STy.real)) tf mkDenoteEnvNil
+        let contTy ← do
+          let r0 ← mkAppOptM ``OfNat.ofNat #[some (mkConst ``Real), some (mkNatLit 0), none]
+          let r1 ← mkAppOptM ``OfNat.ofNat #[some (mkConst ``Real), some (mkNatLit 1), none]
+          let icc ← mkAppM ``Set.Icc #[r0, r1]
+          mkAppM ``ContinuousOn #[fDen, icc]
+        let contMVar ← mkFreshExprMVar contTy
+        dischargeContinuousOnGoal contMVar.mvarId!
+        let hcont ← instantiateMVars contMVar
+        let hchk ← mkBoolTrueProof native chkExpr
+        return some (mkAppN (mkConst ``mem_Icc_of_checkFirstRootInIcc)
+          #[certExpr, tf, qLoExpr, qHiExpr, hreg, hcont, hchk])
+  return none
+
+private def solveClosedBound (configs : List EvalConfig) (native : Bool)
+    (tx _hx : Expr) (qLo qHi : Rat) (mkTargetProof : Expr → Expr → Expr) : MetaM Expr := do
+  let (txWork, hden?) ← match ← normalizeClosedTerm? (mkConst ``STy.real) tx with
+    | some (txNorm, hden) => pure (txNorm, some hden)
+    | none => pure (tx, none)
+  let qLoExpr := mkRatExpr qLo
+  let qHiExpr := mkRatExpr qHi
+  let wrapMem (hmem : Expr) : MetaM Expr := do
+    let hmem' ← match hden? with
+      | some hden =>
+          let loCast ← mkRatCastReal qLoExpr
+          let hiCast ← mkRatCastReal qHiExpr
+          pure (mkAppN (mkConst ``mem_Icc_of_denote_eq) #[txWork, tx, loCast, hiCast, hden, hmem])
+      | none => pure hmem
+    return mkTargetProof (mkProj ``And 0 hmem') (mkProj ``And 1 hmem')
+  let txRed := (← instantiateMVars txWork).consumeMData
+  let fn := txRed.getAppFn
+  let args := txRed.getAppArgs
+  if fn.isConstOf ``Term.max01 && args.size == 2 then
+    if let some hmem ← trySolveDynamicMax01? configs native args[1]! qLo qHi then
+      return ← wrapMem hmem
+  else if fn.isConstOf ``Term.min01 && args.size == 2 then
+    if let some hmem ← trySolveDynamicMin01? configs native args[1]! qLo qHi then
+      return ← wrapMem hmem
+  else if fn.isConstOf ``Term.firstRoot && args.size == 2 then
+    if let some hmem ← trySolveDynamicFirstRoot? configs native args[1]! qLo qHi then
+      return ← wrapMem hmem
   let mkCheck (cfgExpr : Expr) : Expr :=
-    mkAppN (mkConst ``checkClosedBound) #[cfgExpr, tx, qLoExpr, qHiExpr]
+    mkAppN (mkConst ``checkClosedBound) #[cfgExpr, txWork, qLoExpr, qHiExpr]
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
-      let ivStr ← diagnoseInterval lastCfg tx false
+      let ivStr ← diagnoseInterval lastCfg txWork false
       throwError "smooth_decide failed to certify bound [{ratToDecimalString qLo}, {ratToDecimalString qHi}]; computed enclosure at prec {lastCfg.prec}: {ivStr}"
-  let hreg ← proveTermRegular cfgExpr tx
+  let hreg ← proveTermRegular cfgExpr txWork
   let hchk ← mkBoolTrueProof native chkExpr
-  let hmem := mkAppN (mkConst ``mem_Icc_of_checkClosedBound) #[cfgExpr, tx, qLoExpr, qHiExpr, hreg, hchk]
-  let hlo := mkProj ``And 0 hmem
-  let hhi := mkProj ``And 1 hmem
-  return mkTargetProof hlo hhi
+  let hmem := mkAppN (mkConst ``mem_Icc_of_checkClosedBound) #[cfgExpr, txWork, qLoExpr, qHiExpr, hreg, hchk]
+  wrapMem hmem
 
 private def solveClosedLower (configs : List EvalConfig) (native : Bool)
     (tx hx lo : Expr) (qLo : Rat) (hLoEq : Expr) : MetaM Expr := do
+  let (txWork, hden?) ← match ← normalizeClosedTerm? (mkConst ``STy.real) tx with
+    | some (txNorm, hden) => pure (txNorm, some hden)
+    | none => pure (tx, none)
   let qLoExpr := mkRatExpr qLo
   let mkCheck (cfgExpr : Expr) : Expr :=
-    mkApp3 (mkConst ``checkClosedLower) cfgExpr tx qLoExpr
+    mkApp3 (mkConst ``checkClosedLower) cfgExpr txWork qLoExpr
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
-      let ivStr ← diagnoseInterval lastCfg tx false
+      let ivStr ← diagnoseInterval lastCfg txWork false
       throwError "smooth_decide failed to certify lower bound {ratToDecimalString qLo} ≤ ...; computed enclosure at prec {lastCfg.prec}: {ivStr}"
-  let hreg ← proveTermRegular cfgExpr tx
+  let hreg ← proveTermRegular cfgExpr txWork
   let hchk ← mkBoolTrueProof native chkExpr
-  let hle := mkAppN (mkConst ``le_of_checkClosedLower) #[cfgExpr, tx, qLoExpr, hreg, hchk]
+  let hle := mkAppN (mkConst ``le_of_checkClosedLower) #[cfgExpr, txWork, qLoExpr, hreg, hchk]
+  let hx' ← match hden? with
+    | some hden => mkEqTrans hden hx
+    | none => pure hx
   let x := (← inferType hx).appArg!
-  return mkAppN (mkConst ``reify_lower_rat_of_bound) #[tx, qLoExpr, lo, x, hLoEq, hx, hle]
+  return mkAppN (mkConst ``reify_lower_rat_of_bound) #[txWork, qLoExpr, lo, x, hLoEq, hx', hle]
 
 private def solveClosedUpper (configs : List EvalConfig) (native : Bool)
     (tx hx hi : Expr) (qHi : Rat) (hHiEq : Expr) : MetaM Expr := do
+  let (txWork, hden?) ← match ← normalizeClosedTerm? (mkConst ``STy.real) tx with
+    | some (txNorm, hden) => pure (txNorm, some hden)
+    | none => pure (tx, none)
   let qHiExpr := mkRatExpr qHi
   let mkCheck (cfgExpr : Expr) : Expr :=
-    mkApp3 (mkConst ``checkClosedUpper) cfgExpr tx qHiExpr
+    mkApp3 (mkConst ``checkClosedUpper) cfgExpr txWork qHiExpr
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
-      let ivStr ← diagnoseInterval lastCfg tx false
+      let ivStr ← diagnoseInterval lastCfg txWork false
       throwError "smooth_decide failed to certify upper bound ... ≤ {ratToDecimalString qHi}; computed enclosure at prec {lastCfg.prec}: {ivStr}"
-  let hreg ← proveTermRegular cfgExpr tx
+  let hreg ← proveTermRegular cfgExpr txWork
   let hchk ← mkBoolTrueProof native chkExpr
-  let hle := mkAppN (mkConst ``le_of_checkClosedUpper) #[cfgExpr, tx, qHiExpr, hreg, hchk]
+  let hle := mkAppN (mkConst ``le_of_checkClosedUpper) #[cfgExpr, txWork, qHiExpr, hreg, hchk]
+  let hx' ← match hden? with
+    | some hden => mkEqTrans hden hx
+    | none => pure hx
   let x := (← inferType hx).appArg!
-  return mkAppN (mkConst ``reify_upper_rat_of_bound) #[tx, qHiExpr, x, hi, hHiEq, hx, hle]
+  return mkAppN (mkConst ``reify_upper_rat_of_bound) #[txWork, qHiExpr, x, hi, hHiEq, hx', hle]
 
 private def solveClosedSBoolPos (configs : List EvalConfig) (native : Bool)
     (term proof : Expr) : MetaM Expr := do
+  let (termWork, hden?) ← match ← normalizeClosedTerm? (mkConst ``STy.sbool) term with
+    | some (tNorm, hden) => pure (tNorm, some hden)
+    | none => pure (term, none)
   let mkCheck (cfgExpr : Expr) : Expr :=
-    mkApp2 (mkConst ``checkClosedSBoolPos) cfgExpr term
+    mkApp2 (mkConst ``checkClosedSBoolPos) cfgExpr termWork
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
-      let ivStr ← diagnoseInterval lastCfg term true
+      let ivStr ← diagnoseInterval lastCfg termWork true
       throwError "smooth_decide failed to certify positivity of smooth boolean; computed enclosure at prec {lastCfg.prec}: {ivStr}"
-  let hreg ← proveTermRegular cfgExpr term
+  let hreg ← proveTermRegular cfgExpr termWork
   let hchk ← mkBoolTrueProof native chkExpr
-  let hpos := mkAppN (mkConst ``pos_of_checkClosedSBoolPos) #[cfgExpr, term, hreg, hchk]
-  return mkApp proof hpos
+  let hpos := mkAppN (mkConst ``pos_of_checkClosedSBoolPos) #[cfgExpr, termWork, hreg, hchk]
+  let hpos' := match hden? with
+    | some hden => mkAppN (mkConst ``pos_of_denote_eq) #[termWork, term, hden, hpos]
+    | none => hpos
+  return mkApp proof hpos'
+
+private def floorRatInt (q : Rat) : Int :=
+  if q.den == 1 then q.num
+  else if q.num ≥ 0 then q.num / q.den
+  else -(((q.num.natAbs + q.den - 1) / q.den : Nat) : Int)
+
+private def ceilRatInt (q : Rat) : Int :=
+  if q.den == 1 then q.num
+  else if q.num ≥ 0 then (((q.num.natAbs + q.den - 1) / q.den : Nat) : Int)
+  else -((q.num.natAbs / q.den : Nat) : Int)
+
+private def solveUniqueRoot (configs : List EvalConfig) (native : Bool)
+    (info : UniqueRootInfo) (pf : Expr) : MetaM Expr := do
+  let (qLo, hLoEq) ← match (info.loRat?, info.loEqProof?) with
+    | (some q, some h) => pure (q, h)
+    | _ =>
+        let some res ← extractRatExpr info.lo
+          | throwError "smooth_decide: cannot extract rational lower bound for unique root:{indentExpr info.lo}"
+        pure res
+  let (qHi, hHiEq) ← match (info.hiRat?, info.hiEqProof?) with
+    | (some q, some h) => pure (q, h)
+    | _ =>
+        let some res ← extractRatExpr info.hi
+          | throwError "smooth_decide: cannot extract rational upper bound for unique root:{indentExpr info.hi}"
+        pure res
+  if qHi < qLo then
+    throwError "smooth_decide: empty interval [{qLo}, {qHi}] for unique root"
+  let fnTy := mkApp2 (mkConst ``STy.fn) (mkConst ``STy.real) (mkConst ``STy.real)
+  let (tfWork, hden?) ← match ← normalizeClosedTerm? fnTy info.fTerm with
+    | some (tfNorm, hden) => pure (tfNorm, some hden)
+    | none => pure (info.fTerm, none)
+  let qLoExpr := mkRatExpr qLo
+  let qHiExpr := mkRatExpr qHi
+  let loCast ← mkRatCastReal qLoExpr
+  let hiCast ← mkRatCastReal qHiExpr
+  let precs : List Nat :=
+    if configs.length == 1 then [(configs.headD {}).prec]
+    else [14, 16, 18, 20, 22, 24, 28, 32]
+  for p in precs do
+    let scale : Rat := ((2 ^ p : Nat) : Rat)
+    let gLo := ceilRatInt (qLo * scale)
+    let gHi := floorRatInt (qHi * scale)
+    let uLo := floorRatInt (qLo * scale)
+    let uHi := ceilRatInt (qHi * scale)
+    if gLo ≤ gHi then
+      let pLit := mkNatLit p
+      let fIApp := mkApp2 (mkConst ``termFunI) pLit tfWork
+      let dfIApp := mkApp2 (mkConst ``termDerivI) pLit tfWork
+      let genApp := mkAppN (mkConst ``Smooth.Cert.genCutRootCert)
+        #[pLit, mkNatLit 32, fIApp, dfIApp, toExpr gLo, toExpr gHi]
+      if let some cert ← evalOptionRootCert genApp then
+        let certExpr := mkRoot01CertExpr cert
+        let chkExpr := mkAppN (mkConst ``checkUniqueRootInIcc)
+          #[certExpr, tfWork, qLoExpr, qHiExpr, toExpr uLo, toExpr uHi]
+        if ← evalBoolExpr chkExpr then
+          let hreg ← proveTermRegular (mkEvalConfigExpr { prec := cert.p }) tfWork
+          let fDen := mkApp4 (mkConst ``Term.denote) mkNilSTy fnTy tfWork mkDenoteEnvNil
+          let iccTy ← mkAppM ``Set.Icc #[loCast, hiCast]
+          let contTy ← mkAppM ``ContinuousOn #[fDen, iccTy]
+          let contMVar ← mkFreshExprMVar contTy
+          dischargeContinuousOnGoal contMVar.mvarId!
+          let hcont ← instantiateMVars contMVar
+          let iooTy ← mkAppM ``Set.Ioo #[loCast, hiCast]
+          let diffTy ← mkAppM ``DifferentiableOn #[mkConst ``Real, fDen, iooTy]
+          let diffMVar ← mkFreshExprMVar diffTy
+          dischargeDifferentiableOnGoal diffMVar.mvarId!
+          let hdiff ← instantiateMVars diffMVar
+          let hchk ← mkBoolTrueProof native chkExpr
+          let huniqRat := mkAppN (mkConst ``uniqueRoot_of_checkUniqueRootInIcc)
+            #[certExpr, tfWork, qLoExpr, qHiExpr, toExpr uLo, toExpr uHi, hreg, hcont, hdiff, hchk]
+          let huniqBounds := mkAppN (mkConst ``uniqueRoot_bounds_congr)
+            #[fDen, qLoExpr, qHiExpr, info.lo, info.hi, hLoEq, hHiEq, huniqRat]
+          let huniqFinal := match hden? with
+            | some hden => mkAppN (mkConst ``uniqueRoot_of_denote_eq)
+                #[tfWork, info.fTerm, info.lo, info.hi, hden, huniqBounds]
+            | none => huniqBounds
+          return mkApp pf huniqFinal
+  throwError "smooth_decide failed to synthesize unique-root certificate on [{ratToDecimalString qLo}, {ratToDecimalString qHi}]"
 
 private def tryMatchSingleSideLe? (P : Expr) : MetaM (Option (Expr × Expr)) := do
   match_expr P with
@@ -1410,6 +1763,10 @@ def smoothDecideCore (configs : List EvalConfig) (native : Bool) (P : Expr) : Me
             mkApp2 gr.proof hlo' hhi'
       let res ← reifySBoolExpr [] mkDenoteEnvNil P
       return ← solveClosedSBoolPos configs native res.term res.proof
+  | .uniqueRoot =>
+      let some info := gr.uniqueRoot?
+        | throwError "smooth_decide: internal error missing UniqueRootInfo"
+      return ← solveUniqueRoot configs native info gr.proof
   | _ =>
       return ← solveClosedSBoolPos configs native gr.term gr.proof
 
@@ -1434,11 +1791,12 @@ private def resolveConfigs (cfgStx : TSyntax ``Lean.Parser.Tactic.optConfig)
   else
     return defaultEscalationConfigs includeHuge
 
-/-- Prove real-analysis inequalities, interval bounds, calculus/integral enclosures, and
-    compact quantified propositions by kernel-checked interval/Taylor-jet reflection.
+/-- Prove real-analysis inequalities, interval bounds, calculus/integral enclosures, unique roots,
+    extrema, expectations, and compact quantified propositions by kernel-checked interval/Taylor-jet
+    reflection.
 
     Supports optional configuration overrides such as
-    `smooth_decide (prec := 32) (quadDepth := 5) (optSteps := 64)`. -/
+    `smooth_decide (prec := 32) (quadDepth := 5) (quadOrder := 6) (optSteps := 64)`. -/
 syntax (name := smoothDecideTactic) "smooth_decide" Lean.Parser.Tactic.optConfig : tactic
 
 /-- Native-compiled variant of `smooth_decide` using `native_decide` (`Lean.ofReduceBool`) for
@@ -1479,11 +1837,15 @@ elab_rules : command
       let realTermTy := mkApp2 (mkConst ``Smooth.Lang.Term) mkNilSTy (mkConst ``STy.real)
       let sboolTermTy := mkApp2 (mkConst ``Smooth.Lang.Term) mkNilSTy (mkConst ``STy.sbool)
       let cfgExpr := mkEvalConfigExpr cfg
-      if ← isDefEq tmTy realTermTy then
-        let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosed) cfgExpr tm)
+      let isReal ← isDefEq tmTy realTermTy
+      let isSBool ← if isReal then pure false else isDefEq tmTy sboolTermTy
+      if isReal then
+        let tmEval ← expandTermToConstructors tm
+        let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosed) cfgExpr tmEval)
         logInfo m!"#smooth_eval (prec := {cfg.prec}): {formatSInterval cfg.prec iv}"
-      else if ← isDefEq tmTy sboolTermTy then
-        let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosedSBool) cfgExpr tm)
+      else if isSBool then
+        let tmEval ← expandTermToConstructors tm
+        let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosedSBool) cfgExpr tmEval)
         let status :=
           if iv.isEmpty then "empty"
           else if iv.isPos then "true (> 0)"
@@ -1603,6 +1965,67 @@ theorem smoke_native_high_prec :
     Real.sqrt 2 ∈ Set.Icc (1414213562 / 1000000000 : ℝ) (1414213563 / 1000000000) := by
   smooth_decide!
 
+theorem smoke_fresnel_sin_integral :
+    (∫ x in (0 : ℝ)..1, Real.sin (x ^ 2)) ∈ Set.Icc (30 / 100 : ℝ) (33 / 100) := by
+  smooth_decide
+
+theorem smoke_second_deriv_parametric_integral :
+    iteratedDeriv 2 (fun t : ℝ => ∫ x in (0 : ℝ)..1, Real.exp (t * x)) 1 ∈
+      Set.Icc (718 / 1000 : ℝ) (719 / 1000) := by
+  smooth_decide
+
+theorem smoke_max_sin_sub_sq :
+    sSup ((fun x => Real.sin (2 * x) - x ^ 2) '' Set.Icc (0 : ℝ) 1) ∈
+      Set.Icc (592 / 1000 : ℝ) (593 / 1000) := by
+  smooth_decide
+
+theorem smoke_dottie_number :
+    ∃! r ∈ Set.Icc (73908 / 100000 : ℝ) (73909 / 100000), Real.cos r = r := by
+  smooth_decide
+
+theorem smoke_first_root_cos5 :
+    sInf { x ∈ Set.Icc (0 : ℝ) 1 | Real.cos (5 * x) ≤ 0 } ∈
+      Set.Icc (314 / 1000 : ℝ) (315 / 1000) := by
+  smooth_decide
+
+theorem smoke_gaussian_fourth_moment :
+    (∫ x, x ^ 4 ∂(ProbabilityTheory.gaussianReal 0 1)) ∈ Set.Icc (299 / 100 : ℝ) (301 / 100) := by
+  smooth_decide
+
+theorem smoke_gaussian_cos_expectation :
+    (∫ x, Real.cos x ∂(ProbabilityTheory.gaussianReal 0 1)) ∈ Set.Icc (60 / 100 : ℝ) (62 / 100) := by
+  smooth_decide
+
+theorem smoke_poisson_inv_expectation :
+    (∑' n : ℕ, Real.exp (-2) * (2 ^ n / (Nat.factorial n : ℝ)) * (1 / ((n : ℝ) + 1))) ∈
+      Set.Icc (432 / 1000 : ℝ) (433 / 1000) := by
+  smooth_decide
+
+private def smokeHausdorffDef : Term [] smooth_ty[ R ] := smooth[
+  (fun (a b : R × R) =>
+    max (max01 (fun x => -(max01 (fun t => -(abs ((a.1 + (a.2 - a.1) * x) - (b.1 + (b.2 - b.1) * t)))))))
+        (max01 (fun t => -(max01 (fun x => -(abs ((a.1 + (a.2 - a.1) * x) - (b.1 + (b.2 - b.1) * t))))))))
+    (0, 1) (1 / 2, 2)
+]
+
+theorem smoke_hausdorff_dsl :
+    smokeHausdorffDef.denote .nil ∈ Set.Icc (9 / 10 : ℝ) (11 / 10) := by
+  smooth_decide
+
+private def smokeRaytraceDef : Term [] smooth_ty[ R ] := smooth[
+  (fun (c : R) (rayDir : R × R) =>
+    let scale := fun (t : R) (v : R × R) => (t * v.1, t * v.2);
+    let tStar := firstRoot (fun t => let p := scale t rayDir; (p.1 - 1) ^ 2 + (p.2 - c) ^ 2 - 1);
+    let hit := scale tStar rayDir;
+    let nx := deriv (fun z => (z - 1) ^ 2 + (hit.2 - c) ^ 2 - 1) hit.1;
+    nx ^ 2 + tStar)
+    (-0.75) (1, 0)
+]
+
+theorem smoke_raytrace_dsl :
+    smokeRaytraceDef.denote .nil ∈ Set.Icc (200 / 100 : ℝ) (220 / 100) := by
+  smooth_decide
+
 #smooth_eval smooth[ sqrt 2 ]
 #smooth_eval smooth[ forall01 (fun x => x < exp x) ]
 #smooth_eval (prec := 32) smooth[ integral01 (fun x => exp (-(x ^ 2))) ]
@@ -1692,7 +2115,17 @@ local elab "#check_smooth_decide_axioms" : command =>
     ``Smooth.Tactic.smoke_arctan_and_gamma,
     ``Smooth.Tactic.smoke_swapped_and_ge_bounds,
     ``Smooth.Tactic.smoke_ge_bound,
-    ``Smooth.Tactic.smoke_compound_sOr
+    ``Smooth.Tactic.smoke_compound_sOr,
+    ``Smooth.Tactic.smoke_fresnel_sin_integral,
+    ``Smooth.Tactic.smoke_second_deriv_parametric_integral,
+    ``Smooth.Tactic.smoke_max_sin_sub_sq,
+    ``Smooth.Tactic.smoke_dottie_number,
+    ``Smooth.Tactic.smoke_first_root_cos5,
+    ``Smooth.Tactic.smoke_gaussian_fourth_moment,
+    ``Smooth.Tactic.smoke_gaussian_cos_expectation,
+    ``Smooth.Tactic.smoke_poisson_inv_expectation,
+    ``Smooth.Tactic.smoke_hausdorff_dsl,
+    ``Smooth.Tactic.smoke_raytrace_dsl
   ]
 
 #check_smooth_decide_axioms

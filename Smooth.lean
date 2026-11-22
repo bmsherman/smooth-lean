@@ -17,6 +17,7 @@ public import Smooth.Cert.Generate
 public import Smooth.Cert.Probability
 public import Smooth.Lang.Eval
 public import Smooth.Tactic.Reify
+public import Smooth.Tactic.Reflect
 public import Smooth.Tactic.SmoothDecide
 public import Smooth.Examples.Showcase
 
