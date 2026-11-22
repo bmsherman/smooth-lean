@@ -459,6 +459,147 @@ theorem uniqueRoot_of_checkUniqueRootInIcc {cert : Smooth.Cert.Root01Cert}
     rw [hy0, hr0, sub_self, zero_div] at hdc
     exact hdf_nz c (hsub2 hc) hdc
 
+/-- Canonical enclosure of the `k`-th derivative induced by `tf`. -/
+def termIteratedDerivI (p k : Nat) (tf : Term [] (.fn .real .real)) (I : SInterval) : SInterval :=
+  Carrier.extractDeriv p k ((eval { prec := p } [] tf .nil) [k] (Carrier.varBox p k I))
+
+theorem mem_termIteratedDerivI {p k : Nat} {tf : Term [] (.fn .real .real)}
+    (hreg : TermRegular { prec := p } [] tf (fun _ => .nil)) :
+    ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I →
+      SInterval.mem p (iteratedDeriv k (tf.denote .nil) x) (termIteratedDerivI p k tf I) := by
+  intro I x hx
+  have hf := eval_sound { prec := p } [] tf Unit.unit .nil (fun _ => .nil) (EnvSound.nil _) hreg
+  have harg : ValSound { prec := p } p [k] .real (x, Unit.unit) (Carrier.varBox p k I)
+      (fun (t, _) => t) := by
+    refine ⟨Carrier.soundAt_varBox k hx, fun _ => ⟨Set.univ, Filter.univ_mem, ?_⟩⟩
+    exact contDiff_fst.contDiffOn
+  have hjet := (hf [k] (x, Unit.unit) (Carrier.varBox p k I) (fun (t, _) => t) rfl harg).1
+  simpa [termIteratedDerivI, SoundAt] using Carrier.soundAt_extractDeriv hjet
+
+/-- Unique-root check for a monotone function whose first derivative may vanish.
+    The grid bracket `[a, b] ⊆ [qLo, qHi]` has a weak sign change. `cert.prefixCells` covers
+    `[uLo, uHi] ⊇ [qLo, qHi]` with cells on which `f'` has one weak sign, and the `k`-th
+    derivative is strictly signed on `[uLo, uHi]`. The last condition rules out an interval on
+    which the monotone function is identically zero. -/
+def checkUniqueRootByOrderInIcc (cert : Smooth.Cert.Root01Cert) (k : Nat)
+    (tf : Term [] (.fn .real .real)) (qLo qHi : Rat) (uLo uHi : Int) : Bool :=
+  let p := cert.p
+  let a := cert.bracket.1
+  let b := cert.bracket.2
+  let fI := termFunI p tf
+  let dfCell (c : Int × Int) := termDerivI p tf (Smooth.Optimize.cellInterval c.1 c.2)
+  let dk := termIteratedDerivI p k tf ⟨.finite uLo, .finite uHi⟩
+  Int.ble' a b &&
+    Smooth.Cert.hasWeakSignChange (fI (SInterval.point a)) (fI (SInterval.point b)) &&
+    Smooth.Cert.checkLowerRat p (SInterval.point a) qLo &&
+    Smooth.Cert.checkUpperRat p (SInterval.point b) qHi &&
+    Smooth.Cert.checkUpperRat p (SInterval.point uLo) qLo &&
+    Smooth.Cert.checkLowerRat p (SInterval.point uHi) qHi &&
+    decide (uLo < uHi) &&
+    Smooth.Optimize.isValidCoverFrom uLo uHi cert.prefixCells &&
+    (cert.prefixCells.all (fun c => Smooth.Root.isNonnegInterval (dfCell c)) ||
+     cert.prefixCells.all (fun c => Smooth.Root.isNonposInterval (dfCell c))) &&
+    (Smooth.Root.isStrictPos dk || Smooth.Root.isStrictNeg dk)
+
+/-- Synthesize the derivative-sign cover used by `checkUniqueRootByOrderInIcc`. -/
+def genUniqueRootOrderCert (p steps : Nat) (tf : Term [] (.fn .real .real))
+    (a b uLo uHi : Int) : Option Smooth.Cert.Root01Cert :=
+  let cover (pred : SInterval → Bool) :=
+    Smooth.Cert.adaptiveCoverBetween uLo uHi (Int.ofNat steps) (fun I => pred (termDerivI p tf I))
+  let cells := match cover Smooth.Root.isNonnegInterval with
+    | some cells => some cells
+    | none => cover Smooth.Root.isNonposInterval
+  cells.map fun cells => ⟨p, (a, b), cells⟩
+
+private theorem iteratedDeriv_eq_zero_of_eqOn_Ioo {f : ℝ → ℝ} {y r c : ℝ} (k : Nat)
+    (hzero : ∀ x ∈ Set.Ioo y r, f x = 0) (hc : c ∈ Set.Ioo y r) :
+    iteratedDeriv k f c = 0 := by
+  have hev : f =ᶠ[nhds c] fun _ => (0 : ℝ) :=
+    Filter.eventually_of_mem (Ioo_mem_nhds hc.1 hc.2) hzero
+  have hconst : iteratedDeriv k (fun _ : ℝ => (0 : ℝ)) = fun _ => 0 := by
+    induction k with
+    | zero => simp [iteratedDeriv_zero]
+    | succ n ih => rw [iteratedDeriv_succ, ih]; simp
+  rw [hev.iteratedDeriv_eq k, hconst]
+
+theorem uniqueRoot_of_checkUniqueRootByOrderInIcc {cert : Smooth.Cert.Root01Cert} {k : Nat}
+    {tf : Term [] (.fn .real .real)} {qLo qHi : Rat} {uLo uHi : Int}
+    (hreg : TermRegular { prec := cert.p } [] tf (fun _ => .nil))
+    (hcont : ContinuousOn (tf.denote .nil) (Set.Icc (qLo : ℝ) (qHi : ℝ)))
+    (hdiff : DifferentiableOn ℝ (tf.denote .nil) (Set.Ioo (qLo : ℝ) (qHi : ℝ)))
+    (hchk : checkUniqueRootByOrderInIcc cert k tf qLo qHi uLo uHi = true) :
+    ∃! r, r ∈ Set.Icc (qLo : ℝ) (qHi : ℝ) ∧ tf.denote .nil r = 0 := by
+  rcases cert with ⟨p, ⟨a, b⟩, cells⟩
+  simp only [checkUniqueRootByOrderInIcc, Bool.and_eq_true, Int.ble'_eq_true,
+    decide_eq_true_eq] at hchk
+  rcases hchk with
+    ⟨⟨⟨⟨⟨⟨⟨⟨⟨hab, hsignB⟩, hqLo⟩, hqHi⟩, huLo⟩, huHi⟩, hult⟩, hcov⟩, hdfB⟩, hdkB⟩
+  dsimp only at hreg hab hsignB hqLo hqHi huLo huHi hcov hdfB hdkB
+  set f := tf.denote .nil with hf
+  have hpt (z : Int) : SInterval.mem p (BinaryGrid.value p z) (SInterval.point z) :=
+    (SInterval.mem_point_iff p (BinaryGrid.value p z) z).2 rfl
+  have hlo_a : (qLo : ℝ) ≤ BinaryGrid.value p a := Smooth.Cert.le_of_checkLowerRat hqLo (hpt a)
+  have hb_hi : BinaryGrid.value p b ≤ (qHi : ℝ) := Smooth.Cert.le_of_checkUpperRat hqHi (hpt b)
+  have hu_lo : BinaryGrid.value p uLo ≤ (qLo : ℝ) := Smooth.Cert.le_of_checkUpperRat huLo (hpt uLo)
+  have hhi_u : (qHi : ℝ) ≤ BinaryGrid.value p uHi := Smooth.Cert.le_of_checkLowerRat huHi (hpt uHi)
+  have hle : BinaryGrid.value p a ≤ BinaryGrid.value p b :=
+    (BinaryGrid.value_le_value_iff p a b).2 hab
+  have hsub : Set.Icc (BinaryGrid.value p a) (BinaryGrid.value p b) ⊆
+      Set.Icc (qLo : ℝ) (qHi : ℝ) := Set.Icc_subset_Icc hlo_a hb_hi
+  have hmemU {x : ℝ} (hx : x ∈ Set.Icc (qLo : ℝ) (qHi : ℝ)) :
+      SInterval.mem p x ⟨.finite uLo, .finite uHi⟩ :=
+    ⟨by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hu_lo.trans hx.1,
+     by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.2.trans hhi_u⟩
+  have hcell {x : ℝ} (hx : x ∈ Set.Icc (qLo : ℝ) (qHi : ℝ)) :
+      ∃ c ∈ cells, SInterval.mem p x (Smooth.Optimize.cellInterval c.1 c.2) := by
+    obtain ⟨c, hc, _, hcx⟩ := Smooth.Cert.mem_of_isValidCoverFrom hult hcov
+      (hu_lo.trans hx.1) (hx.2.trans hhi_u)
+    exact ⟨c, hc, (Smooth.Optimize.mem_cellInterval_iff p x c.1 c.2).2 hcx⟩
+  have hsign := Smooth.Cert.weakSign_of_hasWeakSignChange hsignB
+    (mem_termFunI hreg _ _ (hpt a)) (mem_termFunI hreg _ _ (hpt b))
+  obtain ⟨r, hr_br, hr0⟩ : ∃ r ∈ Set.Icc (BinaryGrid.value p a) (BinaryGrid.value p b), f r = 0 := by
+    rcases hsign with ⟨ha, hb⟩ | ⟨ha, hb⟩
+    · exact intermediate_value_Icc hle (hcont.mono hsub) ⟨ha, hb⟩
+    · exact intermediate_value_Icc' hle (hcont.mono hsub) ⟨hb, ha⟩
+  have hr_mem := hsub hr_br
+  have hdiff' : DifferentiableOn ℝ f (interior (Set.Icc (qLo : ℝ) (qHi : ℝ))) := by
+    simpa [interior_Icc] using hdiff
+  have hflat : ∀ {u v : ℝ}, u ∈ Set.Icc (qLo : ℝ) (qHi : ℝ) → v ∈ Set.Icc (qLo : ℝ) (qHi : ℝ) →
+      u < v → f u = 0 → f v = 0 → ∀ x ∈ Set.Ioo u v, f x = 0 := by
+    intro u v hu hv huv hfu hfv x hx
+    have hxI : x ∈ Set.Icc (qLo : ℝ) (qHi : ℝ) := ⟨hu.1.trans hx.1.le, hx.2.le.trans hv.2⟩
+    rcases Bool.or_eq_true_iff.1 hdfB with hnn | hnp
+    · have hmono : MonotoneOn f (Set.Icc (qLo : ℝ) (qHi : ℝ)) :=
+        monotoneOn_of_deriv_nonneg (convex_Icc _ _) hcont hdiff' fun z hz => by
+          obtain ⟨c, hc, hcz⟩ := hcell (interior_subset hz)
+          exact Smooth.Root.nonneg_of_isNonnegInterval (List.all_eq_true.1 hnn c hc)
+            (mem_termDerivI hreg _ z hcz)
+      exact le_antisymm (by simpa [hfv] using hmono hxI hv hx.2.le)
+        (by simpa [hfu] using hmono hu hxI hx.1.le)
+    · have hanti : AntitoneOn f (Set.Icc (qLo : ℝ) (qHi : ℝ)) :=
+        antitoneOn_of_deriv_nonpos (convex_Icc _ _) hcont hdiff' fun z hz => by
+          obtain ⟨c, hc, hcz⟩ := hcell (interior_subset hz)
+          exact Smooth.Root.nonpos_of_isNonposInterval (List.all_eq_true.1 hnp c hc)
+            (mem_termDerivI hreg _ z hcz)
+      exact le_antisymm (by simpa [hfu] using hanti hu hxI hx.1.le)
+        (by simpa [hfv] using hanti hxI hv hx.2.le)
+  have hno_pair : ∀ {u v : ℝ}, u ∈ Set.Icc (qLo : ℝ) (qHi : ℝ) → v ∈ Set.Icc (qLo : ℝ) (qHi : ℝ) →
+      u < v → f u = 0 → f v = 0 → False := by
+    intro u v hu hv huv hfu hfv
+    obtain ⟨c, hc⟩ := exists_between huv
+    have hcI : c ∈ Set.Icc (qLo : ℝ) (qHi : ℝ) := ⟨hu.1.trans hc.1.le, hc.2.le.trans hv.2⟩
+    have hk0 := iteratedDeriv_eq_zero_of_eqOn_Ioo k (hflat hu hv huv hfu hfv) hc
+    have hkMem := mem_termIteratedDerivI (k := k) hreg _ c (hmemU hcI)
+    rcases Bool.or_eq_true_iff.1 hdkB with hpos | hneg
+    · exact (Smooth.Root.pos_of_isStrictPos hpos hkMem).ne' hk0
+    · exact (Smooth.Root.neg_of_isStrictNeg hneg hkMem).ne hk0
+  refine ⟨r, ⟨hr_mem, hr0⟩, ?_⟩
+  rintro y ⟨hy_mem, hy0⟩
+  by_contra hne
+  rcases lt_or_gt_of_ne hne with hlt | hlt
+  · exact hno_pair hy_mem hr_mem hlt hy0 hr0
+  · exact hno_pair hr_mem hy_mem hlt hr0 hy0
+
 theorem uniqueRoot_bounds_congr {f : ℝ → ℝ} {qLo qHi : Rat} {lo hi : ℝ}
     (hlo : (qLo : ℝ) = lo) (hhi : (qHi : ℝ) = hi)
     (h : ∃! r, r ∈ Set.Icc (qLo : ℝ) (qHi : ℝ) ∧ f r = 0) :

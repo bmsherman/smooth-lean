@@ -436,7 +436,7 @@ theorem checkMax01Cert_sound {cert : Max01Cert} {f : ℝ → ℝ} {fI : SInterva
 
 /-! ### Root Certificates (`cutRoot` and `firstRoot`) -/
 
-private theorem mem_of_isValidCoverFrom {p : Nat} {cur hi : Int} {cells : List (Int × Int)}
+theorem mem_of_isValidCoverFrom {p : Nat} {cur hi : Int} {cells : List (Int × Int)}
     (hlt : cur < hi) (hcov : Smooth.Optimize.isValidCoverFrom cur hi cells = true)
     {x : ℝ} (hx0 : BinaryGrid.value p cur ≤ x) (hx1 : x ≤ BinaryGrid.value p hi) :
     ∃ c ∈ cells, c.1 ≤ c.2 ∧
@@ -472,8 +472,25 @@ private theorem mem_of_isValidCoverFrom {p : Nat} {cur hi : Int} {cells : List (
           exact ⟨c, by simp [hc_mem], hc_le, hcx⟩
         · simp [h2] at hcov
 
+/-- Endpoint enclosures certify a weak sign change, so an endpoint may be an exact root. -/
+def hasWeakSignChange (fa fb : SInterval) : Bool :=
+  (Smooth.Root.isNonposInterval fa && Smooth.Root.isNonnegInterval fb) ||
+    (Smooth.Root.isNonnegInterval fa && Smooth.Root.isNonposInterval fb)
+
+theorem weakSign_of_hasWeakSignChange {p : Nat} {x y : ℝ} {fa fb : SInterval}
+    (h : hasWeakSignChange fa fb = true)
+    (hx : SInterval.mem p x fa) (hy : SInterval.mem p y fb) :
+    (x ≤ 0 ∧ 0 ≤ y) ∨ (0 ≤ x ∧ y ≤ 0) := by
+  rcases Bool.or_eq_true_iff.1 h with h1 | h2
+  · rcases Bool.and_eq_true_iff.1 h1 with ⟨ha, hb⟩
+    exact Or.inl ⟨Smooth.Root.nonpos_of_isNonposInterval ha hx,
+      Smooth.Root.nonneg_of_isNonnegInterval hb hy⟩
+  · rcases Bool.and_eq_true_iff.1 h2 with ⟨ha, hb⟩
+    exact Or.inr ⟨Smooth.Root.nonneg_of_isNonnegInterval ha hx,
+      Smooth.Root.nonpos_of_isNonposInterval hb hy⟩
+
 /-- Check a unique-root certificate (`cutRoot`) on `cert.bracket = (a, b)`:
-    endpoints have opposite strict signs and `dfI` has constant strict sign on `[a, b]`. -/
+    endpoints have weakly opposite signs and `dfI` has constant strict sign on `[a, b]`. -/
 def checkCutRootCert (cert : Root01Cert) (fI dfI : SInterval → SInterval) : Bool :=
   let a := cert.bracket.1
   let b := cert.bracket.2
@@ -481,8 +498,7 @@ def checkCutRootCert (cert : Root01Cert) (fI dfI : SInterval → SInterval) : Bo
   let fb := fI (SInterval.point b)
   let df := dfI ⟨.finite a, .finite b⟩
   Int.ble' a b &&
-    ((Smooth.Root.isStrictNeg fa && Smooth.Root.isStrictPos fb) ||
-     (Smooth.Root.isStrictPos fa && Smooth.Root.isStrictNeg fb)) &&
+    hasWeakSignChange fa fb &&
     (Smooth.Root.isStrictPos df || Smooth.Root.isStrictNeg df)
 
 theorem checkCutRootCert_sound {cert : Root01Cert} {f : ℝ → ℝ}
@@ -507,14 +523,8 @@ theorem checkCutRootCert_sound {cert : Root01Cert} {f : ℝ → ℝ}
   have hfb := hfI (SInterval.point b) (BinaryGrid.value p b)
     ((SInterval.mem_point_iff p (BinaryGrid.value p b) b).2 rfl)
   have hsign : (f (BinaryGrid.value p a) ≤ 0 ∧ 0 ≤ f (BinaryGrid.value p b)) ∨
-      (0 ≤ f (BinaryGrid.value p a) ∧ f (BinaryGrid.value p b) ≤ 0) := by
-    rcases Bool.or_eq_true_iff.1 hsignB with h1 | h2
-    · rcases Bool.and_eq_true_iff.1 h1 with ⟨ha, hb⟩
-      exact Or.inl ⟨(Smooth.Root.neg_of_isStrictNeg ha hfa).le,
-        (Smooth.Root.pos_of_isStrictPos hb hfb).le⟩
-    · rcases Bool.and_eq_true_iff.1 h2 with ⟨ha, hb⟩
-      exact Or.inr ⟨(Smooth.Root.pos_of_isStrictPos ha hfa).le,
-        (Smooth.Root.neg_of_isStrictNeg hb hfb).le⟩
+      (0 ≤ f (BinaryGrid.value p a) ∧ f (BinaryGrid.value p b) ≤ 0) :=
+    weakSign_of_hasWeakSignChange hsignB hfa hfb
   have hderiv : (∀ x ∈ Set.Ioo (BinaryGrid.value p a) (BinaryGrid.value p b), 0 < deriv f x) ∨
       (∀ x ∈ Set.Ioo (BinaryGrid.value p a) (BinaryGrid.value p b), deriv f x < 0) := by
     rcases Bool.or_eq_true_iff.1 hderivB with hpos | hneg

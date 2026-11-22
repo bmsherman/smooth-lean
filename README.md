@@ -1,0 +1,70 @@
+# Smooth Lean
+
+Smooth Lean is a Lean 4 library for proving numerical bounds on Mathlib real expressions. It combines outward-rounded interval arithmetic with nested Taylor jets to enclose values and higher derivatives. The library includes verified algorithms for quadrature, compact optimization, root finding, and selected probability expectations.
+
+## Build
+
+Install Lean through Elan, then run these commands from the project directory. [The toolchain file](lean-toolchain) pins Lean 4.36.0, and [the Lake manifest](lake-manifest.json) pins FloatLib, Mathlib, and the other dependencies.
+
+```sh
+lake exe cache get
+lake build
+```
+
+`lake exe cache get` downloads precompiled Mathlib artifacts. The default build checks the library, tactic smoke tests, and showcase proofs. To check a scratch file in the project's Lean environment, run `lake env lean Scratch.lean`.
+
+## Prove a numerical bound
+
+```lean
+import Smooth
+
+example : Real.sqrt 2 ∈ Set.Icc (1414213 / 1000000 : ℝ) (1414214 / 1000000) := by
+  smooth_bound
+
+example : ∀ x ∈ Set.Icc (0 : ℝ) 1, x < Real.exp x := by
+  smooth_decide
+
+example : iteratedDeriv 3 (fun x => Real.sin (Real.exp x)) 0 ∈
+    Set.Icc (-2525 / 1000 : ℝ) (-2524 / 1000) := by
+  smooth_decide
+
+example : ∃! r ∈ Set.Icc (0 : ℝ) 1, Real.cos r = r := by
+  smooth_decide
+```
+
+- `smooth_bound` handles supported closed real expressions with rational lower bounds, upper bounds, and two-sided bounds.
+- `smooth_decide` also handles supported inequalities, logical combinations, quantifiers over compact intervals, unique roots on closed rational intervals, and derivatives of parameterized integrals. The tactic reifies the Mathlib goal, searches for a passing configuration, and constructs a proof from a kernel-checked computation and any required regularity proofs.
+- `smooth_decide!` opts into native computation for the final certificate check. Proofs produced in this mode carry a native-computation axiom. Use `#print axioms theoremName` to inspect the dependencies of a named proof.
+
+## Explore an enclosure
+
+`smooth[ ... ]` elaborates to a typed `Smooth.Lang.Term`. The DSL has its own syntax for arithmetic, functions, pairs, derivatives, and numerical primitives. Use `#smooth_eval` on a closed real term or smooth Boolean to inspect the evaluator's interval. For a smooth Boolean, the command reports the sign of the computed score when the interval excludes zero.
+
+```lean
+import Smooth
+
+#smooth_eval smooth[ sqrt 2 ]
+#smooth_eval smooth[ forall01 (fun x => x < exp x) ]
+#smooth_eval (prec := 32) (quadOrder := 6) smooth[ integral01 (fun x => exp (-(x ^ 2))) ]
+```
+
+`#smooth_eval` labels its output `regularity unchecked`. The evaluator's enclosure theorem requires the relevant regularity conditions. For example, the guarantee for `cutRoot` requires a continuous, monotone function on `[0, 1]` that is differentiable on `(0, 1)` and takes a nonpositive value. For a nonmonotone function satisfying the other conditions, use `firstRoot` to enclose the first point where the function is nonpositive. Use a proof tactic when you need Lean to certify the result.
+
+For `integral01`, `quadOrder` controls the Taylor quadrature order. An order of zero selects Riemann quadrature.
+
+## When a tactic fails
+
+- An unsupported expression or proposition means the reifier could not translate its Lean form. Try rewriting it into the form of a nearby showcase example or applying a specialized certificate theorem directly.
+- A failed regularity proof means the tactic could not establish a side condition such as continuity of an integrand or monotonicity of a root function. The goal can still be approachable with a manual proof of the side condition and an evaluator or certificate soundness theorem.
+- An enclosure that overlaps the target boundary may be too wide. Try increasing `prec` for rounding error, `quadDepth` for quadrature subdivision, or `optSteps` and `rootSteps` for the corresponding searches. For example, try `smooth_decide (prec := 32) (quadDepth := 5)`. Explicit options run a single configuration with defaults for omitted fields, and that configuration's `optSteps` and `rootSteps` also bound certificate search. With no options, the proof tactics try a sequence of configurations and use larger built-in certificate budgets, so a tight optimization goal may need an explicit value such as `(optSteps := 512)`.
+
+## Source guide
+
+| What you are looking for | Start here |
+| --- | --- |
+| Complete proof examples and their axiom checks | [Showcase](Smooth/Examples/Showcase.lean) |
+| DSL syntax and reusable programs | [Elaborator](Smooth/Lang/Elab.lean), [standard library](Smooth/Lang/Stdlib.lean) |
+| Mathlib semantics, configuration, and evaluator soundness | [Denotation](Smooth/Lang/Denote.lean), [evaluator](Smooth/Lang/Eval.lean) |
+| Interval arithmetic and nested Taylor jets | [Intervals](Smooth/Interval/Basic.lean), [jets](Smooth/Core/Jet.lean) |
+| Specialized algorithms and certificate checkers | [Primitives](Smooth/Primitives), [certificates](Smooth/Cert) |
+| Supported goal shapes and proof tactics | [Reifier](Smooth/Tactic/Reify.lean), [tactics](Smooth/Tactic/SmoothDecide.lean) |

@@ -76,6 +76,26 @@ theorem nonpos_of_isNonposInterval {p : Nat} {x : ℝ} {I : SInterval}
         simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p b 0).2 h.2
       exact hhi.trans hb
 
+/-- Check whether `I` is nonempty and bounded below by `0` (`0 ≤ lo`). -/
+def isNonnegInterval (I : SInterval) : Bool :=
+  !I.isEmpty && match I.lo with
+    | .finite a => decide (0 ≤ a)
+    | _ => false
+
+theorem nonneg_of_isNonnegInterval {p : Nat} {x : ℝ} {I : SInterval}
+    (h : isNonnegInterval I = true) (hx : SInterval.mem p x I) : 0 ≤ x := by
+  simp only [isNonnegInterval, Bool.and_eq_true] at h
+  rcases hx with ⟨hlo, _⟩
+  cases hlo' : I.lo with
+  | posInf => simp [hlo'] at h
+  | negInf => simp [hlo'] at h
+  | finite a =>
+      simp only [hlo', decide_eq_true_eq] at h
+      simp only [hlo', EBound.toEReal_finite, EReal.coe_le_coe_iff] at hlo
+      have ha : 0 ≤ BinaryGrid.value p a := by
+        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 a).2 h.2
+      exact ha.trans hlo
+
 private theorem mem_finite_iff {p : Nat} {x : ℝ} {a b : Int} :
     SInterval.mem p x ⟨.finite a, .finite b⟩ ↔
       x ∈ Set.Icc (BinaryGrid.value p a) (BinaryGrid.value p b) := by
