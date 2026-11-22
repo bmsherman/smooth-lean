@@ -1,0 +1,31 @@
+module
+
+public import Smooth.Interval.Basic
+public import Smooth.Interval.Elementary
+public import Smooth.Core.Jet
+public import Smooth.Core.JetElementary
+public import Smooth.Primitives.Integral
+public import Smooth.Primitives.Optimize
+public import Smooth.Primitives.Root
+public import Smooth.Primitives.Probability
+public import Smooth.Lang.Syntax
+public import Smooth.Lang.Denote
+public import Smooth.Lang.Elab
+public import Smooth.Lang.Stdlib
+public import Smooth.Cert.Basic
+public import Smooth.Cert.Generate
+public import Smooth.Cert.Probability
+public import Smooth.Lang.Eval
+public import Smooth.Tactic.Reify
+public import Smooth.Tactic.SmoothDecide
+public import Smooth.Examples.Showcase
+
+@[expose] public section
+
+/-!
+# Smooth-Lean Root Module
+
+Exports the full verified real-analysis, higher-order automatic differentiation, embedded
+surface language (`smooth[ ... ]`), reflective kernel certificates, `smooth_decide` /
+`smooth_bound` tactics, and the verified 6-tier `Smooth.Examples` showcase.
+-/

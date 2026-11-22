@@ -1,0 +1,17 @@
+name = "smooth"
+version = "0.1.0"
+keywords = ["math", "real-analysis", "differentiable-programming", "interval-arithmetic"]
+defaultTargets = ["Smooth"]
+
+[leanOptions]
+pp.unicode.fun = true
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[require]]
+name = "floatlib"
+git = "https://github.com/lean-dojo/FloatLib.git"
+rev = "d24844f039320a024c7548f992920562d9a71a60"
+
+[[lean_lib]]
+name = "Smooth"
