@@ -269,7 +269,7 @@ theorem termRegularWith_integral01_nil {cfg : EvalConfig} {Γ : List STy}
     (hf : TermRegularWith cfg [] Unit.unit f env envDen)
     (hcont : ContinuousOn (fun t => (f.denote (envDen Unit.unit)) t) (Set.Icc (0 : ℝ) 1)) :
     TermRegularWith cfg [] Unit.unit (.integral01 f) env envDen :=
-  ⟨hf, hcont, fun _ => by simpa [Smooth.Integral.ParamSmoothOn] using hcont⟩
+  ⟨.of_with hf, hcont, fun _ => by simpa [Smooth.Integral.ParamSmoothOn] using hcont⟩
 
 theorem termRegularWith_ifBool_true {cfg : EvalConfig} {s : Shape} {x₀ : DomPoint s}
     {Γ : List STy} {τ : STy} (c : Term Γ .bool) (t e : Term Γ τ)
@@ -388,6 +388,217 @@ theorem mem_termDerivI {p : Nat} {tf : Term [] (.fn .real .real)}
   intro I x hx
   have hex := Carrier.soundAt_extractDeriv (soundAt_termJet1 hreg I x hx)
   simpa [termDerivI, SoundAt, iteratedDeriv_one] using hex
+
+/-! ### Reflective Regularity from Jet Covers -/
+
+/-- First-order jet of a closed smooth-Boolean function on an input box. -/
+def termBoolJet1 (p : Nat) (tp : Term [] (.fn .real .sbool)) (I : SInterval) : Carrier [1] :=
+  (eval { prec := p } [] tp .nil) [1] (Carrier.varBox p 1 I)
+
+theorem soundAt_termBoolJet1 {p : Nat} {tp : Term [] (.fn .real .sbool)}
+    (hreg : TermRegular { prec := p } [] tp (fun _ => .nil)) :
+    ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I →
+      SoundAt p [1] (termBoolJet1 p tp I) (x, Unit.unit) (fun q => tp.denote .nil q.1) := by
+  intro I x hx
+  have hf := eval_sound { prec := p } [] tp Unit.unit .nil (fun _ => .nil) (EnvSound.nil _) hreg
+  have harg : ValSound { prec := p } p [1] .real (x, Unit.unit) (Carrier.varBox p 1 I)
+      (fun (t, _) => t) := by
+    refine ⟨Carrier.soundAt_varBox 1 hx, fun _ => ⟨Set.univ, Filter.univ_mem, ?_⟩⟩
+    exact contDiff_fst.contDiffOn
+  exact (hf [1] (x, Unit.unit) (Carrier.varBox p 1 I) (fun (t, _) => t) rfl harg).1
+
+/-- A closed grid cell as an interval. -/
+def coverCell (c : Int × Int) : SInterval := ⟨.finite c.1, .finite c.2⟩
+
+theorem mem_coverCell {p : Nat} {c : Int × Int} {x : ℝ}
+    (h : x ∈ Set.Icc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2)) :
+    SInterval.mem p x (coverCell c) :=
+  ⟨by simpa only [coverCell, EBound.toEReal_finite, EReal.coe_le_coe_iff] using h.1,
+   by simpa only [coverCell, EBound.toEReal_finite, EReal.coe_le_coe_iff] using h.2⟩
+
+/-- Bisect a grid cell until `pred` holds on each leaf. Fuel `p` reaches unit grid cells from
+    `[0, 2^p]`, so a failed leaf at that depth ends the search. -/
+def genCoverFrom (pred : SInterval → Bool) : Nat → Int → Int → Option (List (Int × Int))
+  | 0, lo, hi => if pred (coverCell (lo, hi)) then some [(lo, hi)] else none
+  | n + 1, lo, hi =>
+      if pred (coverCell (lo, hi)) then some [(lo, hi)]
+      else
+        let mid := (lo + hi) / 2
+        if mid ≤ lo || hi ≤ mid then none
+        else do
+          let left ← genCoverFrom pred n lo mid
+          let right ← genCoverFrom pred n mid hi
+          pure (left ++ right)
+
+def genCover01 (p : Nat) (pred : SInterval → Bool) : Option (List (Int × Int)) :=
+  genCoverFrom pred p 0 (BinaryGrid.scale p)
+
+def jetIsSmooth (p : Nat) (f : Term [] (.fn .real .real)) (I : SInterval) : Bool :=
+  Carrier.isSmooth [1] (termJet1 p f I)
+
+def boolJetIsSmooth (p : Nat) (f : Term [] (.fn .real .sbool)) (I : SInterval) : Bool :=
+  Carrier.isSmooth [1] (termBoolJet1 p f I)
+
+def derivIsNonneg (p : Nat) (f : Term [] (.fn .real .real)) (I : SInterval) : Bool :=
+  (termDerivI p f I).lo.isNonneg
+
+def derivIsNonpos (p : Nat) (f : Term [] (.fn .real .real)) (I : SInterval) : Bool :=
+  Smooth.Root.isNonposInterval (termDerivI p f I)
+
+def coverSmooth (p : Nat) (cells : List (Int × Int)) (f : Term [] (.fn .real .real)) : Bool :=
+  Smooth.Optimize.isValidCover01 p cells && cells.all fun c => jetIsSmooth p f (coverCell c)
+
+def coverSmoothSBool (p : Nat) (cells : List (Int × Int))
+    (f : Term [] (.fn .real .sbool)) : Bool :=
+  Smooth.Optimize.isValidCover01 p cells && cells.all fun c => boolJetIsSmooth p f (coverCell c)
+
+/-- Smooth jets and a nonnegative derivative enclosure on every cell. -/
+def coverMonotone (p : Nat) (cells : List (Int × Int)) (f : Term [] (.fn .real .real)) : Bool :=
+  Smooth.Optimize.isValidCover01 p cells &&
+    cells.all fun c => jetIsSmooth p f (coverCell c) && derivIsNonneg p f (coverCell c)
+
+/-- Smooth jets and a nonpositive derivative enclosure on every cell. -/
+def coverAntitone (p : Nat) (cells : List (Int × Int)) (f : Term [] (.fn .real .real)) : Bool :=
+  Smooth.Optimize.isValidCover01 p cells &&
+    cells.all fun c => jetIsSmooth p f (coverCell c) && derivIsNonpos p f (coverCell c)
+
+def genCoverSmooth (p : Nat) (f : Term [] (.fn .real .real)) : Option (List (Int × Int)) :=
+  genCover01 p (jetIsSmooth p f)
+
+def genCoverSmoothSBool (p : Nat) (f : Term [] (.fn .real .sbool)) : Option (List (Int × Int)) :=
+  genCover01 p (boolJetIsSmooth p f)
+
+def genCoverMonotone (p : Nat) (f : Term [] (.fn .real .real)) : Option (List (Int × Int)) :=
+  genCover01 p fun I => jetIsSmooth p f I && derivIsNonneg p f I
+
+def genCoverAntitone (p : Nat) (f : Term [] (.fn .real .real)) : Option (List (Int × Int)) :=
+  genCover01 p fun I => jetIsSmooth p f I && derivIsNonpos p f I
+
+theorem contDiffAt_of_coverSmooth {p : Nat} {cells : List (Int × Int)}
+    {f : Term [] (.fn .real .real)} (hpure : IsPureTerm f = true)
+    (h : coverSmooth p cells f = true) {x : ℝ} (hx : x ∈ Set.Icc (0 : ℝ) 1) :
+    ContDiffAt ℝ 1 (f.denote .nil) x := by
+  rcases Bool.and_eq_true_iff.1 h with ⟨hcov, hall⟩
+  obtain ⟨c, hc, _, hcx⟩ := Smooth.Optimize.isValidCover01_sound hcov hx.1 hx.2
+  have hs := soundAt_termJet1 (termRegular_of_isPureTerm f hpure _) (coverCell c) x
+    (mem_coverCell hcx)
+  exact (hs.2 (List.all_eq_true.mp hall c hc)).2.1.self_of_nhds
+
+theorem continuousOn_of_coverSmooth {p : Nat} {cells : List (Int × Int)}
+    {f : Term [] (.fn .real .real)} (hpure : IsPureTerm f = true)
+    (h : coverSmooth p cells f = true) :
+    ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1) :=
+  fun _ hx => (contDiffAt_of_coverSmooth hpure h hx).continuousAt.continuousWithinAt
+
+theorem differentiableOn_of_coverSmooth {p : Nat} {cells : List (Int × Int)}
+    {f : Term [] (.fn .real .real)} (hpure : IsPureTerm f = true)
+    (h : coverSmooth p cells f = true) :
+    DifferentiableOn ℝ (f.denote .nil) (Set.Ioo (0 : ℝ) 1) :=
+  fun _ hx => ((contDiffAt_of_coverSmooth hpure h (Set.Ioo_subset_Icc_self hx)).differentiableAt
+    (by simp)).differentiableWithinAt
+
+theorem continuousOn_of_coverSmoothSBool {p : Nat} {cells : List (Int × Int)}
+    {f : Term [] (.fn .real .sbool)} (hpure : IsPureTerm f = true)
+    (h : coverSmoothSBool p cells f = true) :
+    ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1) := by
+  intro x hx
+  rcases Bool.and_eq_true_iff.1 h with ⟨hcov, hall⟩
+  obtain ⟨c, hc, _, hcx⟩ := Smooth.Optimize.isValidCover01_sound hcov hx.1 hx.2
+  have hs := soundAt_termBoolJet1 (termRegular_of_isPureTerm f hpure _) (coverCell c) x
+    (mem_coverCell hcx)
+  have hcd : ContDiffAt ℝ 1 (f.denote .nil) x :=
+    (hs.2 (List.all_eq_true.mp hall c hc)).2.1.self_of_nhds
+  exact hcd.continuousAt.continuousWithinAt
+
+private theorem coverSmooth_of_coverSign {p : Nat} {cells : List (Int × Int)}
+    {f : Term [] (.fn .real .real)} {q : SInterval → Bool}
+    (hcov : Smooth.Optimize.isValidCover01 p cells = true)
+    (hall : (cells.all fun c => jetIsSmooth p f (coverCell c) && q (coverCell c)) = true) :
+    coverSmooth p cells f = true := by
+  refine Bool.and_eq_true_iff.2 ⟨hcov, List.all_eq_true.2 fun c hc => ?_⟩
+  exact (Bool.and_eq_true_iff.1 (List.all_eq_true.1 hall c hc)).1
+
+private theorem nonneg_of_lo_isNonneg' {p : Nat} {x : ℝ} {I : SInterval}
+    (hn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x := by
+  rcases hx with ⟨hlo, _⟩
+  cases h : I.lo with
+  | negInf => simp [h, EBound.isNonneg] at hn
+  | posInf => simp [h] at hlo
+  | finite a =>
+      simp [h, EBound.isNonneg] at hn
+      simp [h] at hlo
+      have h0 : 0 ≤ BinaryGrid.value p a := by
+        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 a).2 hn
+      exact h0.trans hlo
+
+theorem monotoneOr_of_coverMonotone {p : Nat} {cells : List (Int × Int)}
+    {f : Term [] (.fn .real .real)} (hpure : IsPureTerm f = true)
+    (h : coverMonotone p cells f = true) :
+    MonotoneOn (f.denote .nil) (Set.Icc (0 : ℝ) 1) ∨
+      AntitoneOn (f.denote .nil) (Set.Icc (0 : ℝ) 1) := by
+  rcases Bool.and_eq_true_iff.1 h with ⟨hcov, hall⟩
+  have hs := coverSmooth_of_coverSign hcov hall
+  refine Or.inl (monotoneOn_of_deriv_nonneg (convex_Icc 0 1)
+    (continuousOn_of_coverSmooth hpure hs) ?_ ?_)
+  · simpa [interior_Icc] using differentiableOn_of_coverSmooth hpure hs
+  · intro x hx
+    rw [interior_Icc] at hx
+    obtain ⟨c, hc, _, hcx⟩ := Smooth.Optimize.isValidCover01_sound hcov hx.1.le hx.2.le
+    exact nonneg_of_lo_isNonneg' (Bool.and_eq_true_iff.1 (List.all_eq_true.1 hall c hc)).2
+      (mem_termDerivI (termRegular_of_isPureTerm f hpure _) (coverCell c) x (mem_coverCell hcx))
+
+theorem antitoneOr_of_coverAntitone {p : Nat} {cells : List (Int × Int)}
+    {f : Term [] (.fn .real .real)} (hpure : IsPureTerm f = true)
+    (h : coverAntitone p cells f = true) :
+    MonotoneOn (f.denote .nil) (Set.Icc (0 : ℝ) 1) ∨
+      AntitoneOn (f.denote .nil) (Set.Icc (0 : ℝ) 1) := by
+  rcases Bool.and_eq_true_iff.1 h with ⟨hcov, hall⟩
+  have hs := coverSmooth_of_coverSign hcov hall
+  refine Or.inr (antitoneOn_of_deriv_nonpos (convex_Icc 0 1)
+    (continuousOn_of_coverSmooth hpure hs) ?_ ?_)
+  · simpa [interior_Icc] using differentiableOn_of_coverSmooth hpure hs
+  · intro x hx
+    rw [interior_Icc] at hx
+    obtain ⟨c, hc, _, hcx⟩ := Smooth.Optimize.isValidCover01_sound hcov hx.1.le hx.2.le
+    exact Smooth.Root.nonpos_of_isNonposInterval
+      (Bool.and_eq_true_iff.1 (List.all_eq_true.1 hall c hc)).2
+      (mem_termDerivI (termRegular_of_isPureTerm f hpure _) (coverCell c) x (mem_coverCell hcx))
+
+/-- Check that grid point `z ∈ [0, 1]` has a nonpositive function enclosure. -/
+def rootWitness (p : Nat) (z : Int) (f : Term [] (.fn .real .real)) : Bool :=
+  decide (0 ≤ z) && decide (z ≤ BinaryGrid.scale p) &&
+    Smooth.Root.isNonposInterval (termFunI p f (SInterval.point z))
+
+/-- Depth-first witness search that prunes cells whose enclosure is strictly positive. -/
+def findRootWitnessLoop (p : Nat) (f : Term [] (.fn .real .real)) :
+    Nat → List (Int × Int) → Option Int
+  | 0, _ => none
+  | _, [] => none
+  | n + 1, (lo, hi) :: rest =>
+      if (termFunI p f (coverCell (lo, hi))).isPos then findRootWitnessLoop p f n rest
+      else
+        let mid := (lo + hi) / 2
+        if rootWitness p mid f then some mid
+        else if mid ≤ lo || hi ≤ mid then findRootWitnessLoop p f n rest
+        else findRootWitnessLoop p f n ((lo, mid) :: (mid, hi) :: rest)
+
+def genRootWitness (p : Nat) (f : Term [] (.fn .real .real)) : Option Int :=
+  if rootWitness p 0 f then some 0
+  else if rootWitness p (BinaryGrid.scale p) f then some (BinaryGrid.scale p)
+  else findRootWitnessLoop p f ((p + 1) ^ 2) [(0, BinaryGrid.scale p)]
+
+theorem exists_nonpos_of_rootWitness {p : Nat} {z : Int} {f : Term [] (.fn .real .real)}
+    (hpure : IsPureTerm f = true) (h : rootWitness p z f = true) :
+    ∃ t ∈ Set.Icc (0 : ℝ) 1, f.denote .nil t ≤ 0 := by
+  simp only [rootWitness, Bool.and_eq_true, decide_eq_true_eq] at h
+  rcases h with ⟨⟨h0, h1⟩, hn⟩
+  refine ⟨BinaryGrid.value p z, ⟨?_, ?_⟩, ?_⟩
+  · simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 z).2 h0
+  · simpa [BinaryGrid.value_scale] using
+      (BinaryGrid.value_le_value_iff p z (BinaryGrid.scale p)).2 h1
+  · exact Smooth.Root.nonpos_of_isNonposInterval hn
+      (mem_termFunI (termRegular_of_isPureTerm f hpure _) _ _
+        ((SInterval.mem_point_iff p _ z).2 rfl))
 
 /-- Combined kernel check for unique root in `[qLo, qHi]`:
     verifies tight root existence + monotonicity across enclosing grid `[uLo, uHi] ⊇ [qLo, qHi]`. -/
@@ -1506,9 +1717,181 @@ theorem termRegularWith_integral01_of_smoothCond {cfg : EvalConfig} :
     TermRegularWith cfg s x₀ (.integral01 f) env envDen
   | [], x₀, _, _, _, _, hf, hcont, _, _ => by
       cases x₀
-      exact ⟨hf, hcont, fun _ => by simpa [IntegralSmoothCond] using hcont⟩
+      exact ⟨.of_with hf, hcont, fun _ => by simpa [IntegralSmoothCond] using hcont⟩
   | d :: ds, x₀, _, _, env, envDen, hf, hcont, hsmooth, henv =>
-      ⟨hf, hcont, hsmooth d ds x₀ env envDen henv⟩
+      ⟨.of_with hf, hcont, hsmooth d ds x₀ env envDen henv⟩
+
+/-! ### Domain-Restricted Regularity for Nested Integrals -/
+
+open scoped ContDiff
+
+/-- An inner integrand with one captured outer variable. -/
+abbrev NestedBody := Term [.real] (.fn .real .real)
+
+/-- The inner integrand as a function of `(inner, outer)`. -/
+noncomputable def nestedJoint (b : NestedBody) (q : ℝ × ℝ) : ℝ := b.denote (.cons q.2 .nil) q.1
+
+/-- Smoothness on an open neighborhood of the square covered by the two binders. -/
+def RegularOnSquare (b : NestedBody) : Prop :=
+  ∃ W : Set (ℝ × ℝ), IsOpen W ∧ Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1 ⊆ W ∧
+    ContDiffOn ℝ ∞ (nestedJoint b) W
+
+theorem continuousOn_nested_slice {b : NestedBody} (h : RegularOnSquare b) {x : ℝ}
+    (hx : x ∈ Set.Icc (0 : ℝ) 1) :
+    ContinuousOn (b.denote (.cons x .nil)) (Set.Icc (0 : ℝ) 1) := by
+  obtain ⟨W, _, hsq, hcd⟩ := h
+  have hmap : Set.MapsTo (fun t : ℝ => (t, x)) (Set.Icc 0 1) W := fun t ht => hsq ⟨ht, hx⟩
+  exact hcd.continuousOn.comp (by fun_prop) hmap
+
+theorem continuousOn_nested_outer {b : NestedBody} (h : RegularOnSquare b) :
+    ContinuousOn (fun x => ∫ t in (0 : ℝ)..1, b.denote (.cons x .nil) t) (Set.Icc (0 : ℝ) 1) := by
+  obtain ⟨W, _, hsq, hcd⟩ := h
+  refine continuousOn_integral01_param (F := fun x t => b.denote (.cons x .nil) t) ?_
+  have hmap : Set.MapsTo (fun q : ℝ × ℝ => (q.2, q.1))
+      (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1) W := fun q hq => hsq ⟨hq.2, hq.1⟩
+  exact hcd.continuousOn.comp (by fun_prop) hmap
+
+/-- The tube lemma turns smoothness near the square into the inner integral's parametric
+    smoothness condition at any smooth outer argument with value in `[0, 1]`. -/
+theorem integralSmoothCond_of_regularOnSquare {cfg : EvalConfig} {d : Nat} {ds : Shape}
+    {b : NestedBody} (h : RegularOnSquare b) {y₀ : DomPoint (d :: ds)}
+    {varg : Carrier (d :: ds)} {argDen : DomPoint (d :: ds) → ℝ}
+    (hv : ValSound cfg cfg.prec (d :: ds) .real y₀ varg argDen)
+    (hin : argDen y₀ ∈ Set.Icc (0 : ℝ) 1)
+    (hsm : Carrier.isFullySmooth (d :: ds) varg = true) :
+    IntegralSmoothCond (d :: ds)
+      (fun q : ℝ × DomPoint (d :: ds) => b.denote (.cons (argDen q.2) .nil) q.1)
+      (Set.Icc (0 : ℝ) 1) y₀ := by
+  obtain ⟨W, hWo, hsq, hcd⟩ := h
+  obtain ⟨u, v, hu, hvo, hKu, hxv, huv⟩ := generalized_tube_lemma
+    (isCompact_Icc (a := (0 : ℝ)) (b := 1)) (isCompact_singleton (x := argDen y₀)) hWo
+    (by
+      rintro ⟨t, y⟩ ⟨ht, rfl⟩
+      exact hsq ⟨ht, hin⟩)
+  obtain ⟨U₀, hU₀, hcdA⟩ := hv.2 hsm
+  have hcA : @ContinuousAt _ _ (instTopologicalSpaceDomPoint (d :: ds)) _ argDen y₀ := by
+    rcases y₀ with ⟨t₀, z₀⟩
+    exact (hv.1.2 (Carrier.isSmooth_of_isFullySmooth hsm)).1
+  refine ⟨u, U₀ ∩ argDen ⁻¹' v, hu, hKu,
+    Filter.inter_mem hU₀ (hcA.preimage_mem_nhds (hvo.mem_nhds (hxv rfl))), ?_⟩
+  have hφ : ContDiffOn ℝ ∞ (fun q : ℝ × DomPoint (d :: ds) => ((q.1, argDen q.2) : ℝ × ℝ))
+      (u ×ˢ (U₀ ∩ argDen ⁻¹' v)) :=
+    contDiffOn_fst.prodMk (hcdA.comp contDiffOn_snd (fun q hq => hq.2.1))
+  exact hcd.comp hφ (fun q hq => huv ⟨hq.1, hq.2.2⟩)
+
+/-- Joint first-order jet of a captured-variable integrand on an `(outer, inner)` box. -/
+def nestedJet2 (p : Nat) (b : NestedBody) (X T : SInterval) : Carrier [1, 1] :=
+  (eval { prec := p } [1] b (.cons (Carrier.varBox p 1 X) .nil)) [1] (Carrier.varBox p 1 T)
+
+def nestedSmooth2 (p : Nat) (b : NestedBody) (X T : SInterval) : Bool :=
+  Carrier.isFullySmooth [1, 1] (nestedJet2 p b X T)
+
+/-- For an outer cell `X`, generate and check an inner cover with fully smooth joint jets. -/
+def nestedInnerCovered (p : Nat) (b : NestedBody) (X : SInterval) : Bool :=
+  match genCover01 p (nestedSmooth2 p b X) with
+  | some cells => Smooth.Optimize.isValidCover01 p cells &&
+      cells.all fun c => nestedSmooth2 p b X (coverCell c)
+  | none => false
+
+def genSquareCover (p : Nat) (b : NestedBody) : Option (List (Int × Int)) :=
+  genCover01 p (nestedInnerCovered p b)
+
+def checkSquareCover (p : Nat) (cells : List (Int × Int)) (b : NestedBody) : Bool :=
+  Smooth.Optimize.isValidCover01 p cells && cells.all fun c => nestedInnerCovered p b (coverCell c)
+
+theorem exists_nestedSmooth_cell {p : Nat} {cells : List (Int × Int)} {b : NestedBody}
+    (h : checkSquareCover p cells b = true) {t x : ℝ}
+    (ht : t ∈ Set.Icc (0 : ℝ) 1) (hx : x ∈ Set.Icc (0 : ℝ) 1) :
+    ∃ X T : SInterval, SInterval.mem p x X ∧ SInterval.mem p t T ∧
+      nestedSmooth2 p b X T = true := by
+  rcases Bool.and_eq_true_iff.1 h with ⟨hcov, hall⟩
+  obtain ⟨c, hc, _, hcx⟩ := Smooth.Optimize.isValidCover01_sound hcov hx.1 hx.2
+  have hin := List.all_eq_true.mp hall c hc
+  unfold nestedInnerCovered at hin
+  split at hin
+  · rename_i inner _
+    rcases Bool.and_eq_true_iff.1 hin with ⟨hcov', hall'⟩
+    obtain ⟨d, hd, _, hdt⟩ := Smooth.Optimize.isValidCover01_sound hcov' ht.1 ht.2
+    exact ⟨coverCell c, coverCell d, mem_coverCell hcx, mem_coverCell hdt,
+      List.all_eq_true.mp hall' d hd⟩
+  · simp at hin
+
+private theorem valSound_varBox_fst {cfg : EvalConfig} {p d : Nat} {ds : Shape} {I : SInterval}
+    {t₀ : ℝ} {y₀ : DomPoint ds} (ht : SInterval.mem p t₀ I) :
+    ValSound cfg p (d :: ds) .real (t₀, y₀) (Carrier.varBox p d I) (fun y => y.1) :=
+  ⟨Carrier.soundAt_varBox d ht, fun _ => ⟨Set.univ, Filter.univ_mem, contDiff_fst.contDiffOn⟩⟩
+
+theorem regularOnSquare_of_check {p : Nat} {cells : List (Int × Int)} {b : NestedBody}
+    (hpure : IsPureTerm b = true) (h : checkSquareCover p cells b = true) :
+    RegularOnSquare b := by
+  refine ⟨⋃₀ {V : Set (ℝ × ℝ) | IsOpen V ∧ ContDiffOn ℝ ∞ (nestedJoint b) V},
+    isOpen_sUnion fun V hV => hV.1, ?_, ?_⟩
+  · rintro ⟨t, x⟩ ⟨ht, hx⟩
+    obtain ⟨X, T, hX, hT, hs⟩ := exists_nestedSmooth_cell h ht hx
+    have henv : EnvSound (Γ := [.real]) ({ prec := p } : EvalConfig) p [1]
+        ((x, Unit.unit) : DomPoint [1])
+        (.cons (Carrier.varBox p 1 X) .nil) (fun y : DomPoint [1] => .cons y.1 .nil) := by
+      intro σ v
+      cases v with
+      | here => exact valSound_varBox_fst hX
+      | there v' => exact nomatch v'
+    have hb := eval_sound_pure { prec := p } [1] b hpure ((x, Unit.unit) : DomPoint [1]) _ _ henv
+    have harg : ValSound ({ prec := p } : EvalConfig) p [1, 1] .real
+        ((t, (x, Unit.unit)) : DomPoint [1, 1]) (Carrier.varBox p 1 T)
+        (fun y : DomPoint [1, 1] => y.1) := valSound_varBox_fst hT
+    have hj := hb [1] ((t, (x, Unit.unit)) : DomPoint [1, 1]) (Carrier.varBox p 1 T)
+      (fun y : DomPoint [1, 1] => y.1) rfl harg
+    obtain ⟨U, hU, hcd⟩ := hj.2 hs
+    let ψ : ℝ × ℝ → DomPoint [1, 1] := fun q => (q.1, (q.2, Unit.unit))
+    have hψc : @Continuous _ _ _ (instTopologicalSpaceDomPoint [1, 1]) ψ := by
+      change @Continuous (ℝ × ℝ) (ℝ × (ℝ × Unit)) _ _ (fun q => (q.1, (q.2, Unit.unit)))
+      fun_prop
+    have hψd : ContDiff ℝ ∞ ψ :=
+      contDiff_fst.prodMk (contDiff_snd.prodMk contDiff_const)
+    have hUq : ψ ⁻¹' U ∈ nhds (t, x) := hψc.continuousAt.preimage_mem_nhds hU
+    refine ⟨interior (ψ ⁻¹' U), ⟨isOpen_interior, ?_⟩, mem_interior_iff_mem_nhds.2 hUq⟩
+    have hmaps : Set.MapsTo ψ (interior (ψ ⁻¹' U)) U :=
+      fun q hq => (interior_subset hq : q ∈ ψ ⁻¹' U)
+    exact (hcd.comp hψd.contDiffOn hmaps).congr fun _ _ => rfl
+  · intro q hq
+    obtain ⟨V, ⟨hVo, hcd⟩, hqV⟩ := hq
+    exact ((hcd q hqV).contDiffAt (hVo.mem_nhds hqV)).contDiffWithinAt
+
+/-- Kernel-checkable regularity certificate for a closed two-level rectangular integral. -/
+def checkNestedIntegral (p : Nat) (cells : List (Int × Int))
+    (body : Term [.real, .real] .real) : Bool :=
+  IsPureTerm (Term.lam body) && usesVarStrictly (.there .here) body && isNonVarStrict body &&
+    checkSquareCover p cells (.lam body)
+
+theorem termRegularWith_nested_of_check {cfg : EvalConfig} {p : Nat} {cells : List (Int × Int)}
+    {body : Term [.real, .real] .real} (hchk : checkNestedIntegral p cells body = true) :
+    TermRegularWith cfg [] Unit.unit (.integral01 (.lam (.integral01 (.lam body))))
+      .nil (fun _ => .nil) := by
+  simp only [checkNestedIntegral, Bool.and_eq_true] at hchk
+  rcases hchk with ⟨⟨⟨hpure, huse⟩, hnv⟩, hcover⟩
+  have hsq := regularOnSquare_of_check hpure hcover
+  have hout := continuousOn_nested_outer hsq
+  refine ⟨?_, hout, fun _ => hout⟩
+  intro ext y₀ varg argDen _ hv hin
+  have hin' : argDen y₀ ∈ Set.Icc (0 : ℝ) 1 := hin
+  refine ⟨.of_with (termRegularWith_of_isPureTerm _ hpure _ _ _ _),
+    continuousOn_nested_slice hsq hin', ?_⟩
+  cases ext with
+  | nil =>
+      intro _
+      cases y₀
+      exact continuousOn_nested_slice hsq hin'
+  | cons d ds =>
+      intro hsm
+      let envInner : EvalEnv cfg (d :: (ds ++ [])) [.real] :=
+        .cons varg (EvalEnv.liftPrefix (d :: ds) [] .nil)
+      have hsm' : Carrier.isFullySmooth (d :: (ds ++ []))
+          (evalIntegral01Raw cfg (d :: (ds ++ []))
+            (eval cfg (d :: (ds ++ [])) (.lam body) envInner)) = true := hsm
+      have hvsm :=
+        smooth_var_of_integral01Raw (cfg := cfg) (d := d) (ds := ds ++ []) body envInner
+          .here hsm' huse hnv
+      exact integralSmoothCond_of_regularOnSquare hsq hv hin' hvsm
 
 theorem localContDiff_snd_prod_univ {d : Nat} {ds : Shape}
     {U : Set (DomPoint (d :: ds))} {g : DomPoint (d :: ds) → ℝ}

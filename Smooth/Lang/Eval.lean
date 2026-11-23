@@ -1414,8 +1414,53 @@ private theorem localContDiff_integral01_of_integralSmoothCond {d : Nat} {ds : S
   have hint := ContDiffOn.parametric_intervalIntegral (μ := volume) (n := (⊤ : ℕ∞)) hVopen hcd_swap
   exact localContDiff_of_open hVopen hyV hint
 
+/-- Domain restriction on a function's real argument. `none` means every sound argument. -/
+def DomGuard : Option (Set ℝ) → (α : STy) → α.denote → Prop
+  | some A, .real, v => v ∈ A
+  | _, _, _ => True
+
+/-- Soundness of a function on arguments whose value lies in `A`. Non-function types and
+    non-real arguments keep the ordinary relation. -/
+def RestrictedSound (cfg : EvalConfig) (p : Nat) (A : Set ℝ) :
+    (s : Shape) → (τ : STy) → DomPoint s → Val cfg s τ → (DomPoint s → τ.denote) → Prop
+  | s, .fn .real β, x₀, vf, f =>
+      ∀ (ext : Shape) (y₀ : DomPoint (ext ++ s))
+        (a : Val cfg (ext ++ s) .real) (g : DomPoint (ext ++ s) → ℝ),
+        DomPoint.dropPrefix ext s y₀ = x₀ →
+        ValSound cfg p (ext ++ s) .real y₀ a g →
+        g y₀ ∈ A →
+        ValSound cfg p (ext ++ s) β y₀ (vf ext a)
+          (fun y => (f (DomPoint.dropPrefix ext s y)) (g y))
+  | s, τ, x₀, v, f => ValSound cfg p s τ x₀ v f
+
+/-- `ValSound`, optionally restricted to a domain for a function's real argument. -/
+def ValSoundOn (cfg : EvalConfig) (p : Nat) :
+    Option (Set ℝ) → (s : Shape) → (τ : STy) → DomPoint s → Val cfg s τ →
+      (DomPoint s → τ.denote) → Prop
+  | none, s, τ, x₀, v, f => ValSound cfg p s τ x₀ v f
+  | some A, s, τ, x₀, v, f => RestrictedSound cfg p A s τ x₀ v f
+
+theorem ValSoundOn.toValSound {cfg : EvalConfig} {p : Nat} {s : Shape} {τ : STy}
+    {x₀ : DomPoint s} {v : Val cfg s τ} {f : DomPoint s → τ.denote}
+    (h : ValSoundOn cfg p none s τ x₀ v f) : ValSound cfg p s τ x₀ v f := h
+
+theorem ValSoundOn.of_valSound {cfg : EvalConfig} {p : Nat} {dom : Option (Set ℝ)} {s : Shape}
+    {τ : STy} {x₀ : DomPoint s} {v : Val cfg s τ} {f : DomPoint s → τ.denote}
+    (h : ValSound cfg p s τ x₀ v f) : ValSoundOn cfg p dom s τ x₀ v f := by
+  cases dom with
+  | none => exact h
+  | some A =>
+      cases τ with
+      | fn α β =>
+          cases α with
+          | real =>
+              intro ext y₀ a g hdrop ha _
+              exact h ext y₀ a g hdrop ha
+          | _ => exact h
+      | _ => exact h
+
 /-- Structural regularity side-condition predicate indexed by evaluation environment. -/
-def TermRegularWith (cfg : EvalConfig) (s : Shape) (x₀ : DomPoint s) :
+def TermRegularOn (cfg : EvalConfig) (s : Shape) (x₀ : DomPoint s) (dom : Option (Set ℝ)) :
     {Γ : List STy} → {τ : STy} → Term Γ τ → EvalEnv cfg s Γ → (DomPoint s → DenoteEnv Γ) → Prop
   | _, _, .var _, _, _ => True
   | _, _, .lam body, env, envDen =>
@@ -1423,99 +1468,116 @@ def TermRegularWith (cfg : EvalConfig) (s : Shape) (x₀ : DomPoint s) :
         (varg : Val cfg (ext ++ s) _) (argDen : DomPoint (ext ++ s) → _),
         DomPoint.dropPrefix ext s y₀ = x₀ →
         ValSound cfg cfg.prec (ext ++ s) _ y₀ varg argDen →
-        TermRegularWith cfg (ext ++ s) y₀ body (.cons varg (env.liftPrefix ext s))
+        DomGuard dom _ (argDen y₀) →
+        TermRegularOn cfg (ext ++ s) y₀ none body (.cons varg (env.liftPrefix ext s))
           (fun y => .cons (argDen y) (envDen (DomPoint.dropPrefix ext s y)))
   | _, _, .app f a, env, envDen =>
-      TermRegularWith cfg s x₀ f env envDen ∧ TermRegularWith cfg s x₀ a env envDen
+      TermRegularOn cfg s x₀ none f env envDen ∧ TermRegularOn cfg s x₀ none a env envDen
   | _, _, .letE e body, env, envDen =>
-      TermRegularWith cfg s x₀ e env envDen ∧
-      TermRegularWith cfg s x₀ body (.cons (eval cfg s e env) env)
+      TermRegularOn cfg s x₀ none e env envDen ∧
+      TermRegularOn cfg s x₀ none body (.cons (eval cfg s e env) env)
         (fun y => .cons (e.denote (envDen y)) (envDen y))
   | _, _, .unitLit, _, _ => True
   | _, _, .pair a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
-  | _, _, .fst p, env, envDen => TermRegularWith cfg s x₀ p env envDen
-  | _, _, .snd p, env, envDen => TermRegularWith cfg s x₀ p env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
+  | _, _, .fst p, env, envDen => TermRegularOn cfg s x₀ none p env envDen
+  | _, _, .snd p, env, envDen => TermRegularOn cfg s x₀ none p env envDen
   | _, _, .ratLit _, _, _ => True
   | _, _, .pi, _, _ => True
   | _, _, .intLit _, _, _ => True
-  | _, _, .intToReal e, env, envDen => TermRegularWith cfg s x₀ e env envDen
+  | _, _, .intToReal e, env, envDen => TermRegularOn cfg s x₀ none e env envDen
   | _, _, .intAdd a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
   | _, _, .intSub a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
   | _, _, .intMul a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
   | _, _, .intLe a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
   | _, _, .intEq a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
   | _, _, .boolLit _, _, _ => True
   | _, _, .ifBool c t e, env, envDen =>
-      TermRegularWith cfg s x₀ c env envDen ∧
-      if eval cfg s c env then TermRegularWith cfg s x₀ t env envDen
-      else TermRegularWith cfg s x₀ e env envDen
+      TermRegularOn cfg s x₀ none c env envDen ∧
+      if eval cfg s c env then TermRegularOn cfg s x₀ none t env envDen
+      else TermRegularOn cfg s x₀ none e env envDen
   | _, _, .natRec _ z step, env, envDen =>
-      TermRegularWith cfg s x₀ z env envDen ∧ TermRegularWith cfg s x₀ step env envDen
-  | _, _, .unaryOp _ e, env, envDen => TermRegularWith cfg s x₀ e env envDen
+      TermRegularOn cfg s x₀ none z env envDen ∧ TermRegularOn cfg s x₀ none step env envDen
+  | _, _, .unaryOp _ e, env, envDen => TermRegularOn cfg s x₀ none e env envDen
   | _, _, .binaryOp _ a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
-  | _, _, .powNat _ e, env, envDen => TermRegularWith cfg s x₀ e env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
+  | _, _, .powNat _ e, env, envDen => TermRegularOn cfg s x₀ none e env envDen
   | _, _, .sboolLit _, _, _ => True
   | _, _, .ltReal a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
   | _, _, .gtReal a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
-  | _, _, .sNot x, env, envDen => TermRegularWith cfg s x₀ x env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
+  | _, _, .sNot x, env, envDen => TermRegularOn cfg s x₀ none x env envDen
   | _, _, .sAnd a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
   | _, _, .sOr a b, env, envDen =>
-      TermRegularWith cfg s x₀ a env envDen ∧ TermRegularWith cfg s x₀ b env envDen
+      TermRegularOn cfg s x₀ none a env envDen ∧ TermRegularOn cfg s x₀ none b env envDen
   | _, _, .deriv f x, env, envDen =>
-      TermRegularWith cfg s x₀ f env envDen ∧ TermRegularWith cfg s x₀ x env envDen
+      TermRegularOn cfg s x₀ none f env envDen ∧ TermRegularOn cfg s x₀ none x env envDen
   | _, _, .nthDeriv _ f x, env, envDen =>
-      TermRegularWith cfg s x₀ f env envDen ∧ TermRegularWith cfg s x₀ x env envDen
+      TermRegularOn cfg s x₀ none f env envDen ∧ TermRegularOn cfg s x₀ none x env envDen
   | _, _, .integral01 f, env, envDen =>
-      TermRegularWith cfg s x₀ f env envDen ∧
+      TermRegularOn cfg s x₀ (some (Set.Icc (0 : ℝ) 1)) f env envDen ∧
       ContinuousOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1) ∧
       (Carrier.isFullySmooth s (evalIntegral01Raw cfg s (eval cfg s f env)) = true →
         IntegralSmoothCond s
           (fun q : ℝ × DomPoint s => (f.denote (envDen q.2)) q.1) (Set.Icc (0 : ℝ) 1) x₀)
   | _, _, .max01 f, env, envDen =>
-      TermRegularWith cfg s x₀ f env envDen ∧
+      TermRegularOn cfg s x₀ none f env envDen ∧
       ContinuousOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1)
   | _, _, .min01 f, env, envDen =>
-      TermRegularWith cfg s x₀ f env envDen ∧
+      TermRegularOn cfg s x₀ none f env envDen ∧
       ContinuousOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1)
   | _, _, .argmax01 f, env, envDen =>
-      TermRegularWith cfg s x₀ f env envDen ∧
+      TermRegularOn cfg s x₀ none f env envDen ∧
       ContinuousOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1)
   | _, _, .argmin01 f, env, envDen =>
-      TermRegularWith cfg s x₀ f env envDen ∧
+      TermRegularOn cfg s x₀ none f env envDen ∧
       ContinuousOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1)
   | _, _, .forall01 p, env, envDen =>
-      TermRegularWith cfg s x₀ p env envDen ∧
+      TermRegularOn cfg s x₀ none p env envDen ∧
       ContinuousOn (fun t => (p.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1)
   | _, _, .exists01 p, env, envDen =>
-      TermRegularWith cfg s x₀ p env envDen ∧
+      TermRegularOn cfg s x₀ none p env envDen ∧
       ContinuousOn (fun t => (p.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1)
   | _, _, .cutRoot f, env, envDen =>
-      TermRegularWith cfg s x₀ f env envDen ∧
+      TermRegularOn cfg s x₀ none f env envDen ∧
       ContinuousOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1) ∧
       DifferentiableOn ℝ (fun t => (f.denote (envDen x₀)) t) (Set.Ioo (0 : ℝ) 1) ∧
       (MonotoneOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1) ∨
        AntitoneOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1)) ∧
       ∃ t ∈ Set.Icc (0 : ℝ) 1, (f.denote (envDen x₀)) t ≤ 0
   | _, _, .firstRoot f, env, envDen =>
-      TermRegularWith cfg s x₀ f env envDen ∧
+      TermRegularOn cfg s x₀ none f env envDen ∧
       ContinuousOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1) ∧
       DifferentiableOn ℝ (fun t => (f.denote (envDen x₀)) t) (Set.Ioo (0 : ℝ) 1) ∧
       ∃ t ∈ Set.Icc (0 : ℝ) 1, (f.denote (envDen x₀)) t ≤ 0
-  | _, _, .gaussianIntegral f, env, envDen => TermRegularWith cfg s x₀ f env envDen
+  | _, _, .gaussianIntegral f, env, envDen => TermRegularOn cfg s x₀ none f env envDen
   | _, _, .gammaExpectation α f, env, envDen =>
-      TermRegularWith cfg s x₀ α env envDen ∧ TermRegularWith cfg s x₀ f env envDen
+      TermRegularOn cfg s x₀ none α env envDen ∧ TermRegularOn cfg s x₀ none f env envDen
   | _, _, .poissonExpectation rate f, env, envDen =>
-      TermRegularWith cfg s x₀ rate env envDen ∧ TermRegularWith cfg s x₀ f env envDen
+      TermRegularOn cfg s x₀ none rate env envDen ∧ TermRegularOn cfg s x₀ none f env envDen
+
+/-- Regularity for every sound argument. -/
+abbrev TermRegularWith (cfg : EvalConfig) (s : Shape) (x₀ : DomPoint s) {Γ : List STy} {τ : STy}
+    (t : Term Γ τ) (env : EvalEnv cfg s Γ) (envDen : DomPoint s → DenoteEnv Γ) : Prop :=
+  TermRegularOn cfg s x₀ none t env envDen
+
+/-- Regularity for every argument implies regularity on any restricted domain. -/
+theorem TermRegularOn.of_with {cfg : EvalConfig} {s : Shape} {x₀ : DomPoint s}
+    {dom : Option (Set ℝ)} {Γ : List STy} {τ : STy} {t : Term Γ τ}
+    {env : EvalEnv cfg s Γ} {envDen : DomPoint s → DenoteEnv Γ}
+    (h : TermRegularWith cfg s x₀ t env envDen) : TermRegularOn cfg s x₀ dom t env envDen := by
+  cases t with
+  | lam body =>
+      intro ext y₀ varg argDen hdrop hv _
+      exact h ext y₀ varg argDen hdrop hv trivial
+  | _ => exact h
 
 theorem termRegularWith_of_isPureTerm {cfg : EvalConfig} {Γ : List STy} {τ : STy}
     (t : Term Γ τ) (hpure : IsPureTerm t = true) :
@@ -1524,7 +1586,7 @@ theorem termRegularWith_of_isPureTerm {cfg : EvalConfig} {Γ : List STy} {τ : S
   induction t with
   | var _ => intros; trivial
   | lam body ih =>
-      intro s x₀ env envDen ext y₀ varg argDen _ _
+      intro s x₀ env envDen ext y₀ varg argDen _ _ _
       exact ih hpure (ext ++ s) y₀ _ _
   | app f a ihf iha =>
       intro s x₀ env envDen
@@ -2543,7 +2605,7 @@ private theorem valSound_evalDeriv {cfg : EvalConfig} {s : Shape} (n : Nat)
 private theorem valSound_evalIntegral01 {cfg : EvalConfig} {s : Shape} {x₀ : DomPoint s}
     {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
     {fDen : DomPoint s → ℝ → ℝ}
-    (hvf : ValSound cfg cfg.prec s (.fn .real .real) x₀ vf fDen)
+    (hvf : ValSoundOn cfg cfg.prec (some (Set.Icc (0 : ℝ) 1)) s (.fn .real .real) x₀ vf fDen)
     (hcont : ContinuousOn (fun t => fDen x₀ t) (Set.Icc (0 : ℝ) 1))
     (hsmooth_cond : Carrier.isFullySmooth s (evalIntegral01Raw cfg s vf) = true →
       IntegralSmoothCond s (fun q : ℝ × DomPoint s => fDen q.2 q.1) (Set.Icc (0 : ℝ) 1) x₀) :
@@ -2554,30 +2616,42 @@ private theorem valSound_evalIntegral01 {cfg : EvalConfig} {s : Shape} {x₀ : D
       (fun y => ∫ t in (0 : ℝ)..1, fDen y t) := by
   dsimp only
   set res := evalIntegral01Raw cfg s vf
-  have hfC : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
-      SoundAt cfg.prec s (vf [] (Carrier.ofSInterval s I)) x₀ (fun y => fDen y x) := fun I x hx =>
+  have hgrid : ∀ {a b : Int} {x : ℝ}, 0 ≤ a → b ≤ BinaryGrid.scale cfg.prec →
+      x ∈ Set.Icc (BinaryGrid.value cfg.prec a) (BinaryGrid.value cfg.prec b) →
+      x ∈ Set.Icc (0 : ℝ) 1 := by
+    intro a b x ha hb hx
+    have h0 := (BinaryGrid.value_le_value_iff cfg.prec 0 a).2 ha
+    have h1 := (BinaryGrid.value_le_value_iff cfg.prec b (BinaryGrid.scale cfg.prec)).2 hb
+    rw [BinaryGrid.value_zero] at h0
+    rw [BinaryGrid.value_scale] at h1
+    exact ⟨h0.trans hx.1, hx.2.trans h1⟩
+  have hfC : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I → x ∈ Set.Icc (0 : ℝ) 1 →
+      SoundAt cfg.prec s (vf [] (Carrier.ofSInterval s I)) x₀ (fun y => fDen y x) :=
+    fun I x hx hx01 =>
     (hvf [] x₀ (Carrier.ofSInterval s I) (fun _ => x) rfl
-      (valSound_ofSInterval hx x₀)).soundAt_real
+      (valSound_ofSInterval hx x₀) hx01).soundAt_real
   have hfMid : ∀ (m : Nat) (a b : Int), 0 ≤ a → a ≤ b → b ≤ BinaryGrid.scale cfg.prec →
       SoundAt cfg.prec (m :: s)
         (vf [m] (Carrier.varBox cfg.prec m (Smooth.Integral.midInterval a b)))
         ((BinaryGrid.value cfg.prec a + BinaryGrid.value cfg.prec b) / 2, x₀)
         (fun q : ℝ × DomPoint s => fDen q.2 q.1) := by
-    intro m a b _ _ _
+    intro m a b ha hab hb
     have harg := valSound_varBox (cfg := cfg) (p := cfg.prec) (ds := s) m
       (Smooth.Integral.mem_midInterval cfg.prec a b) (y₀ := x₀)
-    exact (hvf [m] (_, x₀) _ (fun (t, _) => t) rfl harg).1
+    have hle := (BinaryGrid.value_le_value_iff cfg.prec a b).2 hab
+    exact (hvf [m] (_, x₀) _ (fun (t, _) => t) rfl harg
+      (hgrid ha hb ⟨by linarith, by linarith⟩)).1
   have hfCell : ∀ (m : Nat) (a b : Int), 0 ≤ a → a ≤ b → b ≤ BinaryGrid.scale cfg.prec →
       ∀ x ∈ Set.Icc (BinaryGrid.value cfg.prec a) (BinaryGrid.value cfg.prec b),
         SoundAt cfg.prec (m :: s)
           (vf [m] (Carrier.varBox cfg.prec m ⟨.finite a, .finite b⟩))
           (x, x₀) (fun q : ℝ × DomPoint s => fDen q.2 q.1) := by
-    intro m a b _ _ _ x hx
+    intro m a b ha _ hb x hx
     have hxI : SInterval.mem cfg.prec x ⟨.finite a, .finite b⟩ :=
       ⟨by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.1,
        by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.2⟩
     have harg := valSound_varBox (cfg := cfg) (p := cfg.prec) (ds := s) m hxI (y₀ := x₀)
-    exact (hvf [m] (x, x₀) _ (fun (t, _) => t) rfl harg).1
+    exact (hvf [m] (x, x₀) _ (fun (t, _) => t) rfl harg (hgrid ha hb hx)).1
   by_cases hsm : Carrier.isFullySmooth s res = true
   · simp only [hsm, ↓reduceIte]
     have hsound : SoundAt cfg.prec s res x₀ (fun y => ∫ t in (0 : ℝ)..1, fDen y t) := by
@@ -2718,49 +2792,84 @@ private theorem valSmooth_evalPoissonExpectation {cfg : EvalConfig} {s : Shape}
 
 /-! ### 8. Main Soundness Theorems (`eval_sound`, `eval_sound_pure`) -/
 
-/-- Fundamental soundness theorem with explicit `TermRegularWith` regularity hypothesis. -/
-theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy}
+/-- Fundamental soundness theorem, restricted to the domain carried by the regularity proof. -/
+theorem eval_sound_on (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy}
     (t : Term Γ τ) (x₀ : DomPoint s)
     (env : EvalEnv cfg s Γ) (envDen : DomPoint s → DenoteEnv Γ)
     (henv : EnvSound cfg cfg.prec s x₀ env envDen)
-    (hreg : TermRegularWith cfg s x₀ t env envDen) :
-    ValSound cfg cfg.prec s τ x₀ (eval cfg s t env) (fun y => t.denote (envDen y)) := by
-  induction t generalizing s with
-  | var m => exact henv m
-  | lam body ih =>
-      intro ext y₀ varg argDen hdrop harg
-      exact ih (ext ++ s) y₀ (.cons varg (env.liftPrefix ext s))
-        (fun y => .cons (argDen y) (envDen (DomPoint.dropPrefix ext s y)))
-        (EnvSound.cons harg (envSound_liftPrefix ext s hdrop henv))
-        (hreg ext y₀ varg argDen hdrop harg)
+    {dom : Option (Set ℝ)} (hreg : TermRegularOn cfg s x₀ dom t env envDen) :
+    ValSoundOn cfg cfg.prec dom s τ x₀ (eval cfg s t env) (fun y => t.denote (envDen y)) := by
+  induction t generalizing s dom with
+  | var m =>
+      refine ValSoundOn.of_valSound ?_
+      exact henv m
+  | @lam Γ α β body ih =>
+      have hbody : ∀ (ext : Shape) (y₀ : DomPoint (ext ++ s)) (varg : Val cfg (ext ++ s) α)
+          (argDen : DomPoint (ext ++ s) → α.denote),
+          DomPoint.dropPrefix ext s y₀ = x₀ → ValSound cfg cfg.prec (ext ++ s) α y₀ varg argDen →
+          DomGuard dom α (argDen y₀) →
+          ValSound cfg cfg.prec (ext ++ s) β y₀
+            (eval cfg (ext ++ s) body (.cons varg (env.liftPrefix ext s)))
+            (fun y => body.denote (.cons (argDen y) (envDen (DomPoint.dropPrefix ext s y)))) :=
+        fun ext y₀ varg argDen hdrop harg hguard =>
+          ih (ext ++ s) y₀ (.cons varg (env.liftPrefix ext s))
+            (fun y => .cons (argDen y) (envDen (DomPoint.dropPrefix ext s y)))
+            (EnvSound.cons harg (envSound_liftPrefix ext s hdrop henv))
+            (hreg ext y₀ varg argDen hdrop harg hguard)
+      cases dom with
+      | none =>
+          intro ext y₀ varg argDen hdrop harg
+          exact hbody ext y₀ varg argDen hdrop harg trivial
+      | some A =>
+          cases α with
+          | real =>
+              intro ext y₀ varg argDen hdrop harg hA
+              exact hbody ext y₀ varg argDen hdrop harg hA
+          | _ =>
+              intro ext y₀ varg argDen hdrop harg
+              exact hbody ext y₀ varg argDen hdrop harg trivial
   | app f a ihf iha =>
-      have hf := ihf s x₀ env envDen henv hreg.1
-      have ha := iha s x₀ env envDen henv hreg.2
+      refine ValSoundOn.of_valSound ?_
+      have hf := (ihf s x₀ env envDen henv hreg.1).toValSound
+      have ha := (iha s x₀ env envDen henv hreg.2).toValSound
       exact hf [] x₀ (eval cfg s a env) (fun y => a.denote (envDen y)) rfl ha
   | letE e body ihe ihb =>
-      have he := ihe s x₀ env envDen henv hreg.1
+      refine ValSoundOn.of_valSound ?_
+      have he := (ihe s x₀ env envDen henv hreg.1).toValSound
       exact ihb s x₀ (.cons (eval cfg s e env) env)
         (fun y => .cons (e.denote (envDen y)) (envDen y))
         (EnvSound.cons he henv) hreg.2
-  | unitLit => trivial
+  | unitLit =>
+      refine ValSoundOn.of_valSound ?_
+      trivial
   | pair a b iha ihb =>
-      exact ⟨iha s x₀ env envDen henv hreg.1, ihb s x₀ env envDen henv hreg.2⟩
-  | fst p ih => exact (ih s x₀ env envDen henv hreg).1
-  | snd p ih => exact (ih s x₀ env envDen henv hreg).2
+      refine ValSoundOn.of_valSound ?_
+      exact ⟨(iha s x₀ env envDen henv hreg.1).toValSound, (ihb s x₀ env envDen henv hreg.2).toValSound⟩
+  | fst p ih =>
+      refine ValSoundOn.of_valSound ?_
+      exact ((ih s x₀ env envDen henv hreg).toValSound).1
+  | snd p ih =>
+      refine ValSoundOn.of_valSound ?_
+      exact ((ih s x₀ env envDen henv hreg).toValSound).2
   | ratLit q =>
+      refine ValSoundOn.of_valSound ?_
       refine valSound_of_real (Carrier.soundAt_ofRat cfg.prec s q x₀) ?_
       cases s with
       | nil => trivial
       | cons _ _ => intro _; exact localContDiff_const _
   | pi =>
+      refine ValSoundOn.of_valSound ?_
       refine valSound_of_real
         (Carrier.soundAt_pi cfg.prec (SInterval.defaultTerms cfg.prec) s x₀) ?_
       cases s with
       | nil => trivial
       | cons _ _ => intro _; exact localContDiff_const _
-  | intLit n => exact Filter.EventuallyEq.rfl
+  | intLit n =>
+      refine ValSoundOn.of_valSound ?_
+      exact Filter.EventuallyEq.rfl
   | intToReal e ih =>
-      have he := ih s x₀ env envDen henv hreg
+      refine ValSoundOn.of_valSound ?_
+      have he := (ih s x₀ env envDen henv hreg).toValSound
       have heCast : (fun _ : DomPoint s => ((eval cfg s e env : Int) : ℝ)) =ᶠ[nhds x₀]
           (fun y => (Term.intToReal e).denote (envDen y)) :=
         he.mono fun y hy => by
@@ -2770,33 +2879,41 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
       exact valSound_ofSInterval
         (by simpa using SInterval.mem_ofInt cfg.prec (eval cfg s e env)) x₀
   | intAdd a b iha ihb =>
-      have ha := iha s x₀ env envDen henv hreg.1
-      have hb := ihb s x₀ env envDen henv hreg.2
+      refine ValSoundOn.of_valSound ?_
+      have ha := (iha s x₀ env envDen henv hreg.1).toValSound
+      have hb := (ihb s x₀ env envDen henv hreg.2).toValSound
       filter_upwards [ha, hb] with y hya hyb
       simp [Term.denote, eval, hya, hyb]
   | intSub a b iha ihb =>
-      have ha := iha s x₀ env envDen henv hreg.1
-      have hb := ihb s x₀ env envDen henv hreg.2
+      refine ValSoundOn.of_valSound ?_
+      have ha := (iha s x₀ env envDen henv hreg.1).toValSound
+      have hb := (ihb s x₀ env envDen henv hreg.2).toValSound
       filter_upwards [ha, hb] with y hya hyb
       simp [Term.denote, eval, hya, hyb]
   | intMul a b iha ihb =>
-      have ha := iha s x₀ env envDen henv hreg.1
-      have hb := ihb s x₀ env envDen henv hreg.2
+      refine ValSoundOn.of_valSound ?_
+      have ha := (iha s x₀ env envDen henv hreg.1).toValSound
+      have hb := (ihb s x₀ env envDen henv hreg.2).toValSound
       filter_upwards [ha, hb] with y hya hyb
       simp [Term.denote, eval, hya, hyb]
   | intLe a b iha ihb =>
-      have ha := iha s x₀ env envDen henv hreg.1
-      have hb := ihb s x₀ env envDen henv hreg.2
+      refine ValSoundOn.of_valSound ?_
+      have ha := (iha s x₀ env envDen henv hreg.1).toValSound
+      have hb := (ihb s x₀ env envDen henv hreg.2).toValSound
       filter_upwards [ha, hb] with y hya hyb
       simp [Term.denote, eval, hya, hyb]
   | intEq a b iha ihb =>
-      have ha := iha s x₀ env envDen henv hreg.1
-      have hb := ihb s x₀ env envDen henv hreg.2
+      refine ValSoundOn.of_valSound ?_
+      have ha := (iha s x₀ env envDen henv hreg.1).toValSound
+      have hb := (ihb s x₀ env envDen henv hreg.2).toValSound
       filter_upwards [ha, hb] with y hya hyb
       simp [Term.denote, eval, hya, hyb]
-  | boolLit b => exact Filter.EventuallyEq.rfl
+  | boolLit b =>
+      refine ValSoundOn.of_valSound ?_
+      exact Filter.EventuallyEq.rfl
   | ifBool c t e ihc iht ihe =>
-      have hc := ihc s x₀ env envDen henv hreg.1
+      refine ValSoundOn.of_valSound ?_
+      have hc := (ihc s x₀ env envDen henv hreg.1).toValSound
       rcases hreg with ⟨_, hbr⟩
       dsimp only [eval]
       by_cases hcond : eval cfg s c env = true
@@ -2816,8 +2933,9 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
           simp [hy, hcond']
         exact valSound_congr heq he
   | natRec n z step ihz ihs =>
-      have hz := ihz s x₀ env envDen henv hreg.1
-      have hstep := ihs s x₀ env envDen henv hreg.2
+      refine ValSoundOn.of_valSound ?_
+      have hz := (ihz s x₀ env envDen henv hreg.1).toValSound
+      have hstep := (ihs s x₀ env envDen henv hreg.2).toValSound
       clear hreg
       dsimp only [eval, Term.denote]
       induction n with
@@ -2826,13 +2944,17 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
           exact (hstep [] x₀ (k : Int) (fun _ => (k : Int)) rfl Filter.EventuallyEq.rfl)
             [] x₀ _ _ rfl ihk
   | unaryOp op e ih =>
-      exact valSound_evalUnaryOp (ih s x₀ env envDen henv hreg)
+      refine ValSoundOn.of_valSound ?_
+      exact valSound_evalUnaryOp ((ih s x₀ env envDen henv hreg).toValSound)
   | binaryOp op a b iha ihb =>
+      refine ValSoundOn.of_valSound ?_
       exact valSound_evalBinaryOp
-        (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
+        ((iha s x₀ env envDen henv hreg.1).toValSound) ((ihb s x₀ env envDen henv hreg.2).toValSound)
   | powNat n e ih =>
-      exact valSound_evalPowNat (ih s x₀ env envDen henv hreg)
+      refine ValSoundOn.of_valSound ?_
+      exact valSound_evalPowNat ((ih s x₀ env envDen henv hreg).toValSound)
   | sboolLit b =>
+      refine ValSoundOn.of_valSound ?_
       cases b
       · refine valSound_neg_sbool (valSound_of_sbool (Carrier.soundAt_one cfg.prec s x₀) ?_)
         cases s with
@@ -2843,63 +2965,78 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
         | nil => trivial
         | cons _ _ => intro _; exact localContDiff_const _
   | ltReal a b iha ihb =>
+      refine ValSoundOn.of_valSound ?_
       exact valSound_real_sub_sbool
-        (ihb s x₀ env envDen henv hreg.2) (iha s x₀ env envDen henv hreg.1)
+        ((ihb s x₀ env envDen henv hreg.2).toValSound) ((iha s x₀ env envDen henv hreg.1).toValSound)
   | gtReal a b iha ihb =>
+      refine ValSoundOn.of_valSound ?_
       exact valSound_real_sub_sbool
-        (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
+        ((iha s x₀ env envDen henv hreg.1).toValSound) ((ihb s x₀ env envDen henv hreg.2).toValSound)
   | sNot x ih =>
-      exact valSound_neg_sbool (ih s x₀ env envDen henv hreg)
+      refine ValSoundOn.of_valSound ?_
+      exact valSound_neg_sbool ((ih s x₀ env envDen henv hreg).toValSound)
   | sAnd a b iha ihb =>
+      refine ValSoundOn.of_valSound ?_
       exact valSound_min_sbool
-        (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
+        ((iha s x₀ env envDen henv hreg.1).toValSound) ((ihb s x₀ env envDen henv hreg.2).toValSound)
   | sOr a b iha ihb =>
+      refine ValSoundOn.of_valSound ?_
       exact valSound_max_sbool
-        (iha s x₀ env envDen henv hreg.1) (ihb s x₀ env envDen henv hreg.2)
+        ((iha s x₀ env envDen henv hreg.1).toValSound) ((ihb s x₀ env envDen henv hreg.2).toValSound)
   | deriv f x ihf ihx =>
+      refine ValSoundOn.of_valSound ?_
       have hdv := valSound_evalDeriv (cfg := cfg) 1
-        (ihf s x₀ env envDen henv hreg.1) (ihx s x₀ env envDen henv hreg.2)
+        ((ihf s x₀ env envDen henv hreg.1).toValSound) ((ihx s x₀ env envDen henv hreg.2).toValSound)
       refine valSound_congr (τ := .real) (Filter.Eventually.of_forall fun y => ?_) hdv
       simp only [Term.denote, iteratedDeriv_one]
   | nthDeriv n f x ihf ihx =>
+      refine ValSoundOn.of_valSound ?_
       exact valSound_evalDeriv (cfg := cfg) n
-        (ihf s x₀ env envDen henv hreg.1) (ihx s x₀ env envDen henv hreg.2)
+        ((ihf s x₀ env envDen henv hreg.1).toValSound) ((ihx s x₀ env envDen henv hreg.2).toValSound)
   | integral01 f ih =>
+      refine ValSoundOn.of_valSound ?_
       rcases hreg with ⟨hreg_f, hcont, hsmooth_cond⟩
       exact valSound_evalIntegral01 (ih s x₀ env envDen henv hreg_f) hcont hsmooth_cond
   | max01 f ih =>
+      refine ValSoundOn.of_valSound ?_
       rcases hreg with ⟨hreg_f, hcont⟩
-      have hf := ih s x₀ env envDen henv hreg_f
+      have hf := (ih s x₀ env envDen henv hreg_f).toValSound
       exact valSound_nonsmooth_real
         (Smooth.Optimize.mem_max01 (mem_valInterval_eval0 hf) (soundAt_collapseTail_eval1 hf) hcont)
   | min01 f ih =>
+      refine ValSoundOn.of_valSound ?_
       rcases hreg with ⟨hreg_f, hcont⟩
-      have hf := ih s x₀ env envDen henv hreg_f
+      have hf := (ih s x₀ env envDen henv hreg_f).toValSound
       exact valSound_nonsmooth_real
         (Smooth.Optimize.mem_min01 (mem_valInterval_eval0 hf) (soundAt_collapseTail_eval1 hf) hcont)
   | argmax01 f ih =>
+      refine ValSoundOn.of_valSound ?_
       rcases hreg with ⟨hreg_f, hcont⟩
-      have hf := ih s x₀ env envDen henv hreg_f
+      have hf := (ih s x₀ env envDen henv hreg_f).toValSound
       exact valSound_nonsmooth_real
         (Smooth.Optimize.mem_sInf_argmax01 (mem_valInterval_eval0 hf) (soundAt_collapseTail_eval1 hf) hcont)
   | argmin01 f ih =>
+      refine ValSoundOn.of_valSound ?_
       rcases hreg with ⟨hreg_f, hcont⟩
-      have hf := ih s x₀ env envDen henv hreg_f
+      have hf := (ih s x₀ env envDen henv hreg_f).toValSound
       exact valSound_nonsmooth_real
         (Smooth.Optimize.mem_sInf_argmin01 (mem_valInterval_eval0 hf) (soundAt_collapseTail_eval1 hf) hcont)
   | forall01 p ih =>
+      refine ValSoundOn.of_valSound ?_
       rcases hreg with ⟨hreg_p, hcont⟩
-      have hp := ih s x₀ env envDen henv hreg_p
+      have hp := (ih s x₀ env envDen henv hreg_p).toValSound
       exact valSound_nonsmooth_sbool
         (Smooth.Optimize.mem_forall01 (mem_valInterval_eval0_sbool hp) hcont)
   | exists01 p ih =>
+      refine ValSoundOn.of_valSound ?_
       rcases hreg with ⟨hreg_p, hcont⟩
-      have hp := ih s x₀ env envDen henv hreg_p
+      have hp := (ih s x₀ env envDen henv hreg_p).toValSound
       exact valSound_nonsmooth_sbool
         (Smooth.Optimize.mem_exists01 (mem_valInterval_eval0_sbool hp) hcont)
   | cutRoot f ih =>
+      refine ValSoundOn.of_valSound ?_
       rcases hreg with ⟨hreg_f, hcont, hdiff, hmono, hroot⟩
-      have hf := ih s x₀ env envDen henv hreg_f
+      have hf := (ih s x₀ env envDen henv hreg_f).toValSound
       have hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
           SInterval.mem cfg.prec ((f.denote (envDen x₀)) x)
             (Carrier.valInterval s ((eval cfg s f env) [] (Carrier.ofSInterval s I))) :=
@@ -3012,8 +3149,9 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
             rw [hcut_eq]
             exact SInterval.mem_unitInterval le_rfl zero_le_one
   | firstRoot f ih =>
+      refine ValSoundOn.of_valSound ?_
       rcases hreg with ⟨hreg_f, hcont, hdiff, hroot⟩
-      have hf := ih s x₀ env envDen henv hreg_f
+      have hf := (ih s x₀ env envDen henv hreg_f).toValSound
       have hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cfg.prec x I →
           SInterval.mem cfg.prec ((f.denote (envDen x₀)) x)
             (Carrier.valInterval s ((eval cfg s f env) [] (Carrier.ofSInterval s I))) :=
@@ -3044,19 +3182,31 @@ theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy
       simp only [hiff, Bool.false_eq_true, ↓reduceIte] at *
       exact hm.2.2.2 hroot hnotpos
   | gaussianIntegral f ih =>
+      refine ValSoundOn.of_valSound ?_
       exact valSound_of_real
-        (soundAt_evalGaussianIntegral (ih s x₀ env envDen henv hreg))
+        (soundAt_evalGaussianIntegral ((ih s x₀ env envDen henv hreg).toValSound))
         valSmooth_evalGaussianIntegral
   | gammaExpectation α f iha ihf =>
+      refine ValSoundOn.of_valSound ?_
       exact valSound_of_real
         (soundAt_evalGammaExpectation
-          (iha s x₀ env envDen henv hreg.1).soundAt_real (ihf s x₀ env envDen henv hreg.2))
+          ((iha s x₀ env envDen henv hreg.1).toValSound).soundAt_real ((ihf s x₀ env envDen henv hreg.2).toValSound))
         valSmooth_evalGammaExpectation
   | poissonExpectation rate f ihr ihf =>
+      refine ValSoundOn.of_valSound ?_
       exact valSound_of_real
         (soundAt_evalPoissonExpectation
-          (ihr s x₀ env envDen henv hreg.1).soundAt_real (ihf s x₀ env envDen henv hreg.2))
+          ((ihr s x₀ env envDen henv hreg.1).toValSound).soundAt_real ((ihf s x₀ env envDen henv hreg.2).toValSound))
         valSmooth_evalPoissonExpectation
+
+/-- Fundamental soundness theorem with explicit `TermRegularWith` regularity hypothesis. -/
+theorem eval_sound_with (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy}
+    (t : Term Γ τ) (x₀ : DomPoint s)
+    (env : EvalEnv cfg s Γ) (envDen : DomPoint s → DenoteEnv Γ)
+    (henv : EnvSound cfg cfg.prec s x₀ env envDen)
+    (hreg : TermRegularWith cfg s x₀ t env envDen) :
+    ValSound cfg cfg.prec s τ x₀ (eval cfg s t env) (fun y => t.denote (envDen y)) :=
+  eval_sound_on cfg s t x₀ env envDen henv hreg
 
 /-- Fundamental soundness theorem for `Smooth.Lang.eval` against `Term.denote`. -/
 theorem eval_sound (cfg : EvalConfig) (s : Shape) {Γ : List STy} {τ : STy}
@@ -3084,7 +3234,7 @@ theorem termRegular_integral01_closed {cfg : EvalConfig} {f : Term [] (.fn .real
     TermRegular cfg [] (.integral01 f) (fun _ => .nil) := by
   intro x₀ env _
   cases x₀
-  refine ⟨termRegularWith_of_isPureTerm f hpure [] () env _, hcont, fun _ => ?_⟩
+  refine ⟨.of_with (termRegularWith_of_isPureTerm f hpure [] () env _), hcont, fun _ => ?_⟩
   simpa [Smooth.Integral.ParamSmoothOn] using hcont
 
 theorem termRegular_max01_closed {cfg : EvalConfig} {f : Term [] (.fn .real .real)}
@@ -3341,8 +3491,8 @@ theorem termSecondDerivIntegralExpMul_mem_Icc :
     cases x₀
     dsimp only [termSecondDerivIntegralExpMul, TermRegularWith]
     refine ⟨?_, trivial⟩
-    intro ext y₀ varg argDen _ harg
-    refine ⟨fun _ _ _ _ _ _ => ⟨trivial, trivial⟩, ?_, ?_⟩
+    intro ext y₀ varg argDen _ harg _
+    refine ⟨fun _ _ _ _ _ _ _ => ⟨trivial, trivial⟩, ?_, ?_⟩
     · simp only [Term.denote, UnaryOp.denote, BinaryOp.denote, DenoteEnv.lookup]
       fun_prop
     · cases ext with

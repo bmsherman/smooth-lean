@@ -439,6 +439,12 @@ def evalOptionMaxCert (e : Expr) : MetaM (Option Smooth.Cert.Max01Cert) :=
     (mkApp (mkConst ``Option [Level.zero]) (mkConst ``Smooth.Cert.Max01Cert)) e
 
 /-- Evaluate a `Sigma (Term [])`-typed closed `Expr` in compiled `MetaM`. -/
+def evalOptionCells (e : Expr) : MetaM (Option (List (Int × Int))) :=
+  unsafe evalExpr (Option (List (Int × Int))) (toTypeExpr (Option (List (Int × Int)))) e
+
+def evalOptionInt (e : Expr) : MetaM (Option Int) :=
+  unsafe evalExpr (Option Int) (toTypeExpr (Option Int)) e
+
 def evalBetaNormSigma (e : Expr) : MetaM (Sigma (Term [])) :=
   let sigmaTy := mkApp2 (mkConst ``Sigma [Level.zero, Level.zero])
     (mkConst ``STy) (mkApp (mkConst ``Smooth.Lang.Term) mkNilSTy)
@@ -1098,6 +1104,119 @@ private def dischargeIntegralSmoothCondGoal (cfgExpr fExpr : Expr) (gs : MVarId)
     let _ := (x0Fv, envDenFv)
     throwError "proveTermRegular: failed to discharge IntegralSmoothCond (locs={hlocProofs.length}):{indentExpr (← g.getType)}"
 
+/-- For a closed pure `ℝ → ℝ` or `ℝ → SBool` term, return its `IsPureTerm` check and whether its
+    codomain is `SBool`. Other terms use the structural tactic dischargers. -/
+private def closedPureFn? (f : Expr) : MetaM (Option (Expr × Bool)) := do
+  let f ← instantiateMVars f
+  if f.hasFVar || f.hasMVar then return none
+  let ty ← whnf (← inferType f)
+  unless ty.isAppOfArity ``Smooth.Lang.Term 2 do return none
+  let Γ ← whnf ty.getAppArgs[0]!
+  unless Γ.isAppOf ``List.nil do return none
+  let τ ← whnf ty.getAppArgs[1]!
+  unless τ.isAppOfArity ``STy.fn 2 do return none
+  let dom ← whnf τ.getAppArgs[0]!
+  let cod ← whnf τ.getAppArgs[1]!
+  unless dom.isConstOf ``STy.real do return none
+  unless cod.isConstOf ``STy.real || cod.isConstOf ``STy.sbool do return none
+  let pureExpr := mkApp3 (mkConst ``IsPureTerm) mkNilSTy τ f
+  unless ← evalBoolExpr pureExpr do return none
+  return some (pureExpr, cod.isConstOf ``STy.sbool)
+
+private def assignIfDefEq (mvar : MVarId) (proof : Expr) : MetaM Bool := do
+  if ← isDefEq (← mvar.getType) (← inferType proof) then
+    mvar.assign proof
+    return true
+  return false
+
+/-- Generate a jet cover, check it, and assign the theorem's conclusion to `mvar`. -/
+private def tryCoverProof (cfgExpr f pureExpr : Expr) (genName chkName thmName : Name)
+    (mvar : MVarId) : MetaM Bool := do
+  let p := (← evalConfigExpr cfgExpr).prec
+  let pLit := mkNatLit p
+  let some cells ← evalOptionCells (mkApp2 (mkConst genName) pLit f) | return false
+  let cellsExpr := toExpr cells
+  let chkExpr := mkApp3 (mkConst chkName) pLit cellsExpr f
+  unless ← evalBoolExpr chkExpr do return false
+  let hPure ← mkKernelBoolTrueProof pureExpr
+  let hChk ← mkKernelBoolTrueProof chkExpr
+  assignIfDefEq mvar (mkAppN (mkConst thmName) #[pLit, cellsExpr, f, hPure, hChk])
+
+private def tryReflectiveRegularity (k : MetaM Bool) : MetaM Bool := do
+  let saved ← saveState
+  try
+    if ← k then return true
+    restoreState saved
+    return false
+  catch _ =>
+    restoreState saved
+    return false
+
+private def dischargeContinuousOnReflective (cfgExpr f : Expr) (mvar : MVarId) : MetaM Unit := do
+  let solved ← tryReflectiveRegularity do
+    let some (pureExpr, isSBool) ← closedPureFn? f | return false
+    if isSBool then
+      tryCoverProof cfgExpr f pureExpr ``genCoverSmoothSBool ``coverSmoothSBool
+        ``continuousOn_of_coverSmoothSBool mvar
+    else
+      tryCoverProof cfgExpr f pureExpr ``genCoverSmooth ``coverSmooth
+        ``continuousOn_of_coverSmooth mvar
+  unless solved do dischargeContinuousOnGoal mvar
+
+private def dischargeDifferentiableOnReflective (cfgExpr f : Expr) (mvar : MVarId) :
+    MetaM Unit := do
+  let solved ← tryReflectiveRegularity do
+    let some (pureExpr, false) ← closedPureFn? f | return false
+    tryCoverProof cfgExpr f pureExpr ``genCoverSmooth ``coverSmooth
+      ``differentiableOn_of_coverSmooth mvar
+  unless solved do dischargeDifferentiableOnGoal mvar
+
+private def dischargeMonoOrAntiReflective (cfgExpr f : Expr) (mvar : MVarId) : MetaM Unit := do
+  let solved ← tryReflectiveRegularity do
+    let some (pureExpr, false) ← closedPureFn? f | return false
+    if ← tryCoverProof cfgExpr f pureExpr ``genCoverMonotone ``coverMonotone
+        ``monotoneOr_of_coverMonotone mvar then
+      return true
+    tryCoverProof cfgExpr f pureExpr ``genCoverAntitone ``coverAntitone
+      ``antitoneOr_of_coverAntitone mvar
+  unless solved do dischargeMonoOrAntiOnGoal mvar
+
+private def dischargeRootExistsReflective (cfgExpr f : Expr) (mvar : MVarId) : MetaM Unit := do
+  let solved ← tryReflectiveRegularity do
+    let some (pureExpr, false) ← closedPureFn? f | return false
+    let p := (← evalConfigExpr cfgExpr).prec
+    let pLit := mkNatLit p
+    let some z ← evalOptionInt (mkApp2 (mkConst ``genRootWitness) pLit f) | return false
+    let zExpr := toExpr z
+    let chkExpr := mkApp3 (mkConst ``rootWitness) pLit zExpr f
+    unless ← evalBoolExpr chkExpr do return false
+    let hPure ← mkKernelBoolTrueProof pureExpr
+    let hChk ← mkKernelBoolTrueProof chkExpr
+    assignIfDefEq mvar (mkAppN (mkConst ``exists_nonpos_of_rootWitness) #[pLit, zExpr, f, hPure, hChk])
+  unless solved do dischargeRootExistsGoal mvar
+
+/-- Prove regularity of `∫∫ body` from a jet cover of the square its two binders range over. -/
+private def tryNestedIntegralRegular (cfgExpr f : Expr) (mvar : MVarId) : MetaM Bool :=
+  tryReflectiveRegularity do
+    let f ← instantiateMVars f
+    if f.hasFVar || f.hasMVar then return false
+    let fRed ← whnf f
+    unless fRed.isAppOfArity ``Term.lam 4 do return false
+    let innerIntegral ← whnf fRed.getAppArgs[3]!
+    unless innerIntegral.isAppOfArity ``Term.integral01 2 do return false
+    let g ← whnf innerIntegral.getAppArgs[1]!
+    unless g.isAppOfArity ``Term.lam 4 do return false
+    let body := g.getAppArgs[3]!
+    let p := (← evalConfigExpr cfgExpr).prec
+    let pLit := mkNatLit p
+    let some cells ← evalOptionCells (mkApp2 (mkConst ``genSquareCover) pLit g) | return false
+    let cellsExpr := toExpr cells
+    let chkExpr := mkApp3 (mkConst ``checkNestedIntegral) pLit cellsExpr body
+    unless ← evalBoolExpr chkExpr do return false
+    let hChk ← mkKernelBoolTrueProof chkExpr
+    assignIfDefEq mvar (mkAppN (mkConst ``termRegularWith_nested_of_check)
+      #[cfgExpr, pLit, cellsExpr, body, hChk])
+
 private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mvar : MVarId) : MetaM Unit := do
   let tExpr := (← instantiateMVars tExpr).consumeMData
   if ← isPureTermFast? tExpr then
@@ -1118,7 +1237,7 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mv
   | some ``Term.intLit | some ``Term.boolLit | some ``Term.sboolLit =>
       mvar.assign (mkConst ``True.intro)
   | some ``Term.lam =>
-      let (fvs, bodyMVar) ← mvar.introN 6
+      let (fvs, bodyMVar) ← mvar.introN 7
       let extFv := fvs[0]!
       let hdropFv := fvs[4]!
       let hargFv := fvs[5]!
@@ -1198,6 +1317,8 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mv
       proveTermRegularWithMVar cfgExpr args[1]! henvExpr g1
       proveTermRegularWithMVar cfgExpr args[2]! henvExpr g2
   | some ``Term.integral01 =>
+      if ← tryNestedIntegralRegular cfgExpr args[1]! mvar then
+        return
       let saved ← saveState
       let nilRes? ← try
         let sub ← mvar.apply (mkConst ``termRegularWith_integral01_nil)
@@ -1208,7 +1329,7 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mv
       match nilRes? with
       | some [gf, gc] =>
           proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
-          dischargeContinuousOnGoal gc
+          dischargeContinuousOnReflective cfgExpr args[1]! gc
       | _ =>
           let [gf, gc, gs, ghenv] ← mvar.apply (mkConst ``termRegularWith_integral01_of_smoothCond)
             | throwError "proveTermRegularWithMVar: unexpected subgoals for integral01"
@@ -1221,32 +1342,32 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mv
       let [gf, gc] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for compact op"
       proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
-      dischargeContinuousOnGoal gc
+      dischargeContinuousOnReflective cfgExpr args[1]! gc
   | some ``Term.cutRoot =>
       let [gf, rest1] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for cutRoot"
       proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
       let [gc, rest2] ← rest1.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for cutRoot (2)"
-      dischargeContinuousOnGoal gc
+      dischargeContinuousOnReflective cfgExpr args[1]! gc
       let [gd, rest3] ← rest2.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for cutRoot (3)"
-      dischargeDifferentiableOnGoal gd
+      dischargeDifferentiableOnReflective cfgExpr args[1]! gd
       let [gm, gr] ← rest3.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for cutRoot (4)"
-      dischargeMonoOrAntiOnGoal gm
-      dischargeRootExistsGoal gr
+      dischargeMonoOrAntiReflective cfgExpr args[1]! gm
+      dischargeRootExistsReflective cfgExpr args[1]! gr
   | some ``Term.firstRoot =>
       let [gf, rest1] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for firstRoot"
       proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
       let [gc, rest2] ← rest1.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for firstRoot (2)"
-      dischargeContinuousOnGoal gc
+      dischargeContinuousOnReflective cfgExpr args[1]! gc
       let [gd, gr] ← rest2.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for firstRoot (3)"
-      dischargeDifferentiableOnGoal gd
-      dischargeRootExistsGoal gr
+      dischargeDifferentiableOnReflective cfgExpr args[1]! gd
+      dischargeRootExistsReflective cfgExpr args[1]! gr
   | _ =>
       throwError "proveTermRegular: unsupported term constructor{indentExpr tReduced}"
 
@@ -1359,6 +1480,23 @@ private def findPassingConfig (configs : List EvalConfig) (mkCheck : Expr → Ex
       return some (cfg, cfgExpr, chkExpr)
   return none
 
+private def hasNestedIntegral (e : Expr) : Bool :=
+  (e.find? fun sub =>
+    sub.isAppOfArity ``Term.integral01 2 &&
+      (sub.appArg!.find? (·.isConstOf ``Term.integral01)).isSome).isSome
+
+/-- Kernel work for nested quadrature grows quickly with Taylor order and depth, while compiled
+    search does not reveal that cost. Automatic search therefore uses these low-order candidates
+    for nested integrals. An explicit configuration is always honored. -/
+private def nestedIntegralConfigs : List EvalConfig :=
+  [ { prec := 16, quadDepth := 2, quadOrder := 1 }
+  , { prec := 24, quadDepth := 2, quadOrder := 1 }
+  , { prec := 24, quadDepth := 3, quadOrder := 1 }
+  , { prec := 24, quadDepth := 2, quadOrder := 2 } ]
+
+private def boundedConfigsFor (term : Expr) (configs : List EvalConfig) : List EvalConfig :=
+  if configs.length > 1 && hasNestedIntegral term then nestedIntegralConfigs else configs
+
 private def mkBoolTrueProof (native : Bool) (chkExpr : Expr) : MetaM Expr := do
   if native then
     match ← nativeEqTrue `smooth_decide chkExpr (axiomDeclRange? := (← getRef)) with
@@ -1470,7 +1608,7 @@ private def trySolveDynamicFirstRoot? (configs : List EvalConfig) (native : Bool
           let icc ← mkAppM ``Set.Icc #[r0, r1]
           mkAppM ``ContinuousOn #[fDen, icc]
         let contMVar ← mkFreshExprMVar contTy
-        dischargeContinuousOnGoal contMVar.mvarId!
+        dischargeContinuousOnReflective (mkEvalConfigExpr { prec := cert.p }) tf contMVar.mvarId!
         let hcont ← instantiateMVars contMVar
         let hchk ← mkBoolTrueProof native chkExpr
         return some (mkAppN (mkConst ``mem_Icc_of_checkFirstRootInIcc)
@@ -1506,6 +1644,7 @@ private def solveClosedBound (configs : List EvalConfig) (native : Bool)
       return ← wrapMem hmem
   let mkCheck (cfgExpr : Expr) : Expr :=
     mkAppN (mkConst ``checkClosedBound) #[cfgExpr, txWork, qLoExpr, qHiExpr]
+  let configs := boundedConfigsFor txWork configs
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
       let ivStr ← diagnoseInterval lastCfg txWork false
@@ -1523,6 +1662,7 @@ private def solveClosedLower (configs : List EvalConfig) (native : Bool)
   let qLoExpr := mkRatExpr qLo
   let mkCheck (cfgExpr : Expr) : Expr :=
     mkApp3 (mkConst ``checkClosedLower) cfgExpr txWork qLoExpr
+  let configs := boundedConfigsFor txWork configs
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
       let ivStr ← diagnoseInterval lastCfg txWork false
@@ -1544,6 +1684,7 @@ private def solveClosedUpper (configs : List EvalConfig) (native : Bool)
   let qHiExpr := mkRatExpr qHi
   let mkCheck (cfgExpr : Expr) : Expr :=
     mkApp3 (mkConst ``checkClosedUpper) cfgExpr txWork qHiExpr
+  let configs := boundedConfigsFor txWork configs
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
       let ivStr ← diagnoseInterval lastCfg txWork false
@@ -1564,6 +1705,7 @@ private def solveClosedSBoolPos (configs : List EvalConfig) (native : Bool)
     | none => pure (term, none)
   let mkCheck (cfgExpr : Expr) : Expr :=
     mkApp2 (mkConst ``checkClosedSBoolPos) cfgExpr termWork
+  let configs := boundedConfigsFor termWork configs
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
       let ivStr ← diagnoseInterval lastCfg termWork true
@@ -2073,6 +2215,36 @@ example :
       Set.Icc (314 / 1000 : ℝ) (315 / 1000) := by
   smooth_decide (rootSteps := 0)
 
+theorem smoke_reflective_integral_tan :
+    (smooth[ integral01 (fun x => tan (x / 2)) ] : Term [] smooth_ty[ R ]).denote .nil ∈
+      Set.Icc (13 / 50 : ℝ) (27 / 100) := by
+  smooth_decide
+
+theorem smoke_reflective_first_root_witness :
+    (smooth[ firstRoot (fun x => (x - 0.1) ^ 2 - 0.0001) ] : Term [] smooth_ty[ R ]).denote .nil ∈
+      Set.Icc (89 / 1000 : ℝ) (91 / 1000) := by
+  smooth_decide
+
+theorem smoke_reflective_cut_root_antitone :
+    (smooth[ cutRoot (fun x => 2 - exp x - x ^ 3) ] : Term [] smooth_ty[ R ]).denote .nil ∈
+      Set.Icc (58 / 100 : ℝ) (60 / 100) := by
+  smooth_decide
+
+theorem smoke_reflective_forall_sbool :
+    0 < (smooth[ forall01 (fun x => 0 < log (2 + sin x)) ] :
+      Term [] smooth_ty[ SBool ]).denote .nil := by
+  smooth_decide
+
+theorem smoke_nested_integral_captured :
+    (smooth[ integral01 (fun x => integral01 (fun y => tan ((x + y) / 4))) ] :
+      Term [] smooth_ty[ R ]).denote .nil ∈ Set.Icc (1 / 4 : ℝ) (27 / 100) := by
+  smooth_decide
+
+theorem smoke_nested_integral_mathlib :
+    (∫ x in (0 : ℝ)..1, ∫ y in (0 : ℝ)..1, Real.tan ((x + y) / 4)) ∈
+      Set.Icc (1 / 4 : ℝ) (27 / 100) := by
+  smooth_decide
+
 theorem smoke_first_root_cos5 :
     sInf { x ∈ Set.Icc (0 : ℝ) 1 | Real.cos (5 * x) ≤ 0 } ∈
       Set.Icc (314 / 1000 : ℝ) (315 / 1000) := by
@@ -2219,6 +2391,12 @@ local elab "#check_smooth_decide_axioms" : command =>
     ``Smooth.Tactic.smoke_second_deriv_parametric_integral,
     ``Smooth.Tactic.smoke_max_sin_sub_sq,
     ``Smooth.Tactic.smoke_dottie_number,
+    ``Smooth.Tactic.smoke_reflective_integral_tan,
+    ``Smooth.Tactic.smoke_reflective_first_root_witness,
+    ``Smooth.Tactic.smoke_reflective_cut_root_antitone,
+    ``Smooth.Tactic.smoke_reflective_forall_sbool,
+    ``Smooth.Tactic.smoke_nested_integral_captured,
+    ``Smooth.Tactic.smoke_nested_integral_mathlib,
     ``Smooth.Tactic.smoke_first_root_cos5,
     ``Smooth.Tactic.smoke_unique_root_left_endpoint,
     ``Smooth.Tactic.smoke_unique_root_right_endpoint,

@@ -577,12 +577,12 @@ private theorem le_of_isValidPartition {lo hi : Int} {cells : List (Int × Int)}
       · exact hpart.1.2
       · exact ih hpart.2 c' hmem
 
-/-- General partition soundness theorem: for ANY valid partition of `[lo, hi]`,
-    `sumRiemannCells` encloses `∫ x in lo..hi, f x`. -/
-theorem mem_sumRiemannCells {p : Nat} {lo hi : Int} {cells : List (Int × Int)}
+/-- Riemann enclosure for any valid partition, using soundness only on the partition's cells. -/
+theorem mem_sumRiemannCells_of_cells {p : Nat} {lo hi : Int} {cells : List (Int × Int)}
     (hpart : isValidPartition lo hi cells = true)
     {f : ℝ → ℝ} {fI : SInterval → SInterval}
-    (hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I → SInterval.mem p (f x) (fI I))
+    (hfI : ∀ c ∈ cells, ∀ x ∈ Set.Icc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2),
+      SInterval.mem p (f x) (fI ⟨.finite c.1, .finite c.2⟩))
     (hint : ∀ c ∈ cells, IntervalIntegrable f volume (BinaryGrid.value p c.1) (BinaryGrid.value p c.2)) :
     SInterval.mem p (∫ x in BinaryGrid.value p lo..BinaryGrid.value p hi, f x)
       (sumRiemannCells p fI cells) := by
@@ -601,16 +601,27 @@ theorem mem_sumRiemannCells {p : Nat} {lo hi : Int} {cells : List (Int × Int)}
       simp only [List.map_cons, List.sum_cons, List.foldl_cons]
       have hc_le : c.1 ≤ c.2 := hle c (by simp)
       have hc_int := hint c (by simp)
-      have hc_mem := mem_riemannCell hc_le hc_int (fun x hx =>
-        hfI ⟨.finite c.1, .finite c.2⟩ x
-          ⟨by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.1,
-           by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.2⟩)
-      have hnext := ih (fun c' hc' => hint c' (by simp [hc']))
+      have hc_mem := mem_riemannCell hc_le hc_int (hfI c (by simp))
+      have hnext := ih (fun c' hc' => hfI c' (by simp [hc']))
+        (fun c' hc' => hint c' (by simp [hc']))
         (accR + ∫ x in BinaryGrid.value p c.1..BinaryGrid.value p c.2, f x)
         (SInterval.add accI (riemannCell p c.1 c.2 (fI ⟨.finite c.1, .finite c.2⟩)))
         (SInterval.mem_add hacc hc_mem)
         (fun c' hc' => hle c' (by simp [hc']))
       simpa [add_assoc] using hnext
+
+/-- General partition soundness theorem: for ANY valid partition of `[lo, hi]`,
+    `sumRiemannCells` encloses `∫ x in lo..hi, f x`. -/
+theorem mem_sumRiemannCells {p : Nat} {lo hi : Int} {cells : List (Int × Int)}
+    (hpart : isValidPartition lo hi cells = true)
+    {f : ℝ → ℝ} {fI : SInterval → SInterval}
+    (hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I → SInterval.mem p (f x) (fI I))
+    (hint : ∀ c ∈ cells, IntervalIntegrable f volume (BinaryGrid.value p c.1) (BinaryGrid.value p c.2)) :
+    SInterval.mem p (∫ x in BinaryGrid.value p lo..BinaryGrid.value p hi, f x)
+      (sumRiemannCells p fI cells) :=
+  mem_sumRiemannCells_of_cells hpart (fun c _ x hx => hfI _ x
+    ⟨by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.1,
+     by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.2⟩) hint
 
 /-- Executable uniform Riemann integrator over `[0, 1]` at precision `p` and subdivision `depth`. -/
 def integral01Uniform (p depth : Nat) (f : SInterval → SInterval) : SInterval :=
@@ -636,20 +647,29 @@ private theorem mem_uniformPartition_bounds (depth : Nat) {lo hi : Int} (h : lo 
         exact ⟨h1.trans a1, a2, a3⟩
 
 theorem mem_integral01Uniform {p depth : Nat} {f : ℝ → ℝ} {fI : SInterval → SInterval}
-    (hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I → SInterval.mem p (f x) (fI I))
+    (hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I → x ∈ Set.Icc (0 : ℝ) 1 →
+      SInterval.mem p (f x) (fI I))
     (hcont : ContinuousOn f (Set.Icc 0 1)) :
     SInterval.mem p (∫ x in (0 : ℝ)..1, f x) (integral01Uniform p depth fI) := by
   have hpart := isValidPartition_uniformPartition depth (BinaryGrid.scale_pos p).le
   have h01 : BinaryGrid.value p 0 = 0 ∧ BinaryGrid.value p (BinaryGrid.scale p) = 1 :=
     ⟨BinaryGrid.value_zero p, BinaryGrid.value_scale p⟩
-  have hmem := mem_sumRiemannCells hpart hfI (fun c hc => by
-    obtain ⟨hc0, hc12, hc1⟩ := mem_uniformPartition_bounds depth (BinaryGrid.scale_pos p).le c hc
-    have hsub : Set.uIcc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2) ⊆ Set.Icc 0 1 := by
-      rw [Set.uIcc_of_le ((BinaryGrid.value_le_value_iff p _ _).2 hc12)]
-      apply Set.Icc_subset_Icc
-      · simpa [h01.1] using (BinaryGrid.value_le_value_iff p 0 c.1).2 hc0
-      · simpa [h01.2] using (BinaryGrid.value_le_value_iff p c.2 (BinaryGrid.scale p)).2 hc1
-    exact (hcont.mono hsub).intervalIntegrable)
+  have hcell : ∀ c ∈ uniformPartition depth 0 (BinaryGrid.scale p),
+      Set.Icc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2) ⊆ Set.Icc 0 1 := by
+    intro c hc
+    obtain ⟨hc0, _, hc1⟩ := mem_uniformPartition_bounds depth (BinaryGrid.scale_pos p).le c hc
+    apply Set.Icc_subset_Icc
+    · simpa [h01.1] using (BinaryGrid.value_le_value_iff p 0 c.1).2 hc0
+    · simpa [h01.2] using (BinaryGrid.value_le_value_iff p c.2 (BinaryGrid.scale p)).2 hc1
+  have hmem := mem_sumRiemannCells_of_cells hpart (fun c hc x hx => hfI _ x
+      ⟨by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.1,
+       by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.2⟩ (hcell c hc hx))
+    (fun c hc => by
+      obtain ⟨_, hc12, _⟩ := mem_uniformPartition_bounds depth (BinaryGrid.scale_pos p).le c hc
+      have hsub : Set.uIcc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2) ⊆ Set.Icc 0 1 := by
+        rw [Set.uIcc_of_le ((BinaryGrid.value_le_value_iff p _ _).2 hc12)]
+        exact hcell c hc
+      exact (hcont.mono hsub).intervalIntegrable)
   simpa [integral01Uniform, h01.1, h01.2] using hmem
 
 /-! ### Taylor Partition Quadrature & Adaptive Subdivision -/
@@ -1475,6 +1495,7 @@ theorem soundAt_sumRiemannCellsCarrier {p : Nat} {s : Shape} {lo hi : Int}
     {cells : List (Int × Int)} (hpart : isValidPartition lo hi cells = true)
     {y₀ : DomPoint s} {f : ℝ × DomPoint s → ℝ} {fC : SInterval → Carrier s}
     (hfC : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I →
+      x ∈ Set.Icc (BinaryGrid.value p lo) (BinaryGrid.value p hi) →
       SoundAt p s (fC I) y₀ (fun y => f (x, y)))
     (hsmooth : ParamSmoothOn s f (Set.Icc (BinaryGrid.value p lo) (BinaryGrid.value p hi)) y₀) :
     SoundAt p s (sumRiemannCellsCarrier p s fC cells) y₀
@@ -1519,7 +1540,8 @@ theorem soundAt_sumRiemannCellsCarrier {p : Nat} {s : Shape} {lo hi : Int}
       have hcell := soundAt_riemannCellCarrier hc12
         (fun x hx => hfC ⟨.finite c.1, .finite c.2⟩ x
           ⟨by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.1,
-           by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.2⟩)
+           by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.2⟩
+          (hsub (by simpa using hx)))
         (hsmooth.mono hsub)
       have hnext := ih
         (fun y => accF y + ∫ x in BinaryGrid.value p c.1..BinaryGrid.value p c.2, f (x, y))
@@ -1532,7 +1554,7 @@ theorem soundAt_sumRiemannCellsCarrier {p : Nat} {s : Shape} {lo hi : Int}
     all parametric partial derivatives specified by shape `s`. -/
 theorem soundAt_integral01Carrier {p depth : Nat} {s : Shape}
     {y₀ : DomPoint s} {f : ℝ × DomPoint s → ℝ} {fC : SInterval → Carrier s}
-    (hfC : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I →
+    (hfC : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I → x ∈ Set.Icc (0 : ℝ) 1 →
       SoundAt p s (fC I) y₀ (fun y => f (x, y)))
     (hsmooth : ParamSmoothOn s f (Set.Icc 0 1) y₀) :
     SoundAt p s (integral01Carrier p depth s fC) y₀
@@ -1544,7 +1566,8 @@ theorem soundAt_integral01Carrier {p depth : Nat} {s : Shape}
       (Set.Icc (BinaryGrid.value p 0) (BinaryGrid.value p (BinaryGrid.scale p))) y₀ := by
     simpa [h01.1, h01.2] using hsmooth
   simpa [integral01Carrier, h01.1, h01.2] using
-    soundAt_sumRiemannCellsCarrier hpart hfC hs'
+    soundAt_sumRiemannCellsCarrier hpart
+      (fun I x hx hx01 => hfC I x hx (by simpa [h01.1, h01.2] using hx01)) hs'
 
 private theorem valInterval_add (s : Shape) (a b : Carrier s) :
     Carrier.valInterval s (Carrier.add s a b) =
@@ -1567,7 +1590,7 @@ private theorem valInterval_zero (s : Shape) :
     integrand (even if `f` is nonsmooth in the parameters `y`). -/
 theorem mem_valInterval_integral01Carrier {p depth : Nat} {s : Shape}
     {y₀ : DomPoint s} {f : ℝ × DomPoint s → ℝ} {fC : SInterval → Carrier s}
-    (hfC : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I →
+    (hfC : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I → x ∈ Set.Icc (0 : ℝ) 1 →
       SoundAt p s (fC I) y₀ (fun y => f (x, y)))
     (hcont : ContinuousOn (fun x => f (x, y₀)) (Set.Icc 0 1)) :
     SInterval.mem p (∫ x in (0 : ℝ)..1, f (x, y₀))
@@ -1590,7 +1613,7 @@ theorem mem_valInterval_integral01Carrier {p depth : Nat} {s : Shape}
     simp only [integral01Carrier, sumRiemannCellsCarrier, integral01Uniform, sumRiemannCells]
     rw [hval_sum, valInterval_zero]
   rw [heq]
-  exact mem_integral01Uniform (fun I x hx => Carrier.mem_valInterval (hfC I x hx)) hcont
+  exact mem_integral01Uniform (fun I x hx hx01 => Carrier.mem_valInterval (hfC I x hx hx01)) hcont
 
 end ParametricIntegral
 
