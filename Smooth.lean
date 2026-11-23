@@ -27,6 +27,8 @@ public import Smooth.Dynamics.LyapunovN
 public import Smooth.Dynamics.Flow
 public import Smooth.Lang.Optimize
 public import Smooth.Tactic.SmoothDecide
+public import Smooth.Tactic.Box
+public import Smooth.Tactic.Ode
 public import Smooth.Examples.Showcase
 
 @[expose] public section

@@ -73,6 +73,8 @@ For `integral01`, `quadOrder` controls the Taylor quadrature order. An order of 
 - [`Smooth.Multi.SecondOrder`](Smooth/Multi/SecondOrder.lean) provides certified box integrals (`integrate`), accurate to second order because a cell's linear term integrates to zero. `integral_xyz_tight` encloses `∫xyz` over the unit cube in `[0.11, 0.14]`.
 - [`Smooth.Dynamics.LyapunovN`](Smooth/Dynamics/LyapunovN.lean) checks polynomial Lyapunov certificates in `n` dimensions with no hand factorization. `lorenz_certified` traps and contracts a 3D Lorenz system, and `reversedVanDerPol_certified` certifies an attraction region of the reversed Van der Pol oscillator. The matrix test is strict diagonal dominance, which is sufficient but not necessary.
 - [`Smooth.Dynamics.Flow`](Smooth/Dynamics/Flow.lean) is a validated Taylor integrator for autonomous polynomial ODEs. A passing check proves that a solution exists, stays in a stated box, and ends in a stated box, and `IsSolOn.unique` proves uniqueness. Long runs are split into checkpointed segments with `Reach.trans`. [`LorenzFlow`](Smooth/Examples/LorenzFlow.lean) encloses the classical chaotic Lorenz trajectory at `t = 1/2` to within `0.005` per coordinate. It takes about two minutes, so it is outside the default build. Box enclosures grow quickly on chaotic flows.
+- [`Smooth.Tactic.Box`](Smooth/Tactic/Box.lean) adds `smooth_box`, which proves strict polynomial inequalities from rational variable bounds in the context.
+- [`Smooth.Tactic.Ode`](Smooth/Tactic/Ode.lean) adds `smooth_ode`, which proves that a polynomial initial value problem has a solution with stated endpoint bounds.
 
 ## Source guide
 
