@@ -68,6 +68,9 @@ For `integral01`, `quadOrder` controls the Taylor quadrature order. An order of 
 
 - [`Smooth.Probability.OpenSets`](Smooth/Probability/OpenSets.lean) defines valuations on open sets and one-sided, kernel-checked bounds on the probability of a smooth Boolean event. It never decides the event's boundary.
 - [`Smooth.Lang.Optimize`](Smooth/Lang/Optimize.lean) is a semantics-preserving term optimizer. Use `checkBestBound`, which accepts either the original or the optimized term, because a rewrite can widen an enclosure. Its kernel-heavy flagship is outside the default build; check it with `lake build Smooth.Examples.OptimizerFlagship`.
+- [`Smooth.Dynamics.Lyapunov`](Smooth/Dynamics/Lyapunov.lean) proves that a Lyapunov function traps and contracts ODE solutions, with a kernel-checked polynomial positivity test on a square. Its flagship, `reversedVanDerPol_certified`, certifies an attraction region of the reversed Van der Pol oscillator. The factorization of `V̇` in this example is written by hand.
+- [`Smooth.Multi.Box`](Smooth/Multi/Box.lean) is an adaptive `n`-dimensional box engine for polynomial expressions. It provides certified `∀` checks (`posBox`) and integral enclosures (`integrate`), using first-order slope bounds on each cell. Integral enclosures converge slowly.
+- [`Smooth.Dynamics.LyapunovN`](Smooth/Dynamics/LyapunovN.lean) checks polynomial Lyapunov certificates in `n` dimensions with no hand factorization. `lorenz_certified` traps and contracts a 3D Lorenz system. The matrix test is strict diagonal dominance, which is sufficient but not necessary.
 
 ## Source guide
 

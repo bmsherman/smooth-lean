@@ -20,6 +20,9 @@ public import Smooth.Tactic.Reify
 public import Smooth.Tactic.Reflect
 public import Smooth.Lang.Typed
 public import Smooth.Probability.OpenSets
+public import Smooth.Multi.Box
+public import Smooth.Dynamics.Lyapunov
+public import Smooth.Dynamics.LyapunovN
 public import Smooth.Lang.Optimize
 public import Smooth.Tactic.SmoothDecide
 public import Smooth.Examples.Showcase
