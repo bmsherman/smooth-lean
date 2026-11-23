@@ -22,6 +22,7 @@ public import Smooth.Lang.Typed
 public import Smooth.Probability.OpenSets
 public import Smooth.Multi.Box
 public import Smooth.Multi.SecondOrder
+public import Smooth.Multi.Elementary
 public import Smooth.Dynamics.Lyapunov
 public import Smooth.Dynamics.LyapunovN
 public import Smooth.Dynamics.Flow
@@ -30,6 +31,7 @@ public import Smooth.Lang.Optimize
 public import Smooth.Tactic.SmoothDecide
 public import Smooth.Tactic.Box
 public import Smooth.Tactic.Ode
+public import Smooth.Dynamics.Elementary
 public import Smooth.Examples.Showcase
 
 @[expose] public section

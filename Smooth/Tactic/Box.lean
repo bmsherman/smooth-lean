@@ -1,6 +1,7 @@
 module
 
 public import Smooth.Dynamics.Flow
+public import Smooth.Multi.Elementary
 public import Mathlib.Tactic.FinCases
 public import Mathlib.Tactic.Linarith
 public import Mathlib.Tactic.NormNum
@@ -12,7 +13,8 @@ public meta import Lean
 /-!
 # Surface Tactic for Box Inequalities (`Smooth.Tactic.Box`)
 
-`smooth_box` proves a strict polynomial inequality over real variables with rational bounds:
+`smooth_box` proves a strict inequality over real variables with rational bounds. It handles
+polynomials, division, `sin`, `cos`, and `exp`:
 
 ```
 example (x y : ℝ) (hx : x ∈ Set.Icc (-1) 1) (hy : |y| ≤ 1) : x * y < 2 + x ^ 2 := by
@@ -94,6 +96,8 @@ where
 def ratSyntax (q : Rat) : MetaM Term := do
   let num := Syntax.mkNumLit (toString q.num.natAbs)
   let den := Syntax.mkNumLit (toString q.den)
+  if q.den == 1 then
+    return ← if q.num < 0 then `((-($num : ℚ) : ℚ)) else `((($num : ℚ) : ℚ))
   if q.num < 0 then `((-($num : ℚ) / ($den : ℚ) : ℚ)) else `((($num : ℚ) / ($den : ℚ) : ℚ))
 
 /-- Reifies a real polynomial. `atom` assigns a coordinate to each non-arithmetic leaf. -/
@@ -157,6 +161,62 @@ def reify (e : Expr) : StateT (Array Expr) MetaM Term :=
         modify (·.push e)
         return some vars.size) e
 
+/-- Reifies an elementary expression, keeping its syntactic shape. -/
+partial def reifyF (e : Expr) : StateT (Array Expr) MetaM Term := do
+  if let some q ← constQ? e then
+    let qs ← ratSyntax q
+    return ← `(Smooth.Multi.FExpr.const $qs)
+  let e := e.consumeMData
+  match e.getAppFnArgs with
+  | (``HAdd.hAdd, #[_, _, _, _, a, b]) =>
+      let a' ← reifyF a
+      let b' ← reifyF b
+      `(Smooth.Multi.FExpr.add $a' $b')
+  | (``HSub.hSub, #[_, _, _, _, a, b]) =>
+      let a' ← reifyF a
+      let b' ← reifyF b
+      `(Smooth.Multi.FExpr.sub $a' $b')
+  | (``HMul.hMul, #[_, _, _, _, a, b]) =>
+      let a' ← reifyF a
+      let b' ← reifyF b
+      `(Smooth.Multi.FExpr.mul $a' $b')
+  | (``HDiv.hDiv, #[_, _, _, _, a, b]) =>
+      let a' ← reifyF a
+      let b' ← reifyF b
+      `(Smooth.Multi.FExpr.div $a' $b')
+  | (``Neg.neg, #[_, _, a]) =>
+      let a' ← reifyF a
+      `(Smooth.Multi.FExpr.neg $a')
+  | (``HPow.hPow, #[_, _, _, _, a, k]) =>
+      let k' ← whnf k
+      let some m := (match k' with | .lit (.natVal v) => some v | _ => k'.nat?)
+        | throwError "smooth_box: exponent must be a numeral"
+      let a' ← reifyF a
+      let mLit := Syntax.mkNumLit (toString m)
+      `(Smooth.Multi.FExpr.pow $a' $mLit)
+  | (``Real.sin, #[a]) =>
+      let a' ← reifyF a
+      `(Smooth.Multi.FExpr.sin $a')
+  | (``Real.cos, #[a]) =>
+      let a' ← reifyF a
+      `(Smooth.Multi.FExpr.cos $a')
+  | (``Real.exp, #[a]) =>
+      let a' ← reifyF a
+      `(Smooth.Multi.FExpr.exp $a')
+  | _ =>
+      unless e.isFVar do throwError "smooth_box: unsupported term{indentExpr e}"
+      let vars ← get
+      let i ← match vars.findIdx? (· == e) with
+        | some i => pure i
+        | none =>
+            modify (·.push e)
+            pure vars.size
+      let lit := Syntax.mkNumLit (toString i)
+      `(Smooth.Multi.FExpr.var $lit)
+
+/-- Evaluates a closed Boolean check with compiled code. -/
+def evalBool (e : Expr) : MetaM Bool := unsafe evalExpr Bool (mkConst ``Bool) e
+
 /-- Tightest rational bounds on `x` among the hypotheses. -/
 def findBounds (x : Expr) : MetaM (Option Rat × Option Rat) := do
   let mut lo : Option Rat := none
@@ -189,6 +249,56 @@ def goalSides (g : Expr) : MetaM (Expr × Expr × Bool) := do
 /-- A vector literal `![a, b, c]`. -/
 def vecSyntax (xs : Array Term) : MetaM Term := `(![$xs,*])
 
+/-- Bound vectors for a list of variables. -/
+def boundVectors (vars : Array Expr) : TacticM (Term × Term × Term) := do
+  let mut los : Array Term := #[]
+  let mut his : Array Term := #[]
+  let mut xs : Array Term := #[]
+  for x in vars do
+    let (lo?, hi?) ← findBounds x
+    let some lo := lo? | throwError "smooth_box: no rational lower bound for {x}"
+    let some hi := hi? | throwError "smooth_box: no rational upper bound for {x}"
+    los := los.push (← ratSyntax lo)
+    his := his.push (← ratSyntax hi)
+    xs := xs.push (← Term.exprToSyntax x)
+  return (← vecSyntax los, ← vecSyntax his, ← vecSyntax xs)
+
+/-- Proves an elementary inequality, trying increasing precision and splitting budgets. -/
+def runBoxF (small large : Expr) : TacticM Unit := withMainContext do
+  let (eSyn, vars) ← (do
+    let a ← reifyF large
+    let b ← reifyF small
+    `(Smooth.Multi.FExpr.sub $a $b) : StateT (Array Expr) MetaM Term).run #[]
+  if vars.isEmpty then throwError "smooth_box: the goal has no variables"
+  let nLit := Syntax.mkNumLit (toString vars.size)
+  let (loV, hiV, xV) ← boundVectors vars
+  for (prec, terms) in [(24, 8), (40, 14), (64, 20)] do
+    for fuel in [0, 4, 8, 12, 16] do
+      let pLit := Syntax.mkNumLit (toString prec)
+      let tLit := Syntax.mkNumLit (toString terms)
+      let fLit := Syntax.mkNumLit (toString fuel)
+      let check ← `(Smooth.Multi.posFIcc ($eSyn : Smooth.Multi.FExpr $nLit) $pLit $tLit $fLit
+        $loV $hiV)
+      let checkE ← Term.withSynthesize <| Term.elabTermEnsuringType check (mkConst ``Bool)
+      let checkE ← instantiateMVars checkE
+      let passes ← try evalBool checkE catch _ => pure true
+      unless passes do continue
+      let saved ← saveState
+      try
+        let attempt ← `(tactic| (
+          have hsmoothcheck : $check = true := by decide +kernel
+          have hsmoothpos := Smooth.Multi.posFIcc_sound hsmoothcheck (x := $xV) (by
+            intro i
+            fin_cases i <;> refine ⟨?_, ?_⟩ <;> simp <;> linarith)
+          simp only [Smooth.Multi.FExpr.denote, Fin.isValue, Matrix.cons_val] at hsmoothpos
+          push_cast at hsmoothpos
+          linarith))
+        Term.withoutErrToSorry <| withoutRecover <| evalTactic attempt
+        return
+      catch _ =>
+        saved.restore
+  throwError "smooth_box: no certificate found up to 64-bit precision and 16 splits per path"
+
 /-- Proves the goal, trying increasing splitting budgets. -/
 def runBox : TacticM Unit := withMainContext do
   evalTactic (← `(tactic| intros))
@@ -197,10 +307,14 @@ def runBox : TacticM Unit := withMainContext do
   withMainContext do
     let goal ← getMainTarget
     let (small, large, _) ← goalSides goal
-    let (eSyn, vars) ← (do
-      let a ← reify large
-      let b ← reify small
-      `(Smooth.Multi.MExpr.sub $a $b) : StateT (Array Expr) MetaM Term).run #[]
+    let polyResult ← try
+        some <$> ((do
+          let a ← reify large
+          let b ← reify small
+          `(Smooth.Multi.MExpr.sub $a $b) : StateT (Array Expr) MetaM Term).run #[])
+      catch _ => pure none
+    let some (eSyn, vars) := polyResult
+      | runBoxF small large
     if vars.isEmpty then
       throwError "smooth_box: the goal has no variables"
     let mut los : Array Term := #[]
@@ -244,7 +358,7 @@ def runBox : TacticM Unit := withMainContext do
 
 end
 
-/-- Proves a strict polynomial inequality over variables with rational bounds in the context. A
+/-- Proves a strict elementary inequality over variables with rational bounds in the context. A
 non-strict goal is proved by establishing the strict inequality. -/
 elab "smooth_box" : tactic => runBox
 
@@ -261,6 +375,16 @@ example : ∀ x y z : ℝ, -1 ≤ x → x ≤ 1 → -1 ≤ y → y ≤ 1 → |z|
 
 example (a b : ℝ) (ha : 0 ≤ a) (ha' : a ≤ 2) (hb : 1 / 2 ≤ b) (hb' : b ≤ 3 / 2) :
     a * b - a ^ 2 / 4 ≤ 4 := by
+  smooth_box
+
+example (x y : ℝ) (hx : |x| ≤ 1) (hy : y ∈ Set.Icc 0 1) :
+    Real.sin x * y < 1 + Real.exp (x - 2) := by
+  smooth_box
+
+example (x : ℝ) (hx : 0 ≤ x) (hx' : x ≤ 2) : x / (1 + x ^ 2) < 3 / 5 := by
+  smooth_box
+
+example (t : ℝ) (ht : |t| ≤ 1) : Real.cos t + t ^ 2 / 4 > 1 / 2 := by
   smooth_box
 
 end Examples

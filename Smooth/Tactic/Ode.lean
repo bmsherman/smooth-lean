@@ -84,9 +84,6 @@ partial def conjuncts (e : Expr) : Array Expr :=
   | (``And, #[a, b]) => conjuncts a ++ conjuncts b
   | _ => #[e]
 
-/-- Evaluates a closed Boolean check with compiled code. -/
-def evalBool (e : Expr) : MetaM Bool := unsafe evalExpr Bool (mkConst ``Bool) e
-
 /-- The parsed initial value problem. -/
 structure Problem where
   dim : Nat
@@ -177,7 +174,9 @@ def runOde : TacticM Unit := withMainContext do
         (Smooth.Dynamics.Flow.startSt $startV) (fun _ => -$bSyn) (fun _ => $bSyn) $loV $hiV)
       let checkE ← Term.withSynthesize <| Term.elabTermEnsuringType check (mkConst ``Bool)
       let checkE ← instantiateMVars checkE
-      unless ← evalBool checkE do continue
+      let passes ← try evalBool checkE catch _ => pure true
+      unless passes do continue
+      let saved ← saveState
       let attempt ← `(tactic| (
         have hsmoothcheck : $check = true := by decide +kernel
         obtain ⟨y, hy0, hy, hE⟩ := Smooth.Dynamics.Flow.ode_explicit hsmoothcheck
@@ -198,8 +197,11 @@ def runOde : TacticM Unit := withMainContext do
           norm_num at hE
           casesm* _ ∧ _
           and_intros <;> linarith))
-      Term.withoutErrToSorry <| withoutRecover <| evalTactic attempt
-      return
+      try
+        Term.withoutErrToSorry <| withoutRecover <| evalTactic attempt
+        return
+      catch _ =>
+        saved.restore
   throwError "smooth_ode: no run up to 128 steps and Taylor order 8 proves these bounds"
 
 end
