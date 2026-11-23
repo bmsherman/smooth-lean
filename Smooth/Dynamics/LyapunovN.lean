@@ -617,8 +617,50 @@ def vdpF : Fin 2 → MExpr 2 := ![
   .sub (.const 0) (.var 1),
   .add (.var 0) (.mul (.sub (.mul (.var 0) (.var 0)) (.const 1)) (.var 1))]
 
-/-- The automatic checker reproduces the hand-factored certificate in `Lyapunov`. -/
 theorem vdp_check : lyapunovCheck vdpV vdpF (1 / 40) (1 / 4) ![14 / 25, 14 / 25] 8 = true := by
   decide +kernel
+
+/-- Every solution of the reversed Van der Pol oscillator that starts in
+`3/2 x² - x y + y² ≤ 1/4` stays in `|x|, |y| ≤ 14/25`, and that energy decays at rate at least
+`1/40`. -/
+theorem reversedVanDerPol_certified {z : ℝ → Fin 2 → ℝ} {T : ℝ}
+    (hc : ∀ i, ContinuousOn (fun t => z t i) (Icc 0 T))
+    (hx : ∀ t ∈ Ioo 0 T, HasDerivAt (fun s => z s 0) (-z t 1) t)
+    (hy : ∀ t ∈ Ioo 0 T,
+      HasDerivAt (fun s => z s 1) (z t 0 + (z t 0 * z t 0 - 1) * z t 1) t)
+    (h0 : 3 / 2 * (z 0 0 * z 0 0) - z 0 0 * z 0 1 + z 0 1 * z 0 1 ≤ 1 / 4) :
+    ∀ t ∈ Icc 0 T, |z t 0| ≤ 14 / 25 ∧ |z t 1| ≤ 14 / 25 ∧
+      3 / 2 * (z t 0 * z t 0) - z t 0 * z t 1 + z t 1 * z t 1 ≤
+        (3 / 2 * (z 0 0 * z 0 0) - z 0 0 * z 0 1 + z 0 1 * z 0 1) *
+          Real.exp (-(1 / 40 * t)) := by
+  have hV : ∀ p : Fin 2 → ℝ,
+      vdpV.denote p = 3 / 2 * (p 0 * p 0) - p 0 * p 1 + p 1 * p 1 := by
+    intro p
+    simp [vdpV, MExpr.denote]
+  have hd : ∀ t ∈ Ioo 0 T, ∀ i, HasDerivAt (fun s => z s i) ((vdpF i).denote (z t)) t := by
+    intro t ht i
+    fin_cases i
+    · simpa [vdpF, MExpr.denote] using hx t ht
+    · simpa [vdpF, MExpr.denote] using hy t ht
+  have hbox0 : InBox (fun _ => 0) ![14 / 25, 14 / 25] (z 0) := by
+    intro i
+    fin_cases i
+    · have : z 0 0 ^ 2 ≤ (14 / 25 : ℝ) ^ 2 := by nlinarith [sq_nonneg (z 0 1 - z 0 0 / 2)]
+      simpa using abs_le_of_sq_le_sq this (by norm_num)
+    · have : z 0 1 ^ 2 ≤ (14 / 25 : ℝ) ^ 2 := by nlinarith [sq_nonneg (z 0 0 - z 0 1 / 3)]
+      simpa using abs_le_of_sq_le_sq this (by norm_num)
+  have hlevel : vdpV.denote (z 0) ≤ ((1 / 4 : ℚ) : ℝ) := by
+    rw [hV]
+    norm_num
+    norm_num at h0
+    linarith
+  intro t ht
+  obtain ⟨hb, hdec⟩ := lyapunov_certified vdp_check hc hd hbox0 hlevel t ht
+  have h₀ := hb 0
+  have h₁ := hb 1
+  simp at h₀ h₁
+  refine ⟨by simpa using h₀, by simpa using h₁, ?_⟩
+  rw [hV, hV] at hdec
+  simpa using hdec
 
 end Smooth.Dynamics.LyapunovN

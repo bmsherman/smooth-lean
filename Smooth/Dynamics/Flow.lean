@@ -1,6 +1,7 @@
 module
 
 public import Smooth.Dynamics.LyapunovN
+public import Smooth.Multi.SecondOrder
 public import Mathlib.Analysis.ODE.ExistUnique
 public import Mathlib.Analysis.Calculus.ContDiff.RCLike
 public import Mathlib.Analysis.Calculus.Deriv.MeanValue
@@ -416,8 +417,8 @@ def step (σ : Scheme n) (lo hi : Fin n → ℚ) (S : St) : Option St :=
   let M := maxAbs σ.f c r'
   if 0 ≤ a ∧ 0 ≤ M ∧ σ.h * M ≤ a ∧ inBounds lo hi c r' = true then
     some (List.ofFn fun i : Fin n => roundBall σ.prec
-      ((σ.P i).evalQ c,
-        (σ.P i).smearSum c r +
+      ((σ.P i).center c r |>.1,
+        ((σ.P i).center c r).2 +
           σ.h ^ σ.order / (σ.order ! : ℚ) * ((σ.R i).range c r').absUB))
   else none
 
@@ -458,20 +459,20 @@ theorem step_sound {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi 
   have ht := taylor_bound hz hzY p (.var i)
     ((((lieN f p (.var i)).range c fun i => r i + a).absUB : ℚ) : ℝ)
     (fun x hx => Ball.abs_le_absUB ((lieN f p (.var i)).range_sound hx)) h hmem
-  have hP := (taylorExpr f h p (.var i)).normalize.abs_sub_center_le hx₀
-  rw [MExpr.denote_normalize, denote_taylorExpr] at hP
+  have hP := (taylorExpr f h p (.var i)).normalize.center_sound hx₀
+  rw [Ball.Mem, MExpr.denote_normalize, denote_taylorExpr] at hP
   rw [hz0] at ht
   have hmemb : Ball.Mem
-      (((taylorExpr f h p (.var i)).normalize).evalQ c,
-        ((taylorExpr f h p (.var i)).normalize).smearSum c r +
+      (((taylorExpr f h p (.var i)).normalize.center c r).1,
+        ((taylorExpr f h p (.var i)).normalize.center c r).2 +
           h ^ p / (p ! : ℚ) * ((lieN f p (.var i)).range c fun i => r i + a).absUB)
       (z h i) := by
     simp only [Ball.Mem]
     push_cast
-    have e : z h i - (((taylorExpr f h p (.var i)).normalize.evalQ c : ℚ) : ℝ) =
+    have e : z h i - (((taylorExpr f h p (.var i)).normalize.center c r).1 : ℝ) =
         (z h i - taylorVal f h p (.var i) x₀) +
           (taylorVal f h p (.var i) x₀ -
-            (((taylorExpr f h p (.var i)).normalize.evalQ c : ℚ) : ℝ)) := by ring
+            (((taylorExpr f h p (.var i)).normalize.center c r).1 : ℝ)) := by ring
     rw [e]
     refine (abs_add_le _ _).trans ?_
     have ht' : |z h i - taylorVal f h p (.var i) x₀| ≤
@@ -484,8 +485,8 @@ theorem step_sound {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi 
     linarith
   have hr := mem_roundBall prec hmemb
   have : (S'.getD i (0, 0)) = roundBall prec
-      (((taylorExpr f h p (.var i)).normalize).evalQ c,
-        ((taylorExpr f h p (.var i)).normalize).smearSum c r +
+      (((taylorExpr f h p (.var i)).normalize.center c r).1,
+        ((taylorExpr f h p (.var i)).normalize.center c r).2 +
           h ^ p / (p ! : ℚ) * ((lieN f p (.var i)).range c fun i => r i + a).absUB) := by
     rw [← hS]
     exact getD_ofFn _ i
@@ -569,15 +570,97 @@ theorem ode_certified {f : Fin n → MExpr n} {h : ℚ} {p prec fuel N : ℕ} {S
       obtain ⟨y, hy0, hy, hyB, hyE⟩ := run_sound hh N hr hx₀
       exact ⟨y, hy0, hy, hyB, within_of_inBounds hm hyE⟩
 
+/-! ### Checkpointed reachability
+
+The kernel's cost per step grows along a long run. `Reach` lets a trajectory be split into short
+segments, each checked by its own `decide`, that compose by `Reach.trans`. -/
+
+/-- Every start in `A` has a solution on `[0, T]` that stays in `[lo, hi]` and ends in `B`. -/
+def Reach (f : Fin n → MExpr n) (T : ℝ) (lo hi : Fin n → ℚ)
+    (A B : (Fin n → ℝ) → Prop) : Prop :=
+  ∀ x₀, A x₀ → ∃ y : ℝ → Fin n → ℝ, y 0 = x₀ ∧ IsSolOn (field f) y 0 T ∧
+    (∀ t ∈ Icc (0 : ℝ) T, Within lo hi (y t)) ∧ B (y T)
+
+/-- Membership in a state's box. -/
+def InSt (S : St) (x : Fin n → ℝ) : Prop := InBox (cOf S) (rOf S) x
+
+/-- Reachability composes. -/
+theorem Reach.trans {f : Fin n → MExpr n} {T₁ T₂ : ℝ} {lo hi : Fin n → ℚ}
+    {A B C : (Fin n → ℝ) → Prop} (hT₁ : 0 ≤ T₁) (hT₂ : 0 ≤ T₂)
+    (h₁ : Reach f T₁ lo hi A B) (h₂ : Reach f T₂ lo hi B C) :
+    Reach f (T₁ + T₂) lo hi A C := by
+  intro x₀ hx₀
+  obtain ⟨z, hz0, hz, hzB, hzE⟩ := h₁ x₀ hx₀
+  obtain ⟨y, hy0, hy, hyB, hyE⟩ := h₂ _ hzE
+  have hglue := IsSolOn.glue (a := 0) (m := T₁) (b := T₁ + T₂) hT₁ (by linarith) hz
+    (hy.shift T₁) (by simp [hy0])
+  refine ⟨_, by simp [hT₁, hz0], hglue, ?_, ?_⟩
+  · intro t ht
+    by_cases htm : t ≤ T₁
+    · simpa [htm] using hzB t ⟨ht.1, htm⟩
+    · have hgt := not_le.mp htm
+      simpa [htm] using hyB (t - T₁) ⟨by linarith, by linarith [ht.2]⟩
+  · rcases eq_or_lt_of_le hT₂ with h0 | hpos
+    · subst h0
+      simpa [hy0] using (by simpa using hyE : C (y 0))
+    · have hnot : ¬ T₁ + T₂ ≤ T₁ := by linarith
+      simpa [hnot] using hyE
+
+/-- Checks that the box of `A` lies inside the box of `B`, coordinate by coordinate. -/
+def stSubset (A B : St) : Bool :=
+  (List.finRange n).all fun i =>
+    decide (|cOf (n := n) A i - cOf B i| + rOf (n := n) A i ≤ rOf (n := n) B i)
+
+theorem inSt_of_stSubset {A B : St} (h : stSubset (n := n) A B = true) {x : Fin n → ℝ}
+    (hx : InSt A x) : InSt B x := by
+  intro i
+  have hi := List.all_eq_true.mp h i (List.mem_finRange i)
+  have hq : |cOf (n := n) A i - cOf B i| + rOf (n := n) A i ≤ rOf (n := n) B i := by
+    simpa using hi
+  have hq' : |(cOf (n := n) A i : ℝ) - cOf B i| + (rOf (n := n) A i : ℝ) ≤ rOf (n := n) B i := by
+    exact_mod_cast hq
+  have e : x i - (cOf (n := n) B i : ℝ) = (x i - cOf A i) + ((cOf (n := n) A i : ℝ) - cOf B i) := by
+    ring
+  rw [e]
+  exact (abs_add_le _ _).trans (by linarith [hx i])
+
+/-- Checks `N + 1` steps from checkpoint `S` to checkpoint `T`. -/
+def segCheck (f : Fin n → MExpr n) (h : ℚ) (p prec fuel N : ℕ) (lo hi : Fin n → ℚ)
+    (S T : St) : Bool :=
+  decide (0 ≤ h) &&
+    match run (Scheme.ofField f h p prec fuel) lo hi N S with
+    | some S' => stSubset (n := n) S' T
+    | none => false
+
+theorem reach_of_segCheck {f : Fin n → MExpr n} {h : ℚ} {p prec fuel N : ℕ}
+    {lo hi : Fin n → ℚ} {S T : St} (hc : segCheck f h p prec fuel N lo hi S T = true) :
+    Reach f (((N + 1 : ℕ) : ℝ) * h) lo hi (InSt S) (InSt T) := by
+  simp only [segCheck, Bool.and_eq_true, decide_eq_true_eq] at hc
+  obtain ⟨hh, hm⟩ := hc
+  intro x₀ hx₀
+  cases hr : run (Scheme.ofField f h p prec fuel) lo hi N S with
+  | none => simp [hr] at hm
+  | some S' =>
+      simp only [hr] at hm
+      obtain ⟨y, hy0, hy, hyB, hyE⟩ := run_sound hh N hr hx₀
+      exact ⟨y, hy0, hy, hyB, inSt_of_stSubset hm hyE⟩
+
 /-! ### Example -/
 
 /-- The harmonic oscillator `x' = y`, `y' = -x`. -/
 def oscillator : Fin 2 → MExpr 2 := ![.var 1, .sub (.const 0) (.var 0)]
 
-/-- From `(1, 0)`, the solution exists on `[0, 1]` and ends within `10⁻⁴` of `(cos 1, -sin 1)`. -/
+theorem field_oscillator (x : Fin 2 → ℝ) : field oscillator x = ![x 1, -x 0] := by
+  ext i
+  fin_cases i <;> simp [field, oscillator, MExpr.denote]
+
+/-- From `(1, 0)`, the solution of `x' = y`, `y' = -x` exists on `[0, 1]` and ends within `10⁻⁴`
+of `(cos 1, -sin 1)`. -/
 theorem oscillator_certified :
-    ∃ y : ℝ → Fin 2 → ℝ, y 0 = ![1, 0] ∧ IsSolOn (field oscillator) y 0 1 ∧
-      Within ![5402 / 10000, -8416 / 10000] ![5404 / 10000, -8414 / 10000] (y 1) := by
+    ∃ y : ℝ → Fin 2 → ℝ, y 0 = ![1, 0] ∧
+      (∀ t ∈ Icc (0 : ℝ) 1, HasDerivWithinAt y ![y t 1, -y t 0] (Icc 0 1) t) ∧
+      (5402 / 10000 ≤ y 1 0 ∧ y 1 0 ≤ 5404 / 10000) ∧
+      (-8416 / 10000 ≤ y 1 1 ∧ y 1 1 ≤ -8414 / 10000) := by
   have hc : odeCheck oscillator (1 / 32) 4 40 24 31 [(1, 0), (0, 0)]
       (fun _ => -2) (fun _ => 2)
       ![5402 / 10000, -8416 / 10000] ![5404 / 10000, -8414 / 10000] = true := by
@@ -588,6 +671,13 @@ theorem oscillator_certified :
   obtain ⟨y, hy0, hy, _, hE⟩ := ode_certified hc hx
   have ht : (((31 + 1 : ℕ) : ℝ) * ((1 / 32 : ℚ) : ℝ)) = 1 := by norm_num
   rw [ht] at hy hE
-  exact ⟨y, hy0, hy, hE⟩
+  refine ⟨y, hy0, fun t ht' => ?_, ?_, ?_⟩
+  · simpa only [field_oscillator] using hy t ht'
+  · have := hE 0
+    norm_num at this ⊢
+    exact this
+  · have := hE 1
+    norm_num at this ⊢
+    exact this
 
 end Smooth.Dynamics.Flow

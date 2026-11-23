@@ -19,7 +19,8 @@ expressions over boxes in `ℝⁿ`.
   tighten at first order and soundness needs no calculus.
 - `refine`, `refine_sound`: generic adaptive splitting of any cell test.
 - `posBox`, `posBox_sound`: certified `∀ x ∈ box, 0 < e x`.
-- `integrate`, `integrate_sound`: certified enclosure of a box integral.
+- `integral_cell_split`: additivity of a box integral under bisection, used by
+  `Smooth.Multi.SecondOrder`.
 -/
 
 namespace Smooth.Multi
@@ -344,7 +345,7 @@ theorem posBox_sound {e : MExpr n} {fuel : ℕ} {c r : Fin n → ℚ}
   have hq' : (0 : ℝ) < ((e.lowerB c r : ℚ) : ℝ) := by exact_mod_cast hq
   exact hq'.trans_le (e.lowerB_le hx)
 
-/-! ### Integration -/
+/-! ### Integration over cells -/
 
 /-- Volume of a cell. -/
 def cellVol (r : Fin n → ℚ) : ℚ := (List.ofFn fun i => 2 * r i).prod
@@ -365,22 +366,6 @@ theorem measure_cell {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i) :
 theorem integrableOn_cell (e : MExpr n) (c r : Fin n → ℚ) :
     IntegrableOn e.denote (cell c r) volume :=
   e.continuous_denote.continuousOn.integrableOn_compact isCompact_Icc
-
-theorem cell_bounds (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i) :
-    ((cellVol r * e.lowerB c r : ℚ) : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
-      ∫ x in cell c r, e.denote x ≤ ((cellVol r * e.upperB c r : ℚ) : ℝ) := by
-  have hfin : volume (cell c r) ≠ ⊤ := isCompact_Icc.measure_lt_top.ne
-  have hconst : ∀ a : ℝ, IntegrableOn (fun _ => a) (cell c r) volume :=
-    fun a => integrableOn_const hfin
-  constructor
-  · have h := setIntegral_mono_on (hconst ((e.lowerB c r : ℚ) : ℝ)) (integrableOn_cell e c r)
-      measurableSet_Icc fun x hx => e.lowerB_le (mem_cell.mp hx)
-    rw [setIntegral_const, measure_cell hr, smul_eq_mul] at h
-    simpa using h
-  · have h := setIntegral_mono_on (integrableOn_cell e c r) (hconst ((e.upperB c r : ℚ) : ℝ))
-      measurableSet_Icc fun x hx => e.le_upperB (mem_cell.mp hx)
-    rw [setIntegral_const, measure_cell hr, smul_eq_mul] at h
-    simpa using h
 
 theorem halfRadius_nonneg {r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i) (i j : Fin n) :
     0 ≤ halfRadius r i j := by
@@ -438,41 +423,7 @@ theorem integral_cell_split (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 �
   exact setIntegral_union₀ (measure_halves_inter i)
     measurableSet_Icc.nullMeasurableSet (integrableOn_cell e _ _) (integrableOn_cell e _ _)
 
-/-- Certified enclosure of `∫ x in cell c r, e x`. A cell stops splitting once the width of its
-pointwise enclosure is at most `tol`. -/
-def integrate (e : MExpr n) (tol : ℚ) : ℕ → (Fin n → ℚ) → (Fin n → ℚ) → ℚ × ℚ
-  | 0, c, r => (cellVol r * e.lowerB c r, cellVol r * e.upperB c r)
-  | k + 1, c, r =>
-      if e.upperB c r - e.lowerB c r ≤ tol then
-        (cellVol r * e.lowerB c r, cellVol r * e.upperB c r)
-      else
-        match e.bestAxis c r with
-        | none => (cellVol r * e.lowerB c r, cellVol r * e.upperB c r)
-        | some i =>
-            let L := integrate e tol k (leftCenter c r i) (halfRadius r i)
-            let R := integrate e tol k (rightCenter c r i) (halfRadius r i)
-            (L.1 + R.1, L.2 + R.2)
-
-theorem integrate_sound (e : MExpr n) (tol : ℚ) (k : ℕ) {c r : Fin n → ℚ}
-    (hr : ∀ i, 0 ≤ r i) :
-    (((integrate e tol k c r).1 : ℚ) : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
-      ∫ x in cell c r, e.denote x ≤ (((integrate e tol k c r).2 : ℚ) : ℝ) := by
-  induction k generalizing c r with
-  | zero => simpa [integrate] using cell_bounds e hr
-  | succ k ih =>
-      rw [integrate]
-      split_ifs with htol
-      · simpa using cell_bounds e hr
-      · cases hax : e.bestAxis c r with
-        | none => simpa using cell_bounds e hr
-        | some i =>
-            have hL := ih (c := leftCenter c r i) (halfRadius_nonneg hr i)
-            have hR := ih (c := rightCenter c r i) (halfRadius_nonneg hr i)
-            rw [integral_cell_split e hr i]
-            simp only [Rat.cast_add]
-            exact ⟨add_le_add hL.1 hR.1, add_le_add hL.2 hR.2⟩
-
-/-! ### Examples -/
+/-! ### Example -/
 
 /-- `∀ x ∈ [-1, 1]³, x² + y² + z² - x y - y z + 1/2 > 0`. -/
 example (x : Fin 3 → ℝ) (hx : ∀ i, |x i| ≤ 1) :
@@ -484,30 +435,5 @@ example (x : Fin 3 → ℝ) (hx : ∀ i, |x i| ≤ 1) :
   have hc : posBox e 16 (fun _ => 0) (fun _ => 1) = true := by decide +kernel
   have h := posBox_sound hc (x := x) (fun i => by simpa using hx i)
   simpa [e, MExpr.denote] using h
-
-/-- `∫_{[0, 1]³} x y z = 1/8`. The enclosure is first-order, so it stays coarse. -/
-theorem integral_xyz_mem :
-    (1 / 100 : ℝ) ≤ ∫ x in cell (fun _ : Fin 3 => (1 / 2 : ℚ)) (fun _ => 1 / 2),
-        x 0 * x 1 * x 2 ∧
-      ∫ x in cell (fun _ : Fin 3 => (1 / 2 : ℚ)) (fun _ => 1 / 2), x 0 * x 1 * x 2 ≤
-        (1 / 4 : ℝ) := by
-  let e : MExpr 3 := .mul (.mul (.var 0) (.var 1)) (.var 2)
-  have hc : decide ((1 / 100 : ℚ) ≤ (integrate e (1 / 4) 8 (fun _ => 1 / 2) (fun _ => 1 / 2)).1) &&
-      decide ((integrate e (1 / 4) 8 (fun _ => 1 / 2) (fun _ => 1 / 2)).2 ≤ (1 / 4 : ℚ)) = true := by
-    decide +kernel
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-  have h := integrate_sound e (1 / 4) 8 (c := fun _ => 1 / 2) (r := fun _ => 1 / 2)
-    (fun _ => by norm_num)
-  have hlo : (1 / 100 : ℝ) ≤
-      (((integrate e (1 / 4) 8 (fun _ => 1 / 2) (fun _ => 1 / 2)).1 : ℚ) : ℝ) := by
-    have h' := (Rat.cast_le (K := ℝ)).mpr hc.1
-    have e : (((1 / 100 : ℚ)) : ℝ) = 1 / 100 := by norm_num
-    rwa [e] at h'
-  have hhi : (((integrate e (1 / 4) 8 (fun _ => 1 / 2) (fun _ => 1 / 2)).2 : ℚ) : ℝ) ≤
-      (1 / 4 : ℝ) := by
-    have h' := (Rat.cast_le (K := ℝ)).mpr hc.2
-    have e : (((1 / 4 : ℚ)) : ℝ) = 1 / 4 := by norm_num
-    rwa [e] at h'
-  exact ⟨hlo.trans h.1, h.2.trans hhi⟩
 
 end Smooth.Multi

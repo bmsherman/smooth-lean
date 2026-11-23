@@ -18,7 +18,7 @@ The linear term integrates to zero over a cell symmetric about `c`, so
 - `MExpr.second`: one pass computing the natural enclosure and the remainder bound `R`.
 - `MExpr.second_sound`: the decomposition above.
 - `integral_linear_cell`: the linear term vanishes.
-- `integrate2`, `integrate2_sound`: certified adaptive enclosure of a box integral.
+- `integrate`, `integrate_sound`: certified adaptive enclosure of a box integral.
 -/
 
 namespace Smooth.Multi
@@ -144,6 +144,103 @@ theorem second_sound (e : MExpr n) {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx
       · rw [abs_mul]
         exact mul_le_mul hda hdb (abs_nonneg _) ((abs_nonneg _).trans hda)
 
+/-- Pointwise sum of two gradient lists. -/
+def gradAdd (a b : List ℚ) : List ℚ := List.zipWith (· + ·) a b
+
+/-- Pointwise difference of two gradient lists. -/
+def gradSub (a b : List ℚ) : List ℚ := List.zipWith (· - ·) a b
+
+/-- Product rule on gradient lists, given the two center values. -/
+def gradMul (u v : ℚ) (a b : List ℚ) : List ℚ := List.zipWith (fun x y => u * y + v * x) a b
+
+/-- One pass computing the enclosure, second-order remainder, and exact center gradient. -/
+def jet (c r : Fin n → ℚ) : MExpr n → (Ball × ℚ) × List ℚ
+  | .const q => (((q, 0), 0), List.replicate n 0)
+  | .var i => (((c i, r i), 0), List.ofFn fun j : Fin n => if i = j then 1 else 0)
+  | .add a b =>
+      let A := a.jet c r
+      let B := b.jet c r
+      ((A.1.1.add B.1.1, A.1.2 + B.1.2), gradAdd A.2 B.2)
+  | .sub a b =>
+      let A := a.jet c r
+      let B := b.jet c r
+      ((A.1.1.sub B.1.1, A.1.2 + B.1.2), gradSub A.2 B.2)
+  | .mul a b =>
+      let A := a.jet c r
+      let B := b.jet c r
+      (secondMul A.1 B.1, gradMul A.1.1.1 B.1.1.1 A.2 B.2)
+
+theorem jet_fst (e : MExpr n) (c r : Fin n → ℚ) : (e.jet c r).1 = e.second c r := by
+  induction e with
+  | const q => rfl
+  | var i => rfl
+  | add a b iha ihb => simp [jet, second, iha, ihb]
+  | sub a b iha ihb => simp [jet, second, iha, ihb]
+  | mul a b iha ihb => simp [jet, second, iha, ihb]
+
+theorem jet_length (e : MExpr n) (c r : Fin n → ℚ) : (e.jet c r).2.length = n := by
+  induction e with
+  | const q => simp [jet]
+  | var i => simp [jet]
+  | add a b iha ihb => simp [jet, gradAdd, iha, ihb]
+  | sub a b iha ihb => simp [jet, gradSub, iha, ihb]
+  | mul a b iha ihb => simp [jet, gradMul, iha, ihb]
+
+theorem getD_zipWith {g : ℚ → ℚ → ℚ} {a b : List ℚ} (ha : a.length = n) (hb : b.length = n)
+    (i : Fin n) :
+    (List.zipWith g a b).getD i 0 = g (a.getD i 0) (b.getD i 0) := by
+  have hia : (i : ℕ) < a.length := ha ▸ i.2
+  have hib : (i : ℕ) < b.length := hb ▸ i.2
+  simp [List.getD_eq_getElem?_getD, hia, hib]
+
+theorem jet_grad (e : MExpr n) (c r : Fin n → ℚ) (i : Fin n) :
+    (e.jet c r).2.getD i 0 = e.gradAt c i := by
+  induction e with
+  | const q => simp [jet, gradAt, List.getD_eq_getElem?_getD]
+  | var j => simp [jet, gradAt, List.getD_eq_getElem?_getD]
+  | add a b iha ihb =>
+      simp only [jet, gradAdd, gradAt]
+      rw [getD_zipWith (jet_length a c r) (jet_length b c r), iha, ihb]
+  | sub a b iha ihb =>
+      simp only [jet, gradSub, gradAt]
+      rw [getD_zipWith (jet_length a c r) (jet_length b c r), iha, ihb]
+  | mul a b iha ihb =>
+      simp only [jet, gradMul, gradAt]
+      rw [getD_zipWith (jet_length a c r) (jet_length b c r), iha, ihb, jet_fst, jet_fst,
+        second_fst, second_fst, range_center, range_center]
+
+/-- The first-order radius from a gradient list. -/
+def gradRad (G : List ℚ) (r : Fin n → ℚ) : ℚ := (List.ofFn fun i => |G.getD i 0| * r i).sum
+
+/-- The best center enclosure from one jet pass. -/
+def center (e : MExpr n) (c r : Fin n → ℚ) : Ball :=
+  let J := e.jet c r
+  (J.1.1.1, min J.1.1.2 (gradRad J.2 r + J.1.2))
+
+theorem center_sound (e : MExpr n) {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx : InBox c r x) :
+    (e.center c r).Mem (e.denote x) := by
+  have hv : (e.jet c r).1.1.1 = e.evalQ c := by rw [jet_fst, second_fst, range_center]
+  have hnat : |e.denote x - ((e.evalQ c : ℚ) : ℝ)| ≤ (((e.jet c r).1.1.2 : ℚ) : ℝ) := by
+    have h := e.range_sound hx
+    rw [Ball.Mem, range_center] at h
+    rwa [jet_fst, second_fst]
+  have hlin : |e.linPart c x| ≤ ((gradRad (e.jet c r).2 r : ℚ) : ℝ) := by
+    simp only [gradRad, linPart, jet_grad]
+    rw [Rat.cast_list_sum, List.map_ofFn]
+    simp only [Function.comp_def, Rat.cast_mul, Rat.cast_abs, List.sum_ofFn]
+    refine (Finset.abs_sum_le_sum_abs _ _).trans (Finset.sum_le_sum fun i _ => ?_)
+    rw [abs_mul]
+    exact mul_le_mul_of_nonneg_left (hx i) (abs_nonneg _)
+  have hsec := e.second_sound hx
+  have hR : (e.second c r).2 = (e.jet c r).1.2 := by rw [jet_fst]
+  rw [hR] at hsec
+  simp only [center, Ball.Mem, hv, Rat.cast_min, Rat.cast_add]
+  refine le_min hnat ?_
+  have e' : e.denote x - ((e.evalQ c : ℚ) : ℝ) =
+      e.linPart c x + (e.denote x - ((e.evalQ c : ℚ) : ℝ) - e.linPart c x) := by ring
+  rw [e']
+  exact (abs_add_le _ _).trans (add_le_add hlin hsec)
+
 end MExpr
 
 /-! ### Symmetry of a cell -/
@@ -194,14 +291,14 @@ theorem integrableOn_linPart (e : MExpr n) (c r : Fin n → ℚ) :
   exact integrable_finsetSum _ fun i _ => (integrableOn_offset c r i).const_mul _
 
 /-- One cell's second-order integral enclosure. -/
-def cellInt2 (e : MExpr n) (c r : Fin n → ℚ) : ℚ × ℚ :=
+def cellInt (e : MExpr n) (c r : Fin n → ℚ) : ℚ × ℚ :=
   let R := e.rem2 c r
   let v := e.evalQ c
   (cellVol r * (v - R), cellVol r * (v + R))
 
-theorem cellInt2_sound (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i) :
-    (((cellInt2 e c r).1 : ℚ) : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
-      ∫ x in cell c r, e.denote x ≤ (((cellInt2 e c r).2 : ℚ) : ℝ) := by
+theorem cellInt_sound (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i) :
+    (((cellInt e c r).1 : ℚ) : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
+      ∫ x in cell c r, e.denote x ≤ (((cellInt e c r).2 : ℚ) : ℝ) := by
   have hfin : volume (cell c r) ≠ ⊤ := isCompact_Icc.measure_lt_top.ne
   have hconst : ∀ a : ℝ, IntegrableOn (fun _ => a) (cell c r) volume :=
     fun a => integrableOn_const hfin
@@ -222,7 +319,7 @@ theorem cellInt2_sound (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r 
     have h' : ∫ x in cell c r, (((e.evalQ c : ℚ) : ℝ) - (e.rem2 c r : ℚ) + e.linPart c x) ≤
         ∫ x in cell c r, e.denote x := h
     rw [hint] at h'
-    simpa [cellInt2] using h'
+    simpa [cellInt] using h'
   · have h := setIntegral_mono_on (integrableOn_cell e c r)
       ((hconst (((e.evalQ c : ℚ) : ℝ) + (e.rem2 c r : ℚ))).add hL) measurableSet_Icc
       fun x hx => by
@@ -232,10 +329,10 @@ theorem cellInt2_sound (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r 
     have h' : ∫ x in cell c r, e.denote x ≤
         ∫ x in cell c r, (((e.evalQ c : ℚ) : ℝ) + (e.rem2 c r : ℚ) + e.linPart c x) := h
     rw [hint] at h'
-    simpa [cellInt2] using h'
+    simpa [cellInt] using h'
 
 /-- The axis whose bisection leaves the smallest total remainder. -/
-def axis2 (e : MExpr n) (c r : Fin n → ℚ) : Option (Fin n) :=
+def splitAxis (e : MExpr n) (c r : Fin n → ℚ) : Option (Fin n) :=
   let score (i : Fin n) : ℚ :=
     e.rem2 (leftCenter c r i) (halfRadius r i) + e.rem2 (rightCenter c r i) (halfRadius r i)
   ((List.finRange n).foldl
@@ -248,30 +345,30 @@ def axis2 (e : MExpr n) (c r : Fin n → ℚ) : Option (Fin n) :=
 
 /-- Certified second-order enclosure of `∫ x in cell c r, e x`. A cell stops splitting once its
 pointwise remainder interval has width at most `tol`. -/
-def integrate2 (e : MExpr n) (tol : ℚ) : ℕ → (Fin n → ℚ) → (Fin n → ℚ) → ℚ × ℚ
-  | 0, c, r => cellInt2 e c r
+def integrate (e : MExpr n) (tol : ℚ) : ℕ → (Fin n → ℚ) → (Fin n → ℚ) → ℚ × ℚ
+  | 0, c, r => cellInt e c r
   | k + 1, c, r =>
-      if 2 * e.rem2 c r ≤ tol then cellInt2 e c r
+      if 2 * e.rem2 c r ≤ tol then cellInt e c r
       else
-        match axis2 e c r with
-        | none => cellInt2 e c r
+        match splitAxis e c r with
+        | none => cellInt e c r
         | some i =>
-            let L := integrate2 e tol k (leftCenter c r i) (halfRadius r i)
-            let R := integrate2 e tol k (rightCenter c r i) (halfRadius r i)
+            let L := integrate e tol k (leftCenter c r i) (halfRadius r i)
+            let R := integrate e tol k (rightCenter c r i) (halfRadius r i)
             (L.1 + R.1, L.2 + R.2)
 
-theorem integrate2_sound (e : MExpr n) (tol : ℚ) (k : ℕ) {c r : Fin n → ℚ}
+theorem integrate_sound (e : MExpr n) (tol : ℚ) (k : ℕ) {c r : Fin n → ℚ}
     (hr : ∀ i, 0 ≤ r i) :
-    (((integrate2 e tol k c r).1 : ℚ) : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
-      ∫ x in cell c r, e.denote x ≤ (((integrate2 e tol k c r).2 : ℚ) : ℝ) := by
+    (((integrate e tol k c r).1 : ℚ) : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
+      ∫ x in cell c r, e.denote x ≤ (((integrate e tol k c r).2 : ℚ) : ℝ) := by
   induction k generalizing c r with
-  | zero => simpa [integrate2] using cellInt2_sound e hr
+  | zero => simpa [integrate] using cellInt_sound e hr
   | succ k ih =>
-      rw [integrate2]
+      rw [integrate]
       split_ifs with htol
-      · exact cellInt2_sound e hr
-      · cases hax : axis2 e c r with
-        | none => simpa using cellInt2_sound e hr
+      · exact cellInt_sound e hr
+      · cases hax : splitAxis e c r with
+        | none => simpa using cellInt_sound e hr
         | some i =>
             have hL := ih (c := leftCenter c r i) (halfRadius_nonneg hr i)
             have hR := ih (c := rightCenter c r i) (halfRadius_nonneg hr i)
@@ -280,15 +377,15 @@ theorem integrate2_sound (e : MExpr n) (tol : ℚ) (k : ℕ) {c r : Fin n → �
             exact ⟨add_le_add hL.1 hR.1, add_le_add hL.2 hR.2⟩
 
 /-- Check that a second-order enclosure lies in `[lo, hi]`. -/
-def checkIntegral2 (e : MExpr n) (tol : ℚ) (k : ℕ) (c r : Fin n → ℚ) (lo hi : ℚ) : Bool :=
-  let I := integrate2 e tol k c r
+def checkIntegral (e : MExpr n) (tol : ℚ) (k : ℕ) (c r : Fin n → ℚ) (lo hi : ℚ) : Bool :=
+  let I := integrate e tol k c r
   decide (lo ≤ I.1) && decide (I.2 ≤ hi)
 
-theorem checkIntegral2_sound {e : MExpr n} {tol : ℚ} {k : ℕ} {c r : Fin n → ℚ} {lo hi : ℚ}
-    (hr : ∀ i, 0 ≤ r i) (h : checkIntegral2 e tol k c r lo hi = true) :
+theorem checkIntegral_sound {e : MExpr n} {tol : ℚ} {k : ℕ} {c r : Fin n → ℚ} {lo hi : ℚ}
+    (hr : ∀ i, 0 ≤ r i) (h : checkIntegral e tol k c r lo hi = true) :
     (lo : ℝ) ≤ ∫ x in cell c r, e.denote x ∧ ∫ x in cell c r, e.denote x ≤ (hi : ℝ) := by
-  simp only [checkIntegral2, Bool.and_eq_true, decide_eq_true_eq] at h
-  have hI := integrate2_sound e tol k (c := c) (r := r) hr
+  simp only [checkIntegral, Bool.and_eq_true, decide_eq_true_eq] at h
+  have hI := integrate_sound e tol k (c := c) (r := r) hr
   exact ⟨(Rat.cast_le (K := ℝ).mpr h.1).trans hI.1, hI.2.trans (Rat.cast_le (K := ℝ).mpr h.2)⟩
 
 /-! ### Example -/
@@ -300,9 +397,9 @@ theorem integral_xyz_tight :
       ∫ x in cell (fun _ : Fin 3 => (1 / 2 : ℚ)) (fun _ => 1 / 2), x 0 * x 1 * x 2 ≤
         (14 / 100 : ℝ) := by
   let e : MExpr 3 := .mul (.mul (.var 0) (.var 1)) (.var 2)
-  have hc : checkIntegral2 e 0 7 (fun _ => 1 / 2) (fun _ => 1 / 2) (11 / 100) (14 / 100) = true := by
+  have hc : checkIntegral e 0 7 (fun _ => 1 / 2) (fun _ => 1 / 2) (11 / 100) (14 / 100) = true := by
     decide +kernel
-  have h := checkIntegral2_sound (fun _ => by norm_num) hc
+  have h := checkIntegral_sound (fun _ => by norm_num) hc
   norm_num [e, MExpr.denote] at h ⊢
   exact h
 
