@@ -52,11 +52,22 @@ import Smooth
 
 For `integral01`, `quadOrder` controls the Taylor quadrature order. An order of zero selects Riemann quadrature.
 
+## Typed regularity
+
+[`Smooth.Lang.Typed`](Smooth/Lang/Typed.lean) is a typing judgment on `Term`. A term that satisfies `Reg` gets evaluator soundness from `eval_sound_typed` with no separate regularity proof. The sorts track smooth, nonnegative, and positive expressions, so `log`, `recip`, `sqrt`, and division are accepted when their arguments are provably safe. Integrals may nest and capture outer variables. `smooth_decide` tries this check before its general regularity prover. `TermRegular` remains the fallback for terms outside the fragment, including root finding.
+
 ## When a tactic fails
 
+- A failed bound reports which endpoint is blocking. A goal that appears false reports that, and a bounded `∀` goal can report a counterexample candidate. These notes are diagnostics, not proofs of the negation.
+- `smooth_bound?` proves a bound goal and reports the tightest kernel-checked decimal bound. `#smooth_bound e` reports the same for a closed real expression.
 - An unsupported expression or proposition means the reifier could not translate its Lean form. Try rewriting it into the form of a nearby showcase example or applying a specialized certificate theorem directly.
 - A failed regularity proof means the tactic could not establish a side condition such as continuity of an integrand or monotonicity of a root function. The goal can still be approachable with a manual proof of the side condition and an evaluator or certificate soundness theorem.
 - An enclosure that overlaps the target boundary may be too wide. Try increasing `prec` for rounding error, `quadDepth` for quadrature subdivision, or `optSteps` and `rootSteps` for the corresponding searches. For example, try `smooth_decide (prec := 32) (quadDepth := 5)`. Explicit options run a single configuration with defaults for omitted fields, and that configuration's `optSteps` and `rootSteps` also bound certificate search. With no options, the proof tactics try a sequence of configurations and use larger built-in certificate budgets, so a tight optimization goal may need an explicit value such as `(optSteps := 512)`.
+
+## Experimental modules
+
+- [`Smooth.Probability.OpenSets`](Smooth/Probability/OpenSets.lean) defines valuations on open sets and one-sided, kernel-checked bounds on the probability of a smooth Boolean event. It never decides the event's boundary.
+- [`Smooth.Lang.Optimize`](Smooth/Lang/Optimize.lean) is a semantics-preserving term optimizer. Use `checkBestBound`, which accepts either the original or the optimized term, because a rewrite can widen an enclosure. Its kernel-heavy flagship is outside the default build; check it with `lake build Smooth.Examples.OptimizerFlagship`.
 
 ## Source guide
 

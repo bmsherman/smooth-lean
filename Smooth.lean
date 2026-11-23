@@ -18,6 +18,9 @@ public import Smooth.Cert.Probability
 public import Smooth.Lang.Eval
 public import Smooth.Tactic.Reify
 public import Smooth.Tactic.Reflect
+public import Smooth.Lang.Typed
+public import Smooth.Probability.OpenSets
+public import Smooth.Lang.Optimize
 public import Smooth.Tactic.SmoothDecide
 public import Smooth.Examples.Showcase
 

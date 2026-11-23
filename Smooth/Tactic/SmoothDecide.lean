@@ -14,6 +14,8 @@ public import Smooth.Tactic.Reify
 public meta import Smooth.Tactic.Reify
 public import Smooth.Tactic.Reflect
 public meta import Smooth.Tactic.Reflect
+public import Smooth.Lang.Typed
+public meta import Smooth.Lang.Typed
 public meta import Lean
 public meta import Lean.Meta.Native
 
@@ -1373,7 +1375,8 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mv
 
 /-- Automatically synthesize a proof of `TermRegular cfg [] t (fun _ => .nil)` for a closed
     `t : Term [] τ`. Uses the instant `termRegular_of_isPureTerm` fast path when `IsPureTerm t = true`,
-    and structural decomposition + `fun_prop` / `continuity` otherwise. -/
+    then the typed `checkReg` path, and structural decomposition + `fun_prop` / `continuity`
+    otherwise. -/
 def proveTermRegular (cfgExpr tExpr : Expr) : MetaM Expr := do
   let tType ← whnf (← inferType tExpr)
   let some τExpr := tType.getAppArgs[1]?
@@ -1385,6 +1388,12 @@ def proveTermRegular (cfgExpr tExpr : Expr) : MetaM Expr := do
       let hPure ← mkEqRefl (mkConst ``Bool.true)
       return mkAppN (mkConst ``termRegular_of_isPureTerm)
         #[cfgExpr, mkNilShape, mkNilSTy, τExpr, tExpr, hPure, denNil]
+  -- Typed path: a single reflected check replaces per-constructor `fun_prop` obligations.
+  let typedCheck := mkApp3 (mkConst ``Smooth.Lang.Typed.checkReg) mkNilSTy τExpr tExpr
+  if ← (try evalBoolExpr typedCheck catch _ => pure false) then
+    let hTyped ← mkKernelBoolTrueProof typedCheck
+    return mkAppN (mkConst ``Smooth.Lang.Typed.termRegular_of_checkReg)
+      #[cfgExpr, τExpr, tExpr, hTyped]
   let goalTy := mkAppN (mkConst ``TermRegular) #[cfgExpr, mkNilShape, mkNilSTy, τExpr, tExpr, denNil]
   let mvar ← mkFreshExprMVar goalTy
   let [withMVar] ← mvar.mvarId!.apply (mkAppN (mkConst ``termRegular_closed_of_with) #[cfgExpr, τExpr, tExpr])
@@ -1510,6 +1519,43 @@ private def diagnoseInterval (cfg : EvalConfig) (termExpr : Expr) (isSBool : Boo
   let evalApp := mkApp2 (mkConst (if isSBool then ``evalClosedSBool else ``evalClosed)) cfgExpr termExpr
   let iv ← evalSIntervalExpr evalApp
   return formatSInterval cfg.prec iv
+
+/-- Finite endpoints of an interval as rationals. -/
+private def intervalRats (p : Nat) (I : SInterval) : Option Rat × Option Rat :=
+  let ofBound : EBound → Option Rat
+    | .finite z => some (BinaryGrid.toRat p z)
+    | _ => none
+  (ofBound I.lo, ofBound I.hi)
+
+/-- Explain which side of a requested bound the computed enclosure fails to meet. -/
+private def boundDiagnosis (p : Nat) (I : SInterval) (qLo? qHi? : Option Rat) : String :=
+  let (lo?, hi?) := intervalRats p I
+  let below : Bool := match hi?, qLo? with
+    | some hi, some qLo => decide (hi < qLo)
+    | _, _ => false
+  let above : Bool := match lo?, qHi? with
+    | some lo, some qHi => decide (qHi < lo)
+    | _, _ => false
+  if below then
+    "\nThe goal appears false: the whole enclosure lies below the requested lower bound."
+  else if above then
+    "\nThe goal appears false: the whole enclosure lies above the requested upper bound."
+  else
+    let loBlocked : Bool := match lo?, qLo? with
+      | some lo, some qLo => decide (lo < qLo)
+      | none, some _ => true
+      | _, _ => false
+    let hiBlocked : Bool := match hi?, qHi? with
+      | some hi, some qHi => decide (qHi < hi)
+      | none, some _ => true
+      | _, _ => false
+    let side :=
+      if loBlocked && hiBlocked then "both endpoints"
+      else if loBlocked then "the lower endpoint"
+      else if hiBlocked then "the upper endpoint"
+      else "no endpoint"
+    s!"\nBlocking: {side} of the enclosure. Try a larger `prec`, `quadDepth`, or `optSteps`; " ++
+      "`smooth_bound?` reports the tightest bound it can prove."
 
 /-! ### Certificate Search Budgets
 
@@ -1648,7 +1694,8 @@ private def solveClosedBound (configs : List EvalConfig) (native : Bool)
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
       let ivStr ← diagnoseInterval lastCfg txWork false
-      throwError "smooth_decide failed to certify bound [{ratToDecimalString qLo}, {ratToDecimalString qHi}]; computed enclosure at prec {lastCfg.prec}: {ivStr}"
+      let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosed) (mkEvalConfigExpr lastCfg) txWork)
+      throwError "smooth_decide failed to certify bound [{ratToDecimalString qLo}, {ratToDecimalString qHi}]; computed enclosure at prec {lastCfg.prec}: {ivStr}{boundDiagnosis lastCfg.prec iv (some qLo) (some qHi)}"
   let hreg ← proveTermRegular cfgExpr txWork
   let hchk ← mkBoolTrueProof native chkExpr
   let hmem := mkAppN (mkConst ``mem_Icc_of_checkClosedBound) #[cfgExpr, txWork, qLoExpr, qHiExpr, hreg, hchk]
@@ -1666,7 +1713,8 @@ private def solveClosedLower (configs : List EvalConfig) (native : Bool)
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
       let ivStr ← diagnoseInterval lastCfg txWork false
-      throwError "smooth_decide failed to certify lower bound {ratToDecimalString qLo} ≤ ...; computed enclosure at prec {lastCfg.prec}: {ivStr}"
+      let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosed) (mkEvalConfigExpr lastCfg) txWork)
+      throwError "smooth_decide failed to certify lower bound {ratToDecimalString qLo} ≤ ...; computed enclosure at prec {lastCfg.prec}: {ivStr}{boundDiagnosis lastCfg.prec iv (some qLo) none}"
   let hreg ← proveTermRegular cfgExpr txWork
   let hchk ← mkBoolTrueProof native chkExpr
   let hle := mkAppN (mkConst ``le_of_checkClosedLower) #[cfgExpr, txWork, qLoExpr, hreg, hchk]
@@ -1688,7 +1736,8 @@ private def solveClosedUpper (configs : List EvalConfig) (native : Bool)
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
       let ivStr ← diagnoseInterval lastCfg txWork false
-      throwError "smooth_decide failed to certify upper bound ... ≤ {ratToDecimalString qHi}; computed enclosure at prec {lastCfg.prec}: {ivStr}"
+      let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosed) (mkEvalConfigExpr lastCfg) txWork)
+      throwError "smooth_decide failed to certify upper bound ... ≤ {ratToDecimalString qHi}; computed enclosure at prec {lastCfg.prec}: {ivStr}{boundDiagnosis lastCfg.prec iv none (some qHi)}"
   let hreg ← proveTermRegular cfgExpr txWork
   let hchk ← mkBoolTrueProof native chkExpr
   let hle := mkAppN (mkConst ``le_of_checkClosedUpper) #[cfgExpr, txWork, qHiExpr, hreg, hchk]
@@ -1962,6 +2011,115 @@ def smoothDecideCore (configs : List EvalConfig) (native : Bool) (P : Expr) : Me
   | _ =>
       return ← solveClosedSBoolPos configs native gr.term gr.proof
 
+/-! ### Failure Diagnostics and Bound Suggestions -/
+
+/-- For `∀ x ∈ Set.Icc a b, Q x`, search a dyadic grid for a point where the evaluator certifies
+    that `Q` has a negative score. This is a diagnostic, not a proof that the goal is false. -/
+private def findCounterexample? (P : Expr) : MetaM (Option Rat) := do
+  let .forallE _ dom body _ := P | return none
+  unless dom.isConstOf ``Real do return none
+  let .forallE _ mem Q _ := body | return none
+  unless mem.isAppOf ``Membership.mem && mem.getAppNumArgs ≥ 2 do return none
+  let setE := mem.appFn!.appArg!
+  unless setE.isAppOfArity ``Set.Icc 4 && !setE.hasLooseBVars do return none
+  if Q.hasLooseBVar 0 then return none
+  let some (qa, _) ← extractRatExpr setE.appFn!.appArg! | return none
+  let some (qb, _) ← extractRatExpr setE.appArg! | return none
+  let Q' := Q.lowerLooseBVars 1 1
+  let cells : Nat := 32
+  let cfgExpr := mkEvalConfigExpr { prec := 24 }
+  for i in [0:cells + 1] do
+    let q : Rat := qa + (qb - qa) * ((i : Rat) / (cells : Rat))
+    let x ← mkRatCastReal (mkRatExpr q)
+    let found ← (do
+      let res ← reifySBoolExpr [] mkDenoteEnvNil (Q'.instantiate1 x)
+      let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosedSBool) cfgExpr res.term)
+      pure (!iv.isEmpty && iv.isNeg)) <|> pure false
+    if found then return some q
+  return none
+
+/-- A note explaining whether a failed goal appears false. -/
+private def refutationNote (P : Expr) : MetaM String := do
+  let P := (← instantiateMVars P).consumeMData
+  if let some q ← findCounterexample? P then
+    return s!"\nCounterexample candidate: x = {ratToDecimalString q 12} " ++
+      "(the evaluator gives the body a negative score there)."
+  let negative ← (do
+    let gr ← reifyPropGoal P
+    if gr.kind == .realIcc || gr.kind == .uniqueRoot then return false
+    let cfgExpr := mkEvalConfigExpr { prec := 24 }
+    let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosedSBool) cfgExpr gr.term)
+    pure (!iv.isEmpty && iv.isNeg)) <|> pure false
+  return if negative then "\nThe goal appears false: its smooth Boolean score is negative." else ""
+
+/-- Run a solver, adding a refutation diagnostic to any failure. -/
+private def withRefutationNote (P : Expr) (solve : MetaM Expr) : MetaM Expr := do
+  try solve
+  catch ex =>
+    let original ← ex.toMessageData.toString
+    if (original.splitOn "appears false").length > 1 then throw ex
+    let note ← (refutationNote P) <|> pure ""
+    if note.isEmpty then throw ex
+    throwError "{ex.toMessageData}{note}"
+
+private def decimalFloor (d : Nat) (q : Rat) : Rat :=
+  (floorRatInt (q * ((10 ^ d : Nat) : Rat)) : Rat) / ((10 ^ d : Nat) : Rat)
+
+private def decimalCeil (d : Nat) (q : Rat) : Rat :=
+  (ceilRatInt (q * ((10 ^ d : Nat) : Rat)) : Rat) / ((10 ^ d : Nat) : Rat)
+
+/-- The narrowest finite enclosure over the candidate configurations. -/
+private def bestEnclosure (configs : List EvalConfig) (term : Expr) : MetaM (Option (Rat × Rat)) := do
+  let mut best : Option (Rat × Rat) := none
+  for cfg in boundedConfigsFor term configs do
+    let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosed) (mkEvalConfigExpr cfg) term)
+    if iv.isEmpty then continue
+    if let (some lo, some hi) := intervalRats cfg.prec iv then
+      match best with
+      | some (bLo, bHi) => if hi - lo < bHi - bLo then best := some (lo, hi)
+      | none => best := some (lo, hi)
+  return best
+
+/-- The tightest decimal bound on a closed real term that passes the kernel, with its digits. -/
+private def tightestProvedBound (configs : List EvalConfig) (term proof : Expr) :
+    MetaM (Option (Rat × Rat × Nat)) := do
+  let termWork ← match ← normalizeClosedTerm? (mkConst ``STy.real) term with
+    | some (tNorm, _) => pure tNorm
+    | none => pure term
+  let some (lo, hi) ← bestEnclosure configs termWork | return none
+  let width := hi - lo
+  let mut digits : Nat := 0
+  while digits < 30 && width * ((10 ^ (digits + 1) : Nat) : Rat) ≤ 1 do
+    digits := digits + 1
+  for offset in [0:digits + 1] do
+    let d := digits - offset
+    let qLo := decimalFloor d lo
+    let qHi := decimalCeil d hi
+    let passed ← withoutModifyingEnv do
+      try
+        discard <| solveClosedBound configs false term proof qLo qHi (fun hlo _ => hlo)
+        pure true
+      catch _ => pure false
+    if passed then return some (qLo, qHi, d)
+  return none
+
+/-- The closed real expression a bound goal constrains. -/
+private def boundGoalTerm? (P : Expr) : MetaM (Option (Expr × Expr)) := do
+  let P := (← instantiateMVars P).consumeMData
+  if let some (a, b) ← tryMatchSingleSideLe? P then
+    let target := if (← extractRatExpr a).isSome then b else a
+    return some (← reifyRealExpr [] mkDenoteEnvNil target)
+  let gr ← reifyPropGoal P
+  if gr.kind == .realIcc then return some (gr.term, gr.proof)
+  return none
+
+private def boundSuggestion (configs : List EvalConfig) (term proof : Expr) : MetaM String := do
+  match ← tightestProvedBound configs term proof with
+  | some (qLo, qHi, d) =>
+      return s!"Tightest kernel-checked decimal bound: " ++
+        s!"Set.Icc ({ratToDecimalString qLo d} : ℝ) {ratToDecimalString qHi d}"
+  | none => return "No finite kernel-checked bound was found."
+
 /-! ### User-Facing Tactics & Command -/
 
 declare_config_elab elabEvalConfig Smooth.Lang.EvalConfig
@@ -1999,6 +2157,13 @@ syntax (name := smoothDecideBangTactic) "smooth_decide!" Lean.Parser.Tactic.optC
     `lo ≤ x`, `x ≤ hi`) by kernel-checked interval reflection. -/
 syntax (name := smoothBoundTactic) "smooth_bound" Lean.Parser.Tactic.optConfig : tactic
 
+/-- Prove a bound goal as `smooth_bound` does, then report the tightest decimal bound on the same
+    expression that the kernel accepts. -/
+syntax (name := smoothBoundSuggestTactic) "smooth_bound?" Lean.Parser.Tactic.optConfig : tactic
+
+/-- Report the tightest kernel-checked decimal enclosure of a closed real expression. -/
+syntax (name := smoothBoundCmd) "#smooth_bound " Lean.Parser.Tactic.optConfig term : command
+
 /-- Evaluate a closed `Smooth.Lang.Term [] .real` or `Term [] .sbool` (for instance
     `#smooth_eval smooth[ sqrt 2 ]`) and log the computed interval. The enclosure guarantee
     of `eval_sound` requires regularity proofs, which this command does not check. -/
@@ -2007,17 +2172,41 @@ syntax (name := smoothEvalCmd) "#smooth_eval " Lean.Parser.Tactic.optConfig term
 elab_rules : tactic
   | `(tactic| smooth_decide $cfgStx:optConfig) => withMainContext do
       let configs ← resolveConfigs cfgStx (includeHuge := false)
-      closeMainGoalUsing `smooth_decide fun goal _ => smoothDecideCore configs false goal
+      closeMainGoalUsing `smooth_decide fun goal _ =>
+        withRefutationNote goal (smoothDecideCore configs false goal)
 
 elab_rules : tactic
   | `(tactic| smooth_decide! $cfgStx:optConfig) => withMainContext do
       let configs ← resolveConfigs cfgStx (includeHuge := true)
-      closeMainGoalUsing `smooth_decide! fun goal _ => smoothDecideCore configs true goal
+      closeMainGoalUsing `smooth_decide! fun goal _ =>
+        withRefutationNote goal (smoothDecideCore configs true goal)
 
 elab_rules : tactic
   | `(tactic| smooth_bound $cfgStx:optConfig) => withMainContext do
       let configs ← resolveConfigs cfgStx (includeHuge := false)
-      closeMainGoalUsing `smooth_bound fun goal _ => smoothBoundCore configs false goal
+      closeMainGoalUsing `smooth_bound fun goal _ =>
+        withRefutationNote goal (smoothBoundCore configs false goal)
+
+elab_rules : tactic
+  | `(tactic| smooth_bound? $cfgStx:optConfig) => withMainContext do
+      let configs ← resolveConfigs cfgStx (includeHuge := false)
+      let goal ← getMainTarget
+      if let some (term, proof) ← boundGoalTerm? goal then
+        logInfo (← boundSuggestion configs term proof)
+      closeMainGoalUsing `smooth_bound? fun goal _ =>
+        withRefutationNote goal (smoothBoundCore configs false goal)
+
+elab_rules : command
+  | `(command| #smooth_bound $cfgStx:optConfig $eStx:term) => liftTermElabM do
+      let hasUserArgs := !cfgStx.raw.getArgs.all (·.getArgs.isEmpty)
+      let configs : List EvalConfig ←
+        if hasUserArgs then pure [← elabEvalConfigInTerm cfgStx]
+        else pure (defaultEscalationConfigs false)
+      let e ← Term.elabTermEnsuringType eStx (mkConst ``Real)
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let e ← instantiateMVars e
+      let (term, proof) ← reifyRealExpr [] mkDenoteEnvNil e
+      logInfo (← boundSuggestion configs term proof)
 
 elab_rules : command
   | `(command| #smooth_eval $cfgStx:optConfig $tStx:term) => liftTermElabM do
@@ -2201,19 +2390,34 @@ theorem smoke_opt_budget_honored :
       Set.Icc (592 / 1000 : ℝ) (593 / 1000) := by
   smooth_decide (optSteps := 512)
 
-/-- error: smooth_decide failed to certify bound [0.592, 0.593]; computed enclosure at prec 24: [0.5914709568, 1] -/
+/-- error: smooth_decide failed to certify bound [0.592, 0.593]; computed enclosure at prec 24: [0.5914709568, 1]
+Blocking: both endpoints of the enclosure. Try a larger `prec`, `quadDepth`, or `optSteps`; `smooth_bound?` reports the tightest bound it can prove. -/
 #guard_msgs in
 example :
     sSup ((fun x => Real.sin (2 * x) - x ^ 2) '' Set.Icc (0 : ℝ) 1) ∈
       Set.Icc (592 / 1000 : ℝ) (593 / 1000) := by
   smooth_decide (optSteps := 0)
 
-/-- error: smooth_decide failed to certify bound [0.314, 0.315]; computed enclosure at prec 24: [0, 1] -/
+/-- error: smooth_decide failed to certify bound [0.314, 0.315]; computed enclosure at prec 24: [0, 1]
+Blocking: both endpoints of the enclosure. Try a larger `prec`, `quadDepth`, or `optSteps`; `smooth_bound?` reports the tightest bound it can prove. -/
 #guard_msgs in
 example :
     sInf { x ∈ Set.Icc (0 : ℝ) 1 | Real.cos (5 * x) ≤ 0 } ∈
       Set.Icc (314 / 1000 : ℝ) (315 / 1000) := by
   smooth_decide (rootSteps := 0)
+
+/--
+error: smooth_decide failed to certify positivity of smooth boolean; computed enclosure at prec 48: [-1, -1]
+Counterexample candidate: x = 2.0625 (the evaluator gives the body a negative score there).
+-/
+#guard_msgs in
+example : ∀ x ∈ Set.Icc (1 : ℝ) 3, x < 2 := by
+  smooth_decide
+
+/-- info: Tightest kernel-checked decimal bound: Set.Icc (1.41421356237309 : ℝ) 1.4142135623731 -/
+#guard_msgs in
+example : Real.sqrt 2 ∈ Set.Icc (14 / 10 : ℝ) (15 / 10) := by
+  smooth_bound?
 
 theorem smoke_reflective_integral_tan :
     (smooth[ integral01 (fun x => tan (x / 2)) ] : Term [] smooth_ty[ R ]).denote .nil ∈

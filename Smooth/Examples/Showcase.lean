@@ -5,6 +5,9 @@ public import Smooth.Lang.Stdlib
 public import Smooth.Cert.Basic
 public import Smooth.Cert.Generate
 public import Smooth.Cert.Probability
+public import Smooth.Lang.Typed
+public import Smooth.Lang.Optimize
+public import Smooth.Probability.OpenSets
 
 @[expose] public section
 
@@ -341,7 +344,19 @@ local elab "#check_showcase_axioms" : command =>
     ``Smooth.Examples.normal_mean_dsl,
     ``Smooth.Examples.unit_circle_dist_dsl,
     ``Smooth.Examples.raytrace_first_hit_bounds,
-    ``Smooth.Examples.raytrace_first_hit_tStar
+    ``Smooth.Examples.raytrace_first_hit_tStar,
+    ``Smooth.Lang.Typed.eval_sound_typed,
+    ``Smooth.Lang.Typed.termRegular_of_checkReg,
+    ``Smooth.Lang.Typed.nestedExpProd_mem,
+    ``Smooth.Lang.termSecondDerivIntegralExpMul_mem_Icc,
+    ``Smooth.Lang.Opt.optimize_denote,
+    ``Smooth.Lang.Opt.mem_Icc_of_checkBestBound,
+    ``Smooth.Probability.OpenSets.Valuation.ofMeasure,
+    ``Smooth.Probability.OpenSets.event_lower,
+    ``Smooth.Probability.OpenSets.event_upper,
+    ``Smooth.Probability.OpenSets.sin_event_enclosure,
+    ``Smooth.Probability.OpenSets.exp_event_enclosure,
+    ``Smooth.Probability.OpenSets.sq_law_event_enclosure
   ]
 
 #check_showcase_axioms
