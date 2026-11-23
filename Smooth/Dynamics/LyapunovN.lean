@@ -338,13 +338,6 @@ def widestAxis (r : Fin n → ℚ) : Option (Fin n) :=
       | some j => if r j < r i then some i else some j)
     none
 
-/-- Checks `0 ≤ e` on the box of radius `ρ` around `0`. -/
-def quadOn (e : MExpr n) (fuel : ℕ) (ρ : Fin n → ℚ) : Bool :=
-  decide (e.evalQ (fun _ => 0) = 0) &&
-    (List.finRange n).all (fun i => decide ((e.slopeE i).evalQ (fun _ => 0) = 0)) &&
-    refine (fun c r => (List.finRange n).all fun i => decide (0 < rowMargin e c r i))
-      (fun _ r => widestAxis r) fuel (fun _ => 0) ρ
-
 theorem abs_le_absBound (e : MExpr n) {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx : InBox c r x) :
     |e.denote x| ≤ ((absBound e c r : ℚ) : ℝ) := by
   simp only [absBound, Rat.cast_max, Rat.cast_neg]
@@ -373,25 +366,238 @@ theorem dominant_of_rowMargin {e : MExpr n} {c r : Fin n → ℚ} {x : Fin n →
   rw [hsum] at hq
   linarith
 
+/-! ### Quadratic forms by exact `LDLᵀ` -/
+
+/-- A list-indexed quadratic form. -/
+noncomputable def listQ (A : Fin n → Fin n → ℚ) (x : Fin n → ℝ) (l : List (Fin n)) : ℝ :=
+  (l.map fun i => (l.map fun j => (A i j : ℝ) * x i * x j).sum).sum
+
+/-- One symmetric Gaussian elimination step on pivot `k`. -/
+def schur (A : Fin n → Fin n → ℚ) (k : Fin n) (i j : Fin n) : ℚ :=
+  A i j - A i k * A k j / A k k
+
+/-- Stores a matrix in a table, so later eliminations do not recompute it. -/
+def freeze (A : Fin n → Fin n → ℚ) : Fin n → Fin n → ℚ :=
+  let t := List.ofFn fun i => List.ofFn fun j => A i j
+  fun i j => (t.getD i []).getD j 0
+
+theorem freeze_eq (A : Fin n → Fin n → ℚ) : freeze A = A := by
+  funext i j
+  simp [freeze, List.getD_eq_getElem?_getD]
+
+/-- Exact `LDLᵀ`: every pivot on the list is positive. -/
+def ldlPos (A : Fin n → Fin n → ℚ) : List (Fin n) → Bool
+  | [] => true
+  | k :: rest => decide (0 < A k k) && ldlPos (freeze (schur A k)) rest
+
+theorem listQ_cons (A : Fin n → Fin n → ℚ) (hsym : ∀ i j, A i j = A j i) (x : Fin n → ℝ)
+    (k : Fin n) (rest : List (Fin n)) :
+    listQ A x (k :: rest) = (A k k : ℝ) * x k ^ 2 +
+      2 * x k * (rest.map fun j => (A k j : ℝ) * x j).sum + listQ A x rest := by
+  have h₁ : (rest.map fun j => (A k j : ℝ) * x k * x j).sum =
+      x k * (rest.map fun j => (A k j : ℝ) * x j).sum := by
+    rw [← List.sum_map_mul_left]
+    exact congrArg List.sum (List.map_congr_left fun j _ => by ring)
+  have h₂ : (rest.map fun i => (A i k : ℝ) * x i * x k).sum =
+      x k * (rest.map fun j => (A k j : ℝ) * x j).sum := by
+    rw [← List.sum_map_mul_left]
+    exact congrArg List.sum (List.map_congr_left fun j _ => by rw [hsym j k]; ring)
+  have h₃ : (rest.map fun i =>
+      ((A i k : ℝ) * x i * x k + (rest.map fun j => (A i j : ℝ) * x i * x j).sum)).sum =
+      (rest.map fun i => (A i k : ℝ) * x i * x k).sum + listQ A x rest := by
+    rw [List.sum_map_add]
+    rfl
+  simp only [listQ, List.map_cons, List.sum_cons] at h₃ ⊢
+  rw [h₃, h₁, h₂]
+  ring
+
+theorem list_sum_map_sub {α : Type*} (l : List α) (f g : α → ℝ) :
+    (l.map fun a => f a - g a).sum = (l.map f).sum - (l.map g).sum := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+      simp only [List.map_cons, List.sum_cons, ih]
+      ring
+
+theorem listQ_schur (A : Fin n → Fin n → ℚ) (hsym : ∀ i j, A i j = A j i) (x : Fin n → ℝ)
+    (k : Fin n) (rest : List (Fin n)) :
+    listQ (schur A k) x rest = listQ A x rest -
+      (rest.map fun j => (A k j : ℝ) * x j).sum ^ 2 / (A k k : ℝ) := by
+  set R := (rest.map fun j => (A k j : ℝ) * x j).sum with hR
+  have inner : ∀ i, (rest.map fun j => ((schur A k i j : ℚ) : ℝ) * x i * x j).sum =
+      (rest.map fun j => (A i j : ℝ) * x i * x j).sum - (A k i : ℝ) * x i * R / (A k k : ℝ) := by
+    intro i
+    have e : (rest.map fun j => ((schur A k i j : ℚ) : ℝ) * x i * x j) =
+        rest.map fun j => (A i j : ℝ) * x i * x j -
+          ((A k i : ℝ) * x i / (A k k : ℝ)) * ((A k j : ℝ) * x j) :=
+      List.map_congr_left fun j _ => by
+        simp only [schur, Rat.cast_sub, Rat.cast_mul, Rat.cast_div]
+        rw [hsym i k]
+        ring
+    rw [e, list_sum_map_sub, List.sum_map_mul_left, ← hR]
+    ring
+  simp only [listQ, inner]
+  rw [list_sum_map_sub]
+  have e : (rest.map fun i => (A k i : ℝ) * x i * R / (A k k : ℝ)).sum = R ^ 2 / (A k k : ℝ) := by
+    have e' : (rest.map fun i => (A k i : ℝ) * x i * R / (A k k : ℝ)) =
+        rest.map fun i => (R / (A k k : ℝ)) * ((A k i : ℝ) * x i) :=
+      List.map_congr_left fun i _ => by ring
+    rw [e', List.sum_map_mul_left, ← hR]
+    ring
+  rw [e]
+
+theorem ldlPos_sound (x : Fin n → ℝ) (l : List (Fin n)) :
+    ∀ A : Fin n → Fin n → ℚ, (∀ i j, A i j = A j i) → ldlPos A l = true → 0 ≤ listQ A x l := by
+  induction l with
+  | nil => intro A _ _; simp [listQ]
+  | cons k rest ih =>
+      intro A hsym h
+      simp only [ldlPos, Bool.and_eq_true, decide_eq_true_eq, freeze_eq] at h
+      have hpos : (0 : ℝ) < (A k k : ℝ) := by exact_mod_cast h.1
+      have hS : ∀ i j, schur A k i j = schur A k j i := by
+        intro i j
+        simp only [schur]
+        rw [hsym i j, hsym i k, hsym k j]
+        ring
+      have hrest := ih (schur A k) hS h.2
+      rw [listQ_schur A hsym] at hrest
+      rw [listQ_cons A hsym]
+      set R := (rest.map fun j => (A k j : ℝ) * x j).sum
+      have hsq : 0 ≤ (A k k : ℝ) * (x k + R / (A k k : ℝ)) ^ 2 := by positivity
+      have e : (A k k : ℝ) * (x k + R / (A k k : ℝ)) ^ 2 =
+          (A k k : ℝ) * x k ^ 2 + 2 * x k * R + R ^ 2 / (A k k : ℝ) := by
+        field_simp
+        ring
+      linarith
+
+theorem listQ_finRange (A : Fin n → Fin n → ℚ) (x : Fin n → ℝ) :
+    listQ A x (List.finRange n) = ∑ i, ∑ j, (A i j : ℝ) * x i * x j := by
+  simp only [listQ, Fin.sum_univ_def]
+
+/-- The midpoint of a matrix entry on a cell. -/
+def midEntry (e : MExpr n) (c : Fin n → ℚ) (i j : Fin n) : ℚ := (entry e i j).evalQ c
+
+/-- A radius for a matrix entry on a cell. -/
+def devEntry (e : MExpr n) (c r : Fin n → ℚ) (i j : Fin n) : ℚ :=
+  max (midEntry e c i j - (entry e i j).lowerB c r) ((entry e i j).upperB c r - midEntry e c i j)
+
+/-- The midpoint matrix with each diagonal lowered by its row's total radius. -/
+def shifted (e : MExpr n) (c r : Fin n → ℚ) (i j : Fin n) : ℚ :=
+  if i = j then midEntry e c i j - (List.ofFn (devEntry e c r i)).sum else midEntry e c i j
+
+theorem abs_sub_mid_le (e : MExpr n) {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx : InBox c r x)
+    (i j : Fin n) :
+    |(entry e i j).denote x - (midEntry e c i j : ℝ)| ≤ (devEntry e c r i j : ℝ) := by
+  have h₁ := (entry e i j).lowerB_le hx
+  have h₂ := (entry e i j).le_upperB hx
+  have m₁ := le_max_left (midEntry e c i j - (entry e i j).lowerB c r)
+    ((entry e i j).upperB c r - midEntry e c i j)
+  have m₂ := le_max_right (midEntry e c i j - (entry e i j).lowerB c r)
+    ((entry e i j).upperB c r - midEntry e c i j)
+  have m₁' : ((midEntry e c i j : ℝ) - ((entry e i j).lowerB c r : ℝ)) ≤
+      (devEntry e c r i j : ℝ) := by exact_mod_cast m₁
+  have m₂' : (((entry e i j).upperB c r : ℝ) - (midEntry e c i j : ℝ)) ≤
+      (devEntry e c r i j : ℝ) := by exact_mod_cast m₂
+  exact abs_le.mpr ⟨by linarith, by linarith⟩
+
+theorem midEntry_symm (e : MExpr n) (c : Fin n → ℚ) (i j : Fin n) :
+    midEntry e c i j = midEntry e c j i := by
+  simp [midEntry, entry, MExpr.evalQ, add_comm]
+
+theorem shifted_symm (e : MExpr n) (c r : Fin n → ℚ) (i j : Fin n) :
+    shifted e c r i j = shifted e c r j i := by
+  by_cases h : i = j
+  · subst h
+    rfl
+  · simp [shifted, h, Ne.symm h, midEntry_symm e c i j]
+
+/-- If the lowered midpoint matrix is positive definite, every matrix in the cell is nonnegative
+as a quadratic form. -/
+theorem quad_nonneg_of_ldl {e : MExpr n} {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx : InBox c r x)
+    (h : ldlPos (shifted e c r) (List.finRange n) = true) (u : Fin n → ℝ) :
+    0 ≤ ∑ i, ∑ j, (entry e i j).denote x * u i * u j := by
+  have hA := ldlPos_sound u _ _ (shifted_symm e c r) h
+  rw [listQ_finRange] at hA
+  let N : Fin n → Fin n → ℝ := fun i j => (entry e i j).denote x - (shifted e c r i j : ℝ)
+  have hNsym : ∀ i j, N i j = N j i := by
+    intro i j
+    simp only [N, shifted_symm e c r i j]
+    congr 1
+    simp only [entry, MExpr.denote]
+    ring
+  have hdev : ∀ i j, 0 ≤ (devEntry e c r i j : ℝ) := fun i j =>
+    (abs_nonneg _).trans (abs_sub_mid_le e hx i j)
+  have hNdom : ∀ i, ∑ j, (if j = i then 0 else |N i j|) ≤ N i i := by
+    intro i
+    have hsum : ((List.ofFn (devEntry e c r i)).sum : ℚ) = ∑ j, devEntry e c r i j := by
+      rw [List.sum_ofFn]
+    have hsumR : (((List.ofFn (devEntry e c r i)).sum : ℚ) : ℝ) =
+        ∑ j, (devEntry e c r i j : ℝ) := by
+      rw [hsum]
+      push_cast
+      rfl
+    have hNii : N i i = (entry e i i).denote x - (midEntry e c i i : ℝ) +
+        ∑ j, (devEntry e c r i j : ℝ) := by
+      simp only [N, shifted, ↓reduceIte, Rat.cast_sub, hsumR]
+      ring
+    have hoff : ∀ j, (if j = i then (0 : ℝ) else |N i j|) ≤
+        (if j = i then 0 else (devEntry e c r i j : ℝ)) := by
+      intro j
+      by_cases hj : j = i
+      · simp [hj]
+      · have hne : i ≠ j := Ne.symm hj
+        simpa [hj, N, shifted, hne] using abs_sub_mid_le e hx i j
+    have hsplit : ∑ j, (devEntry e c r i j : ℝ) =
+        (devEntry e c r i i : ℝ) + ∑ j, (if j = i then 0 else (devEntry e c r i j : ℝ)) := by
+      rw [← Finset.add_sum_erase _ _ (Finset.mem_univ i)]
+      congr 1
+      rw [← Finset.add_sum_erase (a := i) _ (fun j => if j = i then (0 : ℝ) else
+        (devEntry e c r i j : ℝ)) (Finset.mem_univ i)]
+      simp only [↓reduceIte, zero_add]
+      exact Finset.sum_congr rfl fun j hj => by simp [Finset.ne_of_mem_erase hj]
+    have hdiag := (abs_le.mp (abs_sub_mid_le e hx i i)).1
+    have hle := Finset.sum_le_sum fun j (_ : j ∈ Finset.univ) => hoff j
+    rw [hNii, hsplit]
+    linarith
+  have hN := quadForm_nonneg_of_dominant N hNsym hNdom u
+  have hadd : ∑ i, ∑ j, (entry e i j).denote x * u i * u j =
+      ∑ i, ∑ j, N i j * u i * u j + ∑ i, ∑ j, (shifted e c r i j : ℝ) * u i * u j := by
+    rw [← Finset.sum_add_distrib]
+    refine Finset.sum_congr rfl fun i _ => ?_
+    rw [← Finset.sum_add_distrib]
+    exact Finset.sum_congr rfl fun j _ => by simp only [N]; ring
+  rw [hadd]
+  linarith
+
+/-- A cell passes by diagonal dominance or, failing that, by exact `LDLᵀ`. -/
+def cellQuad (e : MExpr n) (c r : Fin n → ℚ) : Bool :=
+  (List.finRange n).all (fun i => decide (0 < rowMargin e c r i)) ||
+    ldlPos (shifted e c r) (List.finRange n)
+
+/-- Checks `0 ≤ e` on the box of radius `ρ` around `0`. -/
+def quadOn (e : MExpr n) (fuel : ℕ) (ρ : Fin n → ℚ) : Bool :=
+  decide (e.evalQ (fun _ => 0) = 0) &&
+    (List.finRange n).all (fun i => decide ((e.slopeE i).evalQ (fun _ => 0) = 0)) &&
+    refine (cellQuad e) (fun _ r => widestAxis r) fuel (fun _ => 0) ρ
+
 theorem quadOn_sound {e : MExpr n} {fuel : ℕ} {ρ : Fin n → ℚ} (h : quadOn e fuel ρ = true)
     {x : Fin n → ℝ} (hx : InBox (fun _ => 0) ρ x) : 0 ≤ e.denote x := by
   simp only [quadOn, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     List.mem_finRange, forall_true_left] at h
   obtain ⟨⟨h0, hs⟩, hr⟩ := h
-  have hdom : ∀ i, ∑ j, (if j = i then 0 else |(entry e i j).denote x|) ≤
-      (entry e i i).denote x := by
-    intro i
+  have hq : 0 ≤ ∑ i, ∑ j, (entry e i j).denote x * x i * x j := by
     refine refine_sound
-      (P := fun x => ∑ j, (if j = i then 0 else |(entry e i j).denote x|) ≤
-        (entry e i i).denote x) ?_ hr hx
+      (P := fun y => 0 ≤ ∑ i, ∑ j, (entry e i j).denote y * x i * x j) ?_ hr hx
     intro c r ht y hy
-    simp only [List.all_eq_true, List.mem_finRange, decide_eq_true_eq, forall_true_left] at ht
-    exact dominant_of_rowMargin hy (ht i)
-  have hsym : ∀ i j, (entry e i j).denote x = (entry e j i).denote x := by
-    intro i j
-    simp only [entry, MExpr.denote]
-    ring
-  have hq := quadForm_nonneg_of_dominant (fun i j => (entry e i j).denote x) hsym hdom x
+    simp only [cellQuad, Bool.or_eq_true] at ht
+    rcases ht with hd | hl
+    · simp only [List.all_eq_true, List.mem_finRange, decide_eq_true_eq, forall_true_left] at hd
+      refine quadForm_nonneg_of_dominant (fun i j => (entry e i j).denote y) ?_
+        (fun i => dominant_of_rowMargin hy (hd i)) x
+      intro i j
+      simp only [entry, MExpr.denote]
+      ring
+    · exact quad_nonneg_of_ldl hy hl x
   have hexp : e.denote x = ∑ i, ∑ j, ((e.slopeE i).slopeE j).denote x * x i * x j := by
     rw [e.denote_eq_slopes x, h0]
     simp only [Rat.cast_zero, zero_add]
@@ -662,5 +868,20 @@ theorem reversedVanDerPol_certified {z : ℝ → Fin 2 → ℝ} {T : ℝ}
   refine ⟨by simpa using h₀, by simpa using h₁, ?_⟩
   rw [hV, hV] at hdec
   simpa using hdec
+
+/-- Diagonal dominance rejects this form, since `6/5 > 1` in its first row. Exact `LDLᵀ` accepts
+it, since its determinant is `2 - 36/25 > 0`. -/
+theorem ldl_accepts :
+    quadOn (MExpr.normalize (.add (.add (.mul (.var 0) (.var 0))
+      (.mul (.const (12 / 5)) (.mul (.var 0) (.var 1))))
+      (.mul (.const 2) (.mul (.var 1) (.var 1)))) : MExpr 2) 0 ![1, 1] = true := by
+  decide +kernel
+
+/-- The indefinite form `x² + 3 x y + y²` is rejected. -/
+theorem ldl_rejects_indefinite :
+    quadOn (MExpr.normalize (.add (.add (.mul (.var 0) (.var 0))
+      (.mul (.const 3) (.mul (.var 0) (.var 1))))
+      (.mul (.var 1) (.var 1))) : MExpr 2) 6 ![1, 1] = false := by
+  decide +kernel
 
 end Smooth.Dynamics.LyapunovN
