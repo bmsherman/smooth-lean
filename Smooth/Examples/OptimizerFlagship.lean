@@ -98,15 +98,18 @@ def bernsteinRegression : Term [] .real :=
       (.powNat 12 (.binaryOp .sub (.var .here) (.ratLit (1 / 2)))))
     (.binaryOp .div (.var .here) (.ratLit 100))))
 
+/-- The original term needs little search, and a failing check exhausts its whole budget. -/
+def regressionCfg : EvalConfig := { prec := 24, optSteps := 4 }
+
 /-- The optimized form alone cannot prove this bound. -/
 theorem bernsteinRegression_optimized_fails :
-    checkClosedBound flagshipCfg (optimize bernsteinRegression) (10097 / 10000) (10098 / 10000) =
+    checkClosedBound regressionCfg (optimize bernsteinRegression) (10097 / 10000) (10098 / 10000) =
       false := by
   decide +kernel
 
 /-- `checkBestBound` keeps the proof available from the original term. -/
 theorem bernsteinRegression_best_passes :
-    checkBestBound flagshipCfg bernsteinRegression (10097 / 10000) (10098 / 10000) = true := by
+    checkBestBound regressionCfg bernsteinRegression (10097 / 10000) (10098 / 10000) = true := by
   decide +kernel
 
 end Smooth.Lang.Opt
