@@ -397,7 +397,10 @@ theorem freeze_eq (A : Fin n → Fin n → ℚ) : freeze A = A := by
 /-- Exact `LDLᵀ`: every pivot on the list is positive. -/
 def ldlPos (A : Fin n → Fin n → ℚ) : List (Fin n) → Bool
   | [] => true
-  | k :: rest => decide (0 < A k k) && ldlPos (freeze (schur A k)) rest
+  | k :: rest =>
+      decide (0 < A k k) &&
+        let t := buildRows (schur A k)
+        ldlPos (readRows t) rest
 
 theorem listQ_cons (A : Fin n → Fin n → ℚ) (hsym : ∀ i j, A i j = A j i) (x : Fin n → ℝ)
     (k : Fin n) (rest : List (Fin n)) :
@@ -461,7 +464,7 @@ theorem ldlPos_sound (x : Fin n → ℝ) (l : List (Fin n)) :
   | nil => intro A _ _; simp [listQ]
   | cons k rest ih =>
       intro A hsym h
-      simp only [ldlPos, Bool.and_eq_true, decide_eq_true_eq, freeze_eq] at h
+      simp only [ldlPos, Bool.and_eq_true, decide_eq_true_eq, readRows_buildRows, freeze_eq] at h
       have hpos : (0 : ℝ) < (A k k : ℝ) := by exact_mod_cast h.1
       have hS : ∀ i j, schur A k i j = schur A k j i := by
         intro i j
