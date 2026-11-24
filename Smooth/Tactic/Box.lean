@@ -21,9 +21,11 @@ example (x y : ℝ) (hx : x ∈ Set.Icc (-1) 1) (hy : |y| ≤ 1) : x * y < 2 + x
   smooth_box
 ```
 
-The tactic reads the goal and bounds, builds an `MExpr`, and asks the kernel to run `posBox`. The
-result is connected back to the original goal by `norm_num` and `linarith`, so a reification bug
-can only make the tactic fail.
+The tactic reads the goal and bounds into an `FExpr`. A polynomial goal is checked by `posBox`
+through `FExpr.toPoly?`, and any other goal by `posF`. Both results are stated about
+`FExpr.denote` and connected back to the original goal by `push_cast` and `linarith`, so a
+reification bug can only make the tactic fail. `smooth_ode` reads vector fields with the same
+reader, printed as `MExpr`.
 -/
 
 namespace Smooth.Multi
@@ -45,6 +47,23 @@ theorem posBoxIcc_sound {n : ℕ} {e : MExpr n} {fuel : ℕ} {lo hi : Fin n → 
   simp only [midOf, radOf]
   push_cast
   exact abs_le.mpr ⟨by linarith [(hx i).1], by linarith [(hx i).2]⟩
+
+/-- Checks `0 < e` on the box `[lo, hi]` with the polynomial engine. Fails for an `e` outside the
+polynomial fragment. -/
+def posPolyIcc {n : ℕ} (e : FExpr n) (fuel : ℕ) (lo hi : Fin n → ℚ) : Bool :=
+  match e.toPoly? with
+  | some p => posBoxIcc p fuel lo hi
+  | none => false
+
+theorem posPolyIcc_sound {n : ℕ} {e : FExpr n} {fuel : ℕ} {lo hi : Fin n → ℚ}
+    (h : posPolyIcc e fuel lo hi = true) {x : Fin n → ℝ}
+    (hx : ∀ i, (lo i : ℝ) ≤ x i ∧ x i ≤ (hi i : ℝ)) : 0 < e.denote x := by
+  unfold posPolyIcc at h
+  split at h
+  · rename_i p hp
+    rw [← FExpr.denote_toPoly? hp]
+    exact posBoxIcc_sound h hx
+  · exact absurd h Bool.false_ne_true
 
 end Smooth.Multi
 
@@ -100,119 +119,117 @@ def ratSyntax (q : Rat) : MetaM Term := do
     return ← if q.num < 0 then `((-($num : ℚ) : ℚ)) else `((($num : ℚ) : ℚ))
   if q.num < 0 then `((-($num : ℚ) / ($den : ℚ) : ℚ)) else `((($num : ℚ) / ($den : ℚ) : ℚ))
 
-/-- Reifies a real polynomial. `atom` assigns a coordinate to each non-arithmetic leaf. -/
-partial def reifyWith (atom : Expr → StateT (Array Expr) MetaM (Option Nat)) (e : Expr) :
-    StateT (Array Expr) MetaM Term := do
-  let reify := reifyWith atom
-  if let some q ← constQ? e then
-    let qs ← ratSyntax q
-    return ← `(Smooth.Multi.MExpr.const $qs)
+/-- A reified real expression. Variables are numbered in order of first appearance, and a
+reified tree is printed either as an `MExpr` or as an `FExpr`. -/
+inductive RExpr where
+  | const (q : Rat)
+  | var (i : Nat)
+  | neg (a : RExpr)
+  | add (a b : RExpr)
+  | sub (a b : RExpr)
+  | mul (a b : RExpr)
+  | div (a b : RExpr)
+  | pow (a : RExpr) (k : Nat)
+  | sin (a : RExpr)
+  | cos (a : RExpr)
+  | exp (a : RExpr)
+  deriving Inhabited
+
+/-- Reifies a real expression. `atom` assigns a coordinate to each leaf that is not arithmetic or,
+when `elementary` holds, `sin`, `cos`, `exp`, or a division. Without `elementary`, only division by
+a nonzero rational constant is accepted, so the result is a polynomial. -/
+partial def reifyR (elementary : Bool) (atom : Expr → StateT (Array Expr) MetaM (Option Nat))
+    (e : Expr) : StateT (Array Expr) MetaM RExpr := do
+  let go := reifyR elementary atom
+  if let some q ← constQ? e then return .const q
   let e := e.consumeMData
   match e.getAppFnArgs with
-  | (``HAdd.hAdd, #[_, _, _, _, a, b]) =>
-      let a' ← reify a
-      let b' ← reify b
-      `(Smooth.Multi.MExpr.add $a' $b')
-  | (``HSub.hSub, #[_, _, _, _, a, b]) =>
-      let a' ← reify a
-      let b' ← reify b
-      `(Smooth.Multi.MExpr.sub $a' $b')
-  | (``HMul.hMul, #[_, _, _, _, a, b]) =>
-      let a' ← reify a
-      let b' ← reify b
-      `(Smooth.Multi.MExpr.mul $a' $b')
+  | (``HAdd.hAdd, #[_, _, _, _, a, b]) => return .add (← go a) (← go b)
+  | (``HSub.hSub, #[_, _, _, _, a, b]) => return .sub (← go a) (← go b)
+  | (``HMul.hMul, #[_, _, _, _, a, b]) => return .mul (← go a) (← go b)
   | (``HDiv.hDiv, #[_, _, _, _, a, b]) =>
+      if elementary then return .div (← go a) (← go b)
       match ← constQ? b with
       | some q =>
           if q = 0 then throwError "smooth_box: division by zero"
-          let a' ← reify a
-          let qs ← ratSyntax q⁻¹
-          `(Smooth.Multi.MExpr.mul $a' (Smooth.Multi.MExpr.const $qs))
+          return .div (← go a) (.const q)
       | none => throwError "smooth_box: only division by a rational constant is supported"
-  | (``Neg.neg, #[_, _, a]) =>
-      let a' ← reify a
-      `(Smooth.Multi.MExpr.sub (Smooth.Multi.MExpr.const 0) $a')
+  | (``Neg.neg, #[_, _, a]) => return .neg (← go a)
   | (``HPow.hPow, #[_, _, _, _, a, k]) =>
       let k' ← whnf k
       let some m := (match k' with | .lit (.natVal v) => some v | _ => k'.nat?)
         | throwError "smooth_box: exponent must be a numeral"
-      if m = 0 then
-        return ← `(Smooth.Multi.MExpr.const 1)
-      let a' ← reify a
+      return .pow (← go a) m
+  | (``Real.sin, #[a]) => if elementary then return .sin (← go a) else leaf e
+  | (``Real.cos, #[a]) => if elementary then return .cos (← go a) else leaf e
+  | (``Real.exp, #[a]) => if elementary then return .exp (← go a) else leaf e
+  | _ => leaf e
+where
+  leaf (e : Expr) : StateT (Array Expr) MetaM RExpr := do
+    match ← atom e with
+    | some i => return .var i
+    | none => throwError "smooth_box: unsupported term{indentExpr e}"
+
+/-- Registers a free variable as the next coordinate. -/
+def fvarAtom (e : Expr) : StateT (Array Expr) MetaM (Option Nat) := do
+  unless e.isFVar do return none
+  let vars ← get
+  match vars.findIdx? (· == e) with
+  | some i => return some i
+  | none =>
+      modify (·.push e)
+      return some vars.size
+
+namespace RExpr
+
+/-- Whether the polynomial engine accepts the expression, matching `FExpr.toPoly?`. -/
+def isPoly : RExpr → Bool
+  | .const _ | .var _ => true
+  | .neg a | .pow a _ => a.isPoly
+  | .add a b | .sub a b | .mul a b => a.isPoly && b.isPoly
+  | .div a (.const _) => a.isPoly
+  | _ => false
+
+/-- The expression as `FExpr` syntax. -/
+partial def fexpr : RExpr → MetaM Term
+  | .const q => do `(Smooth.Multi.FExpr.const $(← ratSyntax q))
+  | .var i => `(Smooth.Multi.FExpr.var $(Syntax.mkNumLit (toString i)))
+  | .neg a => do `(Smooth.Multi.FExpr.neg $(← a.fexpr))
+  | .add a b => do `(Smooth.Multi.FExpr.add $(← a.fexpr) $(← b.fexpr))
+  | .sub a b => do `(Smooth.Multi.FExpr.sub $(← a.fexpr) $(← b.fexpr))
+  | .mul a b => do `(Smooth.Multi.FExpr.mul $(← a.fexpr) $(← b.fexpr))
+  | .div a b => do `(Smooth.Multi.FExpr.div $(← a.fexpr) $(← b.fexpr))
+  | .pow a k => do `(Smooth.Multi.FExpr.pow $(← a.fexpr) $(Syntax.mkNumLit (toString k)))
+  | .sin a => do `(Smooth.Multi.FExpr.sin $(← a.fexpr))
+  | .cos a => do `(Smooth.Multi.FExpr.cos $(← a.fexpr))
+  | .exp a => do `(Smooth.Multi.FExpr.exp $(← a.fexpr))
+
+/-- The expression as `MExpr` syntax, written as `FExpr.toPoly?` would compute it. -/
+partial def mexpr : RExpr → MetaM Term
+  | .const q => do `(Smooth.Multi.MExpr.const $(← ratSyntax q))
+  | .var i => `(Smooth.Multi.MExpr.var $(Syntax.mkNumLit (toString i)))
+  | .neg a => do `(Smooth.Multi.MExpr.sub (Smooth.Multi.MExpr.const 0) $(← a.mexpr))
+  | .add a b => do `(Smooth.Multi.MExpr.add $(← a.mexpr) $(← b.mexpr))
+  | .sub a b => do `(Smooth.Multi.MExpr.sub $(← a.mexpr) $(← b.mexpr))
+  | .mul a b => do `(Smooth.Multi.MExpr.mul $(← a.mexpr) $(← b.mexpr))
+  | .div a (.const q) => do
+      `(Smooth.Multi.MExpr.mul $(← a.mexpr) (Smooth.Multi.MExpr.const $(← ratSyntax q⁻¹)))
+  | .pow _ 0 => `(Smooth.Multi.MExpr.const 1)
+  | .pow a k => do
+      let a' ← a.mexpr
       let mut out := a'
-      for _ in [1:m] do
+      for _ in [1:k] do
         out ← `(Smooth.Multi.MExpr.mul $out $a')
       return out
-  | _ =>
-      match ← atom e with
-      | some i =>
-          let lit := Syntax.mkNumLit (toString i)
-          `(Smooth.Multi.MExpr.var $lit)
-      | none => throwError "smooth_box: unsupported term{indentExpr e}"
+  | _ => throwError "smooth_box: not a polynomial"
 
-/-- Reifies a real polynomial, collecting its free variables. -/
-def reify (e : Expr) : StateT (Array Expr) MetaM Term :=
-  reifyWith (fun e => do
-    unless e.isFVar do return none
-    let vars ← get
-    match vars.findIdx? (· == e) with
-    | some i => return some i
-    | none =>
-        modify (·.push e)
-        return some vars.size) e
+end RExpr
 
-/-- Reifies an elementary expression, keeping its syntactic shape. -/
-partial def reifyF (e : Expr) : StateT (Array Expr) MetaM Term := do
-  if let some q ← constQ? e then
-    let qs ← ratSyntax q
-    return ← `(Smooth.Multi.FExpr.const $qs)
-  let e := e.consumeMData
-  match e.getAppFnArgs with
-  | (``HAdd.hAdd, #[_, _, _, _, a, b]) =>
-      let a' ← reifyF a
-      let b' ← reifyF b
-      `(Smooth.Multi.FExpr.add $a' $b')
-  | (``HSub.hSub, #[_, _, _, _, a, b]) =>
-      let a' ← reifyF a
-      let b' ← reifyF b
-      `(Smooth.Multi.FExpr.sub $a' $b')
-  | (``HMul.hMul, #[_, _, _, _, a, b]) =>
-      let a' ← reifyF a
-      let b' ← reifyF b
-      `(Smooth.Multi.FExpr.mul $a' $b')
-  | (``HDiv.hDiv, #[_, _, _, _, a, b]) =>
-      let a' ← reifyF a
-      let b' ← reifyF b
-      `(Smooth.Multi.FExpr.div $a' $b')
-  | (``Neg.neg, #[_, _, a]) =>
-      let a' ← reifyF a
-      `(Smooth.Multi.FExpr.neg $a')
-  | (``HPow.hPow, #[_, _, _, _, a, k]) =>
-      let k' ← whnf k
-      let some m := (match k' with | .lit (.natVal v) => some v | _ => k'.nat?)
-        | throwError "smooth_box: exponent must be a numeral"
-      let a' ← reifyF a
-      let mLit := Syntax.mkNumLit (toString m)
-      `(Smooth.Multi.FExpr.pow $a' $mLit)
-  | (``Real.sin, #[a]) =>
-      let a' ← reifyF a
-      `(Smooth.Multi.FExpr.sin $a')
-  | (``Real.cos, #[a]) =>
-      let a' ← reifyF a
-      `(Smooth.Multi.FExpr.cos $a')
-  | (``Real.exp, #[a]) =>
-      let a' ← reifyF a
-      `(Smooth.Multi.FExpr.exp $a')
-  | _ =>
-      unless e.isFVar do throwError "smooth_box: unsupported term{indentExpr e}"
-      let vars ← get
-      let i ← match vars.findIdx? (· == e) with
-        | some i => pure i
-        | none =>
-            modify (·.push e)
-            pure vars.size
-      let lit := Syntax.mkNumLit (toString i)
-      `(Smooth.Multi.FExpr.var $lit)
+/-- Reifies a real polynomial as `MExpr` syntax. `atom` assigns a coordinate to each
+non-arithmetic leaf. `smooth_ode` uses it to read vector fields. -/
+def reifyWith (atom : Expr → StateT (Array Expr) MetaM (Option Nat)) (e : Expr) :
+    StateT (Array Expr) MetaM Term := do
+  (← reifyR false atom e).mexpr
 
 /-- Evaluates a closed Boolean check with compiled code. -/
 def evalBool (e : Expr) : MetaM Bool := unsafe evalExpr Bool (mkConst ``Bool) e
@@ -263,98 +280,60 @@ def boundVectors (vars : Array Expr) : TacticM (Term × Term × Term) := do
     xs := xs.push (← Term.exprToSyntax x)
   return (← vecSyntax los, ← vecSyntax his, ← vecSyntax xs)
 
-/-- Proves an elementary inequality, trying increasing precision and splitting budgets. -/
-def runBoxF (small large : Expr) : TacticM Unit := withMainContext do
-  let (eSyn, vars) ← (do
-    let a ← reifyF large
-    let b ← reifyF small
-    `(Smooth.Multi.FExpr.sub $a $b) : StateT (Array Expr) MetaM Term).run #[]
+/-- Proves `small < large` for the reified difference `e`. A polynomial goes to `posPolyIcc`
+with increasing splitting budgets, anything else to `posFIcc` with increasing precision. Both
+soundness theorems speak about `FExpr.denote`, so one script finishes either check. -/
+def runChecks (e : RExpr) (vars : Array Expr) : TacticM Unit := withMainContext do
   if vars.isEmpty then throwError "smooth_box: the goal has no variables"
+  let eSyn ← e.fexpr
   let nLit := Syntax.mkNumLit (toString vars.size)
   let (loV, hiV, xV) ← boundVectors vars
-  for (prec, terms) in [(24, 8), (40, 14), (64, 20)] do
-    for fuel in [0, 4, 8, 12, 16] do
-      let pLit := Syntax.mkNumLit (toString prec)
-      let tLit := Syntax.mkNumLit (toString terms)
-      let fLit := Syntax.mkNumLit (toString fuel)
-      let check ← `(Smooth.Multi.posFIcc ($eSyn : Smooth.Multi.FExpr $nLit) $pLit $tLit $fLit
-        $loV $hiV)
-      let checkE ← Term.withSynthesize <| Term.elabTermEnsuringType check (mkConst ``Bool)
-      let checkE ← instantiateMVars checkE
-      let passes ← try evalBool checkE catch _ => pure true
-      unless passes do continue
-      let saved ← saveState
-      try
-        let attempt ← `(tactic| (
-          have hsmoothcheck : $check = true := by decide +kernel
-          have hsmoothpos := Smooth.Multi.posFIcc_sound hsmoothcheck (x := $xV) (by
-            intro i
-            fin_cases i <;> refine ⟨?_, ?_⟩ <;> simp <;> linarith)
-          simp only [Smooth.Multi.FExpr.denote, Fin.isValue, Matrix.cons_val] at hsmoothpos
-          push_cast at hsmoothpos
-          linarith))
-        Term.withoutErrToSorry <| withoutRecover <| evalTactic attempt
-        return
-      catch _ =>
-        saved.restore
-  throwError "smooth_box: no certificate found up to 64-bit precision and 16 splits per path"
+  let lit (k : Nat) := Syntax.mkNumLit (toString k)
+  let (checks, limit) ← if e.isPoly then
+      pure ((← [4, 8, 12, 16, 20, 24].mapM fun fuel => do
+        return (← `(Smooth.Multi.posPolyIcc ($eSyn : Smooth.Multi.FExpr $nLit) $(lit fuel)
+          $loV $hiV), ← `(Smooth.Multi.posPolyIcc_sound))), "24 splits per path")
+    else
+      pure ((← ([(24, 8), (40, 14), (64, 20)].flatMap fun (prec, terms) =>
+          [0, 4, 8, 12, 16].map fun fuel => (prec, terms, fuel)).mapM fun (prec, terms, fuel) => do
+        return (← `(Smooth.Multi.posFIcc ($eSyn : Smooth.Multi.FExpr $nLit) $(lit prec)
+          $(lit terms) $(lit fuel) $loV $hiV), ← `(Smooth.Multi.posFIcc_sound))),
+        "64-bit precision and 16 splits per path")
+  let mut lastErr : Option Exception := none
+  for (check, sound) in checks do
+    let checkE ← Term.withSynthesize <| Term.elabTermEnsuringType check (mkConst ``Bool)
+    let passes ← try evalBool (← instantiateMVars checkE) catch _ => pure true
+    unless passes do continue
+    let saved ← saveState
+    try
+      let attempt ← `(tactic| (
+        have hsmoothcheck : $check = true := by decide +kernel
+        have hsmoothpos := $sound hsmoothcheck (x := $xV) (by
+          intro i
+          fin_cases i <;> refine ⟨?_, ?_⟩ <;> simp <;> linarith)
+        simp only [Smooth.Multi.FExpr.denote, Fin.isValue, Matrix.cons_val] at hsmoothpos
+        push_cast at hsmoothpos
+        linarith))
+      Term.withoutErrToSorry <| withoutRecover <| evalTactic attempt
+      return
+    catch ex =>
+      lastErr := some ex
+      saved.restore
+  match lastErr with
+  | some ex => throwError "smooth_box: no certificate found up to {limit}\n{ex.toMessageData}"
+  | none => throwError "smooth_box: no certificate found up to {limit}"
 
-/-- Proves the goal, trying increasing splitting budgets. -/
+/-- Proves the goal from the variable bounds in the context. -/
 def runBox : TacticM Unit := withMainContext do
   evalTactic (← `(tactic| intros))
   evalTactic (← `(tactic| try simp only [Set.mem_Icc, abs_le] at *))
   evalTactic (← `(tactic| try casesm* _ ∧ _))
   withMainContext do
-    let goal ← getMainTarget
-    let (small, large, _) ← goalSides goal
-    let polyResult ← try
-        some <$> ((do
-          let a ← reify large
-          let b ← reify small
-          `(Smooth.Multi.MExpr.sub $a $b) : StateT (Array Expr) MetaM Term).run #[])
-      catch _ => pure none
-    let some (eSyn, vars) := polyResult
-      | runBoxF small large
-    if vars.isEmpty then
-      throwError "smooth_box: the goal has no variables"
-    let mut los : Array Term := #[]
-    let mut his : Array Term := #[]
-    let mut xs : Array Term := #[]
-    for x in vars do
-      let (lo?, hi?) ← findBounds x
-      let some lo := lo? | throwError "smooth_box: no rational lower bound for {x}"
-      let some hi := hi? | throwError "smooth_box: no rational upper bound for {x}"
-      los := los.push (← ratSyntax lo)
-      his := his.push (← ratSyntax hi)
-      xs := xs.push (← Term.exprToSyntax x)
-    let nLit := Syntax.mkNumLit (toString vars.size)
-    let loV ← vecSyntax los
-    let hiV ← vecSyntax his
-    let xV ← vecSyntax xs
-    let finish ← `(tactic| linarith)
-    let mut lastErr : Option Exception := none
-    for fuel in [4, 8, 12, 16, 20, 24] do
-      let fuelLit := Syntax.mkNumLit (toString fuel)
-      let saved ← saveState
-      try
-        let attempt ← `(tactic| (
-          have hsmoothcheck :
-              Smooth.Multi.posBoxIcc ($eSyn : Smooth.Multi.MExpr $nLit) $fuelLit $loV $hiV =
-                true := by decide +kernel
-          have hsmoothpos := Smooth.Multi.posBoxIcc_sound hsmoothcheck (x := $xV) (by
-            intro i
-            fin_cases i <;> refine ⟨?_, ?_⟩ <;> simp <;> linarith)
-          norm_num [Smooth.Multi.MExpr.denote] at hsmoothpos
-          $finish:tactic))
-        Term.withoutErrToSorry <| withoutRecover <| evalTactic attempt
-        return
-      catch ex =>
-        lastErr := some ex
-        saved.restore
-    match lastErr with
-    | some ex =>
-        throwError "smooth_box: no certificate found up to 24 splits per path\n{ex.toMessageData}"
-    | none => throwError "smooth_box: failed"
+    let (small, large, _) ← goalSides (← getMainTarget)
+    let (e, vars) ← (do
+      return .sub (← reifyR true fvarAtom large) (← reifyR true fvarAtom small)
+      : StateT (Array Expr) MetaM RExpr).run #[]
+    runChecks e vars
 
 end
 
@@ -385,6 +364,13 @@ example (x : ℝ) (hx : 0 ≤ x) (hx' : x ≤ 2) : x / (1 + x ^ 2) < 3 / 5 := by
   smooth_box
 
 example (t : ℝ) (ht : |t| ≤ 1) : Real.cos t + t ^ 2 / 4 > 1 / 2 := by
+  smooth_box
+
+-- Negation, a zeroth power, and division by a constant stay in the polynomial engine.
+example (x : ℝ) (hx : -1 ≤ x) (hx' : x ≤ 1) : -(x ^ 3) / 3 + x ^ 0 > 1 / 2 := by
+  smooth_box
+
+example (x y : ℝ) (hx : |x| ≤ 1) (hy : |y| ≤ 1) : -(x * y) ≤ 1 + (x - y) ^ 2 := by
   smooth_box
 
 end Examples

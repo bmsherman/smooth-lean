@@ -11,6 +11,10 @@ public import Smooth.Interval.Elementary
 `FExpr` extends box expressions with powers, division, `sin`, `cos`, and `exp`. Its enclosures use
 the repository's verified `SInterval` functions, and `posF` splits along the widest axis until
 every cell is certified positive. Division follows Lean's convention `x / 0 = 0`.
+
+`MExpr` is the polynomial fragment of `FExpr`. `MExpr.toF` embeds it, and `FExpr.toPoly?` recovers
+the polynomial when an expression uses only `+`, `-`, `*`, natural powers, and division by a
+rational constant, so polynomial checks can take an `FExpr`.
 -/
 
 namespace Smooth.Multi
@@ -92,6 +96,82 @@ theorem eval_sound (e : FExpr n) {p terms : ℕ} {B : Fin n → SInterval} {x : 
   | sin a ih => exact SInterval.mem_sin ih
   | cos a ih => exact SInterval.mem_cos ih
   | exp a ih => exact SInterval.mem_exp ih
+
+/-! ### Polynomial fragment -/
+
+/-- `p ^ k` as a product, with no factor of `1` for `k ≥ 1`. -/
+def _root_.Smooth.Multi.MExpr.npow (p : MExpr n) : ℕ → MExpr n
+  | 0 => .const 1
+  | 1 => p
+  | k + 2 => .mul (p.npow (k + 1)) p
+
+@[simp] theorem _root_.Smooth.Multi.MExpr.denote_npow (p : MExpr n) (k : ℕ) (x : Fin n → ℝ) :
+    (p.npow k).denote x = p.denote x ^ k := by
+  induction k using Nat.twoStepInduction with
+  | zero => simp [MExpr.npow, MExpr.denote]
+  | one => simp [MExpr.npow]
+  | more k _ ih => simp [MExpr.npow, MExpr.denote, ih, pow_succ]
+
+/-- The polynomial an elementary expression denotes, if it uses only `+`, `-`, `*`, natural
+powers, and division by a rational constant. The box engine checks polynomials with first-order
+slopes, so `smooth_box` routes such goals to `posBox`. -/
+def toPoly? : FExpr n → Option (MExpr n)
+  | .const q => some (.const q)
+  | .var i => some (.var i)
+  | .neg a => (toPoly? a).map (.sub (.const 0))
+  | .add a b => match toPoly? a, toPoly? b with
+    | some p, some q => some (.add p q)
+    | _, _ => none
+  | .sub a b => match toPoly? a, toPoly? b with
+    | some p, some q => some (.sub p q)
+    | _, _ => none
+  | .mul a b => match toPoly? a, toPoly? b with
+    | some p, some q => some (.mul p q)
+    | _, _ => none
+  | .div a (.const q) => (toPoly? a).map fun p => .mul p (.const q⁻¹)
+  | .pow a k => (toPoly? a).map (·.npow k)
+  | _ => none
+
+theorem denote_toPoly? {e : FExpr n} {p : MExpr n} (h : e.toPoly? = some p) :
+    p.denote = e.denote := by
+  induction e generalizing p with
+  | const q => cases h; rfl
+  | var i => cases h; rfl
+  | neg a ih =>
+      obtain ⟨p', hp', rfl⟩ := Option.map_eq_some_iff.mp h
+      funext x
+      simp [MExpr.denote, denote, ih hp']
+  | add a b iha ihb | sub a b iha ihb | mul a b iha ihb =>
+      simp only [toPoly?] at h
+      split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+      subst h
+      funext x
+      simp [MExpr.denote, denote, iha ‹_›, ihb ‹_›]
+  | div a b iha _ =>
+      cases b <;> simp only [toPoly?, reduceCtorEq] at h
+      obtain ⟨p', hp', rfl⟩ := Option.map_eq_some_iff.mp h
+      funext x
+      simp [MExpr.denote, denote, iha hp', div_eq_mul_inv]
+  | pow a k ih =>
+      obtain ⟨p', hp', rfl⟩ := Option.map_eq_some_iff.mp h
+      funext x
+      simp [denote, ih hp']
+  | sin | cos | exp => simp [toPoly?] at h
+
+/-- A polynomial as an elementary expression. -/
+def _root_.Smooth.Multi.MExpr.toF : MExpr n → FExpr n
+  | .const q => .const q
+  | .var i => .var i
+  | .add a b => .add a.toF b.toF
+  | .sub a b => .sub a.toF b.toF
+  | .mul a b => .mul a.toF b.toF
+
+@[simp] theorem _root_.Smooth.Multi.MExpr.denote_toF (e : MExpr n) (x : Fin n → ℝ) :
+    e.toF.denote x = e.denote x := by
+  induction e <;> simp_all [MExpr.toF, denote, MExpr.denote]
+
+@[simp] theorem toPoly?_toF (e : MExpr n) : e.toF.toPoly? = some e := by
+  induction e <;> simp_all [MExpr.toF, toPoly?]
 
 end FExpr
 

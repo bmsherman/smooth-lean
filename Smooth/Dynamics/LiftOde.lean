@@ -20,19 +20,9 @@ open Set Smooth.Multi Smooth.Dynamics.Flow Smooth.Dynamics.Lohner
 
 variable {n : ℕ}
 
-/-- A polynomial as an elementary expression. -/
-def toF : MExpr n → FExpr n
-  | .const q => .const q
-  | .var i => .var i
-  | .add a b => .add (toF a) (toF b)
-  | .sub a b => .sub (toF a) (toF b)
-  | .mul a b => .mul (toF a) (toF b)
-
-@[simp] theorem denote_toF (e : MExpr n) (x : Fin n → ℝ) : (toF e).denote x = e.denote x := by
-  induction e <;> simp_all [toF, FExpr.denote, MExpr.denote]
-
 /-- Substitutes elementary expressions for the coordinates of a polynomial. `smooth_ode` uses it
-to write a nested added variable, such as `sin (exp x)`, in terms of the original coordinates. -/
+to write a nested added variable, such as `sin (exp x)`, in terms of the original coordinates.
+`substF FExpr.var` is `MExpr.toF`. -/
 def substF (σ : Fin n → FExpr n) : MExpr n → FExpr n
   | .const q => .const q
   | .var i => σ i
