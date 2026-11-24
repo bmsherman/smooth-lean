@@ -22,7 +22,8 @@ the start box is too loose, the tactic splits the box and proves each piece.
 
 The field may use `Real.sin`, `Real.cos`, `Real.exp`, and division, nested to any depth. Each such
 term becomes an added polynomial state, inner terms first, and `Lift.lift_sound` transfers the result
-back.
+back. The field may also mention the time `t`, which becomes an added state that starts at `0`
+with derivative `1`, so forced systems such as `x'' = -x + sin t` are accepted.
 
 Set the environment variable `SMOOTH_ODE_LOG` to a file path to log the search.
 
@@ -137,10 +138,18 @@ def splitDiv (e : Expr) : MetaM Expr :=
 
 /-- Reifies a coordinate of `y` at time `t`, or registers `sin`, `cos`, `exp`, or a reciprocal as an
 added variable numbered from `dim`. An argument's own added variables are registered first, so a
-nested term such as `sin (exp x)` gets a lower slot for `exp x`. -/
+nested term such as `sin (exp x)` gets a lower slot for `exp x`. The time `t` itself also gets a
+slot, for a state that starts at `0` with derivative `1`. -/
 partial def registerAtom (y t : Expr) (dim : Nat) (atomsRef : IO.Ref (Array AtomInfo))
-    (slotsRef : IO.Ref Nat) (e : Expr) : StateT (Array Expr) MetaM (Option Nat) := do
+    (slotsRef : IO.Ref Nat) (timeRef : IO.Ref (Option Nat)) (e : Expr) :
+    StateT (Array Expr) MetaM (Option Nat) := do
   if let some i ← coordOf? y t e then return some i
+  if e.consumeMData == t then
+    if let some k ← timeRef.get then return some k
+    let k := dim + (← slotsRef.get)
+    slotsRef.modify (· + 1)
+    timeRef.set (some k)
+    return some k
   let (kind, arg, isCos) ← match e.consumeMData.getAppFnArgs with
     | (``Real.sin, #[a]) => pure (0, a, false)
     | (``Real.cos, #[a]) => pure (0, a, true)
@@ -149,7 +158,7 @@ partial def registerAtom (y t : Expr) (dim : Nat) (atomsRef : IO.Ref (Array Atom
     | _ => return none
   if let some at_ := (← atomsRef.get).find? (fun a => a.kind == kind && a.arg == arg) then
     return some (if isCos then at_.k2 else at_.k)
-  let (g, _) ← (reifyWith (registerAtom y t dim atomsRef slotsRef) arg).run #[]
+  let (g, _) ← (reifyWith (registerAtom y t dim atomsRef slotsRef timeRef) arg).run #[]
   let k := dim + (← slotsRef.get)
   let k2 := if kind == 0 then k + 1 else k
   slotsRef.modify (· + (if kind == 0 then 2 else 1))
@@ -177,6 +186,8 @@ structure Problem where
   /-- Added state variables, numbered from `dim`. -/
   atoms : Array AtomInfo
   slots : Nat
+  /-- The added state that equals the time, if the field mentions `t`. -/
+  timeSlot : Option Nat
 
 /-- Adds the bound in `c` on a coordinate of `y` at `a` to `lo` and `hi`. Returns `false` if `c` is
 not such a bound. -/
@@ -234,13 +245,15 @@ def parseGoal (goal : Expr) : MetaM Problem := do
       unless fieldEs.size == dim do throwError "smooth_ode: start and field sizes differ"
       let atomsRef ← IO.mkRef (#[] : Array AtomInfo)
       let slotsRef ← IO.mkRef (0 : Nat)
-      let register := registerAtom y t dim atomsRef slotsRef
+      let timeRef ← IO.mkRef (none : Option Nat)
+      let register := registerAtom y t dim atomsRef slotsRef timeRef
       let mut field : Array Term := #[]
       for c in fieldEs do
         let (stx, _) ← (reifyWith register (← splitDiv c)).run #[]
         field := field.push stx
       let atoms ← atomsRef.get
       let slots ← slotsRef.get
+      let timeSlot ← timeRef.get
       let mut lo : Array (Option Rat) := .replicate dim none
       let mut hi : Array (Option Rat) := .replicate dim none
       let mut tlo : Array (Option Rat) := .replicate dim none
@@ -269,13 +282,13 @@ def parseGoal (goal : Expr) : MetaM Problem := do
           throwError "smooth_ode: unsupported endpoint bound{indentExpr c}"
       let P : Problem :=
         { dim, startLo, startHi, startExpr := startV, startEs, field, T, timeExpr, lo, hi, tlo, thi,
-          hasSafety, atoms, slots }
+          hasSafety, atoms, slots, timeSlot }
       return P
 
 /-- A tube large enough never to be the binding constraint on a stated problem. -/
 def tubeBound (P : Problem) : Rat :=
   let bounds := P.startLo ++ P.startHi ++ P.lo.filterMap id ++ P.hi.filterMap id ++
-    P.tlo.filterMap id ++ P.thi.filterMap id
+    P.tlo.filterMap id ++ P.thi.filterMap id ++ #[P.T]
   2 ^ 20 * (1 + bounds.foldl (fun acc q => max acc |q|) 0)
 
 /-- The shared end of a proof: fix the time, then match the start, field, and bounds. -/
@@ -419,8 +432,10 @@ def runLift (P : Problem) : TacticM Bool := withMainContext do
       Smooth.Dynamics.Lift.Atom $NLit)))
   let atomsL ← `([$atomStx,*])
   -- the lifted field
+  let oneM ← `(Smooth.Multi.MExpr.const 1)
   let mut rowsF : Array Term := P.field
   for a in P.atoms, aS in atomStx do
+    if P.timeSlot == some rowsF.size then rowsF := rowsF.push oneM
     unless a.k == rowsF.size do return false
     let Gj ← vecSyntax (rowsF ++ .replicate (N - rowsF.size) zeroM)
     let some (r1, r2) ← evalRows N
@@ -428,6 +443,8 @@ def runLift (P : Problem) : TacticM Bool := withMainContext do
       | return false
     rowsF := rowsF.push (← mexprSyntax r1)
     if a.kind == 0 then rowsF := rowsF.push (← mexprSyntax r2)
+  if P.timeSlot == some rowsF.size then rowsF := rowsF.push oneM
+  unless rowsF.size == N do return false
   let F ← vecSyntax rowsF
   let F ← `(($F : Fin $NLit → Smooth.Multi.MExpr $NLit))
   -- start of the original coordinates, padded with zeros
@@ -452,6 +469,8 @@ def runLift (P : Problem) : TacticM Bool := withMainContext do
     `(Smooth.Multi.FExpr.var $(Syntax.mkNumLit (toString i)))
   let zeroF ← `(Smooth.Multi.FExpr.const 0)
   for a in P.atoms do
+    -- the time starts at zero
+    if P.timeSlot == some sigma.size then sigma := sigma.push zeroF
     let sV ← vecSyntax (sigma ++ .replicate (N - sigma.size) zeroF)
     let gF ← `(Smooth.Dynamics.Lift.substF ($sV : Fin $NLit → Smooth.Multi.FExpr $NLit)
       ($(a.g) : Smooth.Multi.MExpr $NLit))
@@ -522,8 +541,14 @@ def runLift (P : Problem) : TacticM Bool := withMainContext do
       factTacs := factTacs.push (← `(tactic| have $name := hL $aS (by simp) t ht))
     factTacs := factTacs.push (← `(tactic|
       simp only [Smooth.Dynamics.Lift.Holds, Smooth.Multi.MExpr.denote] at $name:ident))
-  let factNames : Array Ident := (List.range P.atoms.size).toArray.map fun ai =>
+  let mut factNames : Array Ident := (List.range P.atoms.size).toArray.map fun ai =>
     mkIdent (Name.mkSimple s!"hsmoothl{ai}")
+  if let some k := P.timeSlot then
+    let kL := Syntax.mkNumLit (toString k)
+    let tn := mkIdent (Name.mkSimple "hsmoothtime")
+    factTacs := #[← `(tactic| have $tn : z t $kL = t :=
+      Smooth.Dynamics.Lift.time_of_sol hz rfl (by rw [hz0]; rfl) t ht)] ++ factTacs
+    factNames := factNames.push tn
   -- The bounds stay about `FExpr.denote`, which is how the start values are written.
   for n in boundNames do
     boundTacs := boundTacs.push (← `(tactic| try push_cast at $n:ident))
@@ -607,7 +632,7 @@ def runLift (P : Problem) : TacticM Bool := withMainContext do
 run proves it. -/
 def runOnce : TacticM Bool := withMainContext do
   let P ← parseGoal (← getMainTarget)
-  if !P.atoms.isEmpty then return ← runLift P
+  if !P.atoms.isEmpty || P.timeSlot.isSome then return ← runLift P
   let B := tubeBound P
   let nLit := Syntax.mkNumLit (toString P.dim)
   let F ← vecSyntax P.field
@@ -786,6 +811,18 @@ example : ∃ y : ℝ → Fin 1 → ℝ, y 0 = ![0] ∧
 example : ∃ y : ℝ → Fin 1 → ℝ, y 0 = ![0] ∧
     (∀ t ∈ Set.Icc (0 : ℝ) 1, HasDerivWithinAt y ![1 / (1 + Real.exp (y t 0))] (Set.Icc 0 1) t) ∧
     (442 / 1000 ≤ y 1 0 ∧ y 1 0 ≤ 443 / 1000) := by
+  smooth_ode
+
+/-- `x' = -t x`, whose solution is `exp (-t² / 2)`. -/
+example : ∃ y : ℝ → Fin 1 → ℝ, y 0 = ![1] ∧
+    (∀ t ∈ Set.Icc (0 : ℝ) 1, HasDerivWithinAt y ![-(t * y t 0)] (Set.Icc 0 1) t) ∧
+    (6065 / 10000 ≤ y 1 0 ∧ y 1 0 ≤ 6066 / 10000) := by
+  smooth_ode
+
+/-- A forced oscillator, `x'' = -x + sin t`. -/
+example : ∃ y : ℝ → Fin 2 → ℝ, y 0 = ![1, 0] ∧
+    (∀ t ∈ Set.Icc (0 : ℝ) 1, HasDerivWithinAt y ![y t 1, -y t 0 + Real.sin t] (Set.Icc 0 1) t) ∧
+    (690 / 1000 ≤ y 1 0 ∧ y 1 0 ≤ 691 / 1000) ∧ (-421 / 1000 ≤ y 1 1 ∧ y 1 1 ≤ -420 / 1000) := by
   smooth_ode
 
 end Examples

@@ -69,6 +69,23 @@ theorem lift_ode {F : Fin n → MExpr n} {atoms : List (Atom n)} {h : ℚ}
   have hz' : IsSolOn (field F) z 0 (((rest.length + 1 : ℕ) : ℝ) * (((N + 1 : ℕ) : ℝ) * h)) := hz
   exact lift_sound hok hz' ha (hz0 ▸ hinit a ha) t (by exact_mod_cast ht)
 
+/-- A coordinate with derivative `1` that starts at `0` is the time. `smooth_ode` adds such a
+coordinate for a field that mentions `t`. -/
+theorem time_of_sol {F : Fin n → MExpr n} {z : ℝ → Fin n → ℝ} {T : ℝ}
+    (hz : IsSolOn (field F) z 0 T) {k : Fin n} (hk : F k = .const 1) (h0 : z 0 k = 0) :
+    ∀ t ∈ Icc (0 : ℝ) T, z t k = t := by
+  have hd : ∀ t ∈ Icc (0 : ℝ) T, HasDerivWithinAt (fun s => z s k - s) 0 (Icc 0 T) t := by
+    intro t ht
+    have h := (hasDerivWithinAt_pi.mp (hz t ht) k).fun_sub (hasDerivWithinAt_id t (Icc 0 T))
+    simpa [field, hk, MExpr.denote] using h
+  have hconst := constant_of_has_deriv_right_zero
+    (fun t ht => (hd t ht).continuousWithinAt)
+    (fun t ht => Elementary.right_of_Icc (hd t ⟨ht.1, ht.2.le⟩) ht)
+  intro t ht
+  have := hconst t ht
+  simp only [h0, sub_zero] at this
+  linarith
+
 theorem inv_of_holds {a : Atom n} {x : Fin n → ℝ} (ha : a.kind = .inv) (h : Holds a x) :
     x a.k = (a.g.denote x)⁻¹ := by
   unfold Holds at h
