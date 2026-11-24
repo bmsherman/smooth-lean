@@ -20,8 +20,9 @@ This module is not imported by `Smooth`. It takes about 75 seconds. Check it wit
 
 namespace Smooth.Examples.SpringSafety
 
--- Splitting runs several kernel checks inside one tactic call.
-set_option maxHeartbeats 0 in
+-- Splitting runs several kernel checks inside one tactic call. The proof needs between 500000 and
+-- 1000000 heartbeats; a finite limit turns a runaway search into an error instead of a hang.
+set_option maxHeartbeats 2000000 in
 /-- The spring stays safe for every start and stiffness in range. -/
 theorem spring_safe : ∀ a b k : ℝ, 9 / 10 ≤ a → a ≤ 11 / 10 → -1 / 10 ≤ b → b ≤ 1 / 10 →
     9 / 10 ≤ k → k ≤ 11 / 10 →

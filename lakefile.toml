@@ -1,7 +1,7 @@
 name = "smooth"
 version = "0.1.0"
 keywords = ["math", "real-analysis", "differentiable-programming", "interval-arithmetic"]
-defaultTargets = ["Smooth"]
+defaultTargets = ["Smooth", "SmoothExamples"]
 
 [leanOptions]
 pp.unicode.fun = true
@@ -15,3 +15,19 @@ rev = "d24844f039320a024c7548f992920562d9a71a60"
 
 [[lean_lib]]
 name = "Smooth"
+
+# Example proofs that `lake build` checks but `import Smooth` does not load.
+[[lean_lib]]
+name = "SmoothExamples"
+roots = ["Smooth.Examples.Showcase"]
+
+# Kernel-heavy examples, each taking a minute or more. Check them with `lake build SmoothSlow`.
+[[lean_lib]]
+name = "SmoothSlow"
+roots = [
+  "Smooth.Examples.LorenzFlow",
+  "Smooth.Examples.LorenzLohner",
+  "Smooth.Examples.OptimizerFlagship",
+  "Smooth.Examples.SpringSafety",
+  "Smooth.Examples.VanDerPolAttract",
+]

@@ -37,14 +37,14 @@ public import Smooth.Tactic.SmoothDecide
 public import Smooth.Tactic.Box
 public import Smooth.Tactic.Ode
 public import Smooth.Dynamics.Elementary
-public import Smooth.Examples.Showcase
 
 @[expose] public section
 
 /-!
 # Smooth-Lean Root Module
 
-Exports the full verified real-analysis, higher-order automatic differentiation, embedded
-surface language (`smooth[ ... ]`), reflective kernel certificates, `smooth_decide` /
-`smooth_bound` tactics, and the verified 6-tier `Smooth.Examples` showcase.
+Exports the verified real analysis, higher-order automatic differentiation, embedded surface
+language (`smooth[ ... ]`), reflective kernel certificates, and the `smooth_decide`,
+`smooth_bound`, `smooth_box`, and `smooth_ode` tactics. Example proofs live in the
+`SmoothExamples` and `SmoothSlow` libraries, which this module does not import.
 -/

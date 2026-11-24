@@ -1,0 +1,26 @@
+name: Slow examples
+
+# The kernel-heavy examples in `SmoothSlow` take several minutes, so they run weekly and on
+# demand instead of on every push.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  slow:
+    name: lake build SmoothSlow
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          build: false
+          test: false
+          lint: false
+          use-mathlib-cache: true
+      - run: lake build SmoothSlow

@@ -11,7 +11,7 @@ lake exe cache get
 lake build
 ```
 
-`lake exe cache get` downloads precompiled Mathlib artifacts. The default build checks the library, tactic smoke tests, and showcase proofs. To check a scratch file in the project's Lean environment, run `lake env lean Scratch.lean`.
+`lake exe cache get` downloads precompiled Mathlib artifacts. The default build checks the library, tactic smoke tests, and the showcase proofs in `SmoothExamples`. `import Smooth` loads the library without the showcase. Examples that take a minute or more are in `SmoothSlow`; check them all with `lake build SmoothSlow`, or one at a time by module name as below. To check a scratch file in the project's Lean environment, run `lake env lean Scratch.lean`.
 
 ## Prove a numerical bound
 
