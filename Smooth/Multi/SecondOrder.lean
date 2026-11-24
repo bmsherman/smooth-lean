@@ -345,48 +345,33 @@ def splitAxis (e : MExpr n) (c r : Fin n → ℚ) : Option (Fin n) :=
 
 /-- Certified second-order enclosure of `∫ x in cell c r, e x`. A cell stops splitting once its
 pointwise remainder interval has width at most `tol`. -/
-def integrate (e : MExpr n) (tol : ℚ) : ℕ → (Fin n → ℚ) → (Fin n → ℚ) → ℚ × ℚ
-  | 0, c, r => cellInt e c r
-  | k + 1, c, r =>
-      if 2 * e.rem2 c r ≤ tol then cellInt e c r
-      else
-        match splitAxis e c r with
-        | none => cellInt e c r
-        | some i =>
-            let L := integrate e tol k (leftCenter c r i) (halfRadius r i)
-            let R := integrate e tol k (rightCenter c r i) (halfRadius r i)
-            (L.1 + R.1, L.2 + R.2)
+def integrate (e : MExpr n) (tol : ℚ) : ℕ → (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ) :=
+  integrateCells (fun c r => some (cellInt e c r)) (fun c r _ => decide (2 * e.rem2 c r ≤ tol))
+    (splitAxis e)
 
 theorem integrate_sound (e : MExpr n) (tol : ℚ) (k : ℕ) {c r : Fin n → ℚ}
-    (hr : ∀ i, 0 ≤ r i) :
-    (((integrate e tol k c r).1 : ℚ) : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
-      ∫ x in cell c r, e.denote x ≤ (((integrate e tol k c r).2 : ℚ) : ℝ) := by
-  induction k generalizing c r with
-  | zero => simpa [integrate] using cellInt_sound e hr
-  | succ k ih =>
-      rw [integrate]
-      split_ifs with htol
-      · exact cellInt_sound e hr
-      · cases hax : splitAxis e c r with
-        | none => simpa using cellInt_sound e hr
-        | some i =>
-            have hL := ih (c := leftCenter c r i) (halfRadius_nonneg hr i)
-            have hR := ih (c := rightCenter c r i) (halfRadius_nonneg hr i)
-            rw [integral_cell_split e hr i]
-            simp only [Rat.cast_add]
-            exact ⟨add_le_add hL.1 hR.1, add_le_add hL.2 hR.2⟩
+    (hr : ∀ i, 0 ≤ r i) {a b : ℚ} (h : integrate e tol k c r = some (a, b)) :
+    (a : ℝ) ≤ ∫ x in cell c r, e.denote x ∧ ∫ x in cell c r, e.denote x ≤ (b : ℝ) := by
+  refine integrateCells_sound
+    (B := fun c r a b => (a : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
+      ∫ x in cell c r, e.denote x ≤ (b : ℝ)) (fun {c' _ _ _} hr h => ?_) (fun hr i hL hR => ?_) k hr h
+  · have hc := cellInt_sound e (c := c') hr
+    rw [Option.some.injEq] at h
+    rwa [h] at hc
+  · rw [integral_cell_split e hr i]
+    push_cast
+    exact ⟨add_le_add hL.1 hR.1, add_le_add hL.2 hR.2⟩
 
 /-- Check that a second-order enclosure lies in `[lo, hi]`. -/
 def checkIntegral (e : MExpr n) (tol : ℚ) (k : ℕ) (c r : Fin n → ℚ) (lo hi : ℚ) : Bool :=
-  let I := integrate e tol k c r
-  decide (lo ≤ I.1) && decide (I.2 ≤ hi)
+  enclosedIn lo hi (integrate e tol k c r)
 
 theorem checkIntegral_sound {e : MExpr n} {tol : ℚ} {k : ℕ} {c r : Fin n → ℚ} {lo hi : ℚ}
     (hr : ∀ i, 0 ≤ r i) (h : checkIntegral e tol k c r lo hi = true) :
     (lo : ℝ) ≤ ∫ x in cell c r, e.denote x ∧ ∫ x in cell c r, e.denote x ≤ (hi : ℝ) := by
-  simp only [checkIntegral, Bool.and_eq_true, decide_eq_true_eq] at h
-  have hI := integrate_sound e tol k (c := c) (r := r) hr
-  exact ⟨(Rat.cast_le (K := ℝ).mpr h.1).trans hI.1, hI.2.trans (Rat.cast_le (K := ℝ).mpr h.2)⟩
+  obtain ⟨a, b, hI, hlo, hhi⟩ := enclosedIn_sound h
+  have hab := integrate_sound e tol k hr hI
+  exact ⟨(Rat.cast_le (K := ℝ).mpr hlo).trans hab.1, hab.2.trans (Rat.cast_le (K := ℝ).mpr hhi)⟩
 
 /-! ### Example -/
 

@@ -124,66 +124,35 @@ def narrow (tol : ℚ) : Option (ℚ × ℚ) → Bool
 /-- Certified enclosure of `∫ x in cell c r, e x`. A cell stops splitting once its enclosure is
 finite and at most `tol` wide. `none` means some cell stayed unbounded. -/
 def integrateF (e : FExpr n) (p terms : ℕ) (tol : ℚ) :
-    ℕ → (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ)
-  | 0, c, r => cellIntF e p terms c r
-  | k + 1, c, r =>
-      let C := cellIntF e p terms c r
-      if narrow tol C then C
-      else
-        match widestAxis r with
-        | none => C
-        | some i =>
-            match integrateF e p terms tol k (leftCenter c r i) (halfRadius r i),
-              integrateF e p terms tol k (rightCenter c r i) (halfRadius r i) with
-            | some L, some R => some (L.1 + R.1, L.2 + R.2)
-            | _, _ => none
+    ℕ → (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ) :=
+  integrateCells (cellIntF e p terms) (fun _ _ C => narrow tol C) (fun _ r => widestAxis r)
 
 theorem integrateF_sound {e : FExpr n} {p terms : ℕ} {tol : ℚ} (k : ℕ) :
     ∀ {c r : Fin n → ℚ}, (∀ i, 0 ≤ r i) → ∀ {a b : ℚ},
-      integrateF e p terms tol k c r = some (a, b) → IntBound e c r a b := by
-  induction k with
-  | zero => exact fun hr _ _ h => cellIntF_sound hr h
-  | succ k ih =>
-      intro c r hr a b h
-      simp only [integrateF] at h
-      split_ifs at h
-      · exact cellIntF_sound hr h
-      · cases hax : widestAxis r with
-        | none =>
-            simp only [hax] at h
-            exact cellIntF_sound hr h
-        | some i =>
-            simp only [hax] at h
-            cases hL : integrateF e p terms tol k (leftCenter c r i) (halfRadius r i) with
-            | none => simp [hL] at h
-            | some L =>
-                cases hR : integrateF e p terms tol k (rightCenter c r i) (halfRadius r i) with
-                | none => simp [hL, hR] at h
-                | some R =>
-                    simp only [hL, hR, Option.some.injEq, Prod.mk.injEq] at h
-                    obtain ⟨rfl, rfl⟩ := h
-                    exact intBound_split hr i (ih (halfRadius_nonneg hr i) hL)
-                      (ih (halfRadius_nonneg hr i) hR)
+      integrateF e p terms tol k c r = some (a, b) → IntBound e c r a b :=
+  fun hr _ _ h => integrateCells_sound (B := IntBound e) (fun hr h => cellIntF_sound hr h)
+    (fun hr i hL hR => intBound_split hr i hL hR) k hr h
 
 /-- Checks that the enclosure of `∫ x in cell c r, e x` lies in `[lo, hi]`. -/
 def checkIntegralF (e : FExpr n) (p terms : ℕ) (tol : ℚ) (k : ℕ) (c r : Fin n → ℚ)
     (lo hi : ℚ) : Bool :=
-  match integrateF e p terms tol k c r with
-  | some (a, b) => decide (lo ≤ a) && decide (b ≤ hi)
-  | none => false
+  enclosedIn lo hi (integrateF e p terms tol k c r)
+
+/-- The integral bounds from a certified enclosure. -/
+theorem intBound_of_enclosedIn {e : FExpr n} {c r : Fin n → ℚ} {lo hi : ℚ}
+    {I : Option (ℚ × ℚ)} (h : enclosedIn lo hi I = true)
+    (hI : ∀ {a b : ℚ}, I = some (a, b) → IntBound e c r a b) :
+    IntegrableOn e.denote (cell c r) volume ∧ (lo : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
+      ∫ x in cell c r, e.denote x ≤ (hi : ℝ) := by
+  obtain ⟨a, b, hab, hlo, hhi⟩ := enclosedIn_sound h
+  obtain ⟨hint, h₁, h₂⟩ := hI hab
+  exact ⟨hint, (Rat.cast_le.mpr hlo).trans h₁, h₂.trans (Rat.cast_le.mpr hhi)⟩
 
 theorem checkIntegralF_sound {e : FExpr n} {p terms : ℕ} {tol : ℚ} {k : ℕ} {c r : Fin n → ℚ}
     {lo hi : ℚ} (hr : ∀ i, 0 ≤ r i) (h : checkIntegralF e p terms tol k c r lo hi = true) :
     IntegrableOn e.denote (cell c r) volume ∧ (lo : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
-      ∫ x in cell c r, e.denote x ≤ (hi : ℝ) := by
-  unfold checkIntegralF at h
-  cases hI : integrateF e p terms tol k c r with
-  | none => simp [hI] at h
-  | some ab =>
-      obtain ⟨a, b⟩ := ab
-      simp only [hI, Bool.and_eq_true, decide_eq_true_eq] at h
-      obtain ⟨hint, h₁, h₂⟩ := integrateF_sound k hr hI
-      exact ⟨hint, (Rat.cast_le.mpr h.1).trans h₁, h₂.trans (Rat.cast_le.mpr h.2)⟩
+      ∫ x in cell c r, e.denote x ≤ (hi : ℝ) :=
+  intBound_of_enclosedIn h (integrateF_sound k hr)
 
 /-! ### Examples -/
 

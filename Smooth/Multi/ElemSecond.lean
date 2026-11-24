@@ -337,66 +337,25 @@ theorem cellBest_sound {e : FExpr n} {p terms : ℕ} {c r : Fin n → ℚ} (hr :
 /-- Second-order enclosure of `∫ x in cell c r, e x`, splitting until each cell's enclosure is at
 most `tol` wide. -/
 def integrate2F (e : FExpr n) (p terms : ℕ) (tol : ℚ) :
-    ℕ → (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ)
-  | 0, c, r => cellBest e p terms c r
-  | k + 1, c, r =>
-      let C := cellBest e p terms c r
-      if narrow tol C then C
-      else
-        match widestAxis r with
-        | none => C
-        | some i =>
-            match integrate2F e p terms tol k (leftCenter c r i) (halfRadius r i),
-              integrate2F e p terms tol k (rightCenter c r i) (halfRadius r i) with
-            | some L, some R => some (L.1 + R.1, L.2 + R.2)
-            | _, _ => none
+    ℕ → (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ) :=
+  integrateCells (cellBest e p terms) (fun _ _ C => narrow tol C) (fun _ r => widestAxis r)
 
 theorem integrate2F_sound {e : FExpr n} {p terms : ℕ} {tol : ℚ} (k : ℕ) :
     ∀ {c r : Fin n → ℚ}, (∀ i, 0 ≤ r i) → ∀ {a b : ℚ},
-      integrate2F e p terms tol k c r = some (a, b) → IntBound e c r a b := by
-  induction k with
-  | zero => exact fun hr _ _ h => cellBest_sound hr h
-  | succ k ih =>
-      intro c r hr a b h
-      simp only [integrate2F] at h
-      split_ifs at h
-      · exact cellBest_sound hr h
-      · cases hax : widestAxis r with
-        | none =>
-            simp only [hax] at h
-            exact cellBest_sound hr h
-        | some i =>
-            simp only [hax] at h
-            cases hL : integrate2F e p terms tol k (leftCenter c r i) (halfRadius r i) with
-            | none => simp [hL] at h
-            | some L =>
-                cases hR : integrate2F e p terms tol k (rightCenter c r i) (halfRadius r i) with
-                | none => simp [hL, hR] at h
-                | some R =>
-                    simp only [hL, hR, Option.some.injEq, Prod.mk.injEq] at h
-                    obtain ⟨rfl, rfl⟩ := h
-                    exact intBound_split hr i (ih (halfRadius_nonneg hr i) hL)
-                      (ih (halfRadius_nonneg hr i) hR)
+      integrate2F e p terms tol k c r = some (a, b) → IntBound e c r a b :=
+  fun hr _ _ h => integrateCells_sound (B := IntBound e) (fun hr h => cellBest_sound hr h)
+    (fun hr i hL hR => intBound_split hr i hL hR) k hr h
 
 /-- Checks that the second-order enclosure of `∫ x in cell c r, e x` lies in `[lo, hi]`. -/
 def checkIntegral2F (e : FExpr n) (p terms : ℕ) (tol : ℚ) (k : ℕ) (c r : Fin n → ℚ)
     (lo hi : ℚ) : Bool :=
-  match integrate2F e p terms tol k c r with
-  | some (a, b) => decide (lo ≤ a) && decide (b ≤ hi)
-  | none => false
+  enclosedIn lo hi (integrate2F e p terms tol k c r)
 
 theorem checkIntegral2F_sound {e : FExpr n} {p terms : ℕ} {tol : ℚ} {k : ℕ} {c r : Fin n → ℚ}
     {lo hi : ℚ} (hr : ∀ i, 0 ≤ r i) (h : checkIntegral2F e p terms tol k c r lo hi = true) :
     IntegrableOn e.denote (cell c r) volume ∧ (lo : ℝ) ≤ ∫ x in cell c r, e.denote x ∧
-      ∫ x in cell c r, e.denote x ≤ (hi : ℝ) := by
-  unfold checkIntegral2F at h
-  cases hI : integrate2F e p terms tol k c r with
-  | none => simp [hI] at h
-  | some ab =>
-      obtain ⟨a, b⟩ := ab
-      simp only [hI, Bool.and_eq_true, decide_eq_true_eq] at h
-      obtain ⟨hint, h₁, h₂⟩ := integrate2F_sound k hr hI
-      exact ⟨hint, (Rat.cast_le.mpr h.1).trans h₁, h₂.trans (Rat.cast_le.mpr h.2)⟩
+      ∫ x in cell c r, e.denote x ≤ (hi : ℝ) :=
+  intBound_of_enclosedIn h (integrate2F_sound k hr)
 
 /-! ### Examples -/
 

@@ -367,15 +367,6 @@ def rowMargin (e : MExpr n) (c r : Fin n → ℚ) (i : Fin n) : ℚ :=
   (entry e i i).lowerB c r -
     (List.ofFn fun j => if j = i then (0 : ℚ) else absBound (entry e i j) c r).sum
 
-/-- The widest axis of a cell. -/
-def widestAxis (r : Fin n → ℚ) : Option (Fin n) :=
-  (List.finRange n).foldl
-    (fun best i =>
-      match best with
-      | none => some i
-      | some j => if r j < r i then some i else some j)
-    none
-
 theorem abs_le_absBound (e : MExpr n) {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx : InBox c r x) :
     |e.denote x| ≤ ((absBound e c r : ℚ) : ℝ) := by
   simp only [absBound, Rat.cast_max, Rat.cast_neg]

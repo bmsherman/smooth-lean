@@ -195,15 +195,6 @@ theorem mem_cellI {p : ℕ} {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx : InBo
   exact ⟨(SInterval.mem_ofRat p (c i - r i)).1.trans hlo,
     hhi.trans (SInterval.mem_ofRat p (c i + r i)).2⟩
 
-/-- The widest axis of a cell. -/
-def widestAxis (r : Fin n → ℚ) : Option (Fin n) :=
-  (List.finRange n).foldl
-    (fun best i =>
-      match best with
-      | none => some i
-      | some j => if r j < r i then some i else some j)
-    none
-
 /-- Checks `0 < e` on a cell by adaptive splitting. -/
 def posF (e : FExpr n) (p terms fuel : ℕ) (c r : Fin n → ℚ) : Bool :=
   refine (fun c r => (e.eval p terms (cellI p c r)).isPos) (fun _ r => widestAxis r) fuel c r
@@ -217,13 +208,11 @@ theorem posF_sound {e : FExpr n} {p terms fuel : ℕ} {c r : Fin n → ℚ}
 
 /-- Checks `0 < e` on the box `[lo, hi]`. -/
 def posFIcc (e : FExpr n) (p terms fuel : ℕ) (lo hi : Fin n → ℚ) : Bool :=
-  posF e p terms fuel (fun i => (lo i + hi i) / 2) (fun i => (hi i - lo i) / 2)
+  posF e p terms fuel (midOf lo hi) (radOf lo hi)
 
 theorem posFIcc_sound {e : FExpr n} {p terms fuel : ℕ} {lo hi : Fin n → ℚ}
     (h : posFIcc e p terms fuel lo hi = true) {x : Fin n → ℝ}
-    (hx : ∀ i, (lo i : ℝ) ≤ x i ∧ x i ≤ (hi i : ℝ)) : 0 < e.denote x := by
-  refine posF_sound h fun i => ?_
-  push_cast
-  exact abs_le.mpr ⟨by linarith [(hx i).1], by linarith [(hx i).2]⟩
+    (hx : ∀ i, (lo i : ℝ) ≤ x i ∧ x i ≤ (hi i : ℝ)) : 0 < e.denote x :=
+  posF_sound h (inBox_midOf hx)
 
 end Smooth.Multi

@@ -30,23 +30,14 @@ reader, printed as `MExpr`.
 
 namespace Smooth.Multi
 
-/-- The center of a box given by bounds. -/
-def midOf {n : ℕ} (lo hi : Fin n → ℚ) (i : Fin n) : ℚ := (lo i + hi i) / 2
-
-/-- The radius of a box given by bounds. -/
-def radOf {n : ℕ} (lo hi : Fin n → ℚ) (i : Fin n) : ℚ := (hi i - lo i) / 2
-
 /-- Checks `0 < e` on the box `[lo, hi]`. -/
 def posBoxIcc {n : ℕ} (e : MExpr n) (fuel : ℕ) (lo hi : Fin n → ℚ) : Bool :=
   posBox e fuel (midOf lo hi) (radOf lo hi)
 
 theorem posBoxIcc_sound {n : ℕ} {e : MExpr n} {fuel : ℕ} {lo hi : Fin n → ℚ}
     (h : posBoxIcc e fuel lo hi = true) {x : Fin n → ℝ}
-    (hx : ∀ i, (lo i : ℝ) ≤ x i ∧ x i ≤ (hi i : ℝ)) : 0 < e.denote x := by
-  refine posBox_sound h fun i => ?_
-  simp only [midOf, radOf]
-  push_cast
-  exact abs_le.mpr ⟨by linarith [(hx i).1], by linarith [(hx i).2]⟩
+    (hx : ∀ i, (lo i : ℝ) ≤ x i ∧ x i ≤ (hi i : ℝ)) : 0 < e.denote x :=
+  posBox_sound h (inBox_midOf hx)
 
 /-- Checks `0 < e` on the box `[lo, hi]` with the polynomial engine. Fails for an `e` outside the
 polynomial fragment. -/

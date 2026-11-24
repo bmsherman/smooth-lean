@@ -18,9 +18,12 @@ expressions over boxes in `ℝⁿ`.
   `e x - e c = ∑ i, s i * (x i - c i)` with each `s i` in a computed ball, so bounds on a cell
   tighten at first order and soundness needs no calculus.
 - `refine`, `refine_sound`: generic adaptive splitting of any cell test.
+- `widestAxis`, `midOf`, `radOf`: the shared split rule and the cell of a box `[lo, hi]`.
 - `posBox`, `posBox_sound`: certified `∀ x ∈ box, 0 < e x`.
-- `integral_cell_split`: additivity of a box integral under bisection, used by
-  `Smooth.Multi.SecondOrder`.
+- `integral_cell_split`: additivity of a box integral under bisection.
+- `integrateCells`, `integrateCells_sound`: generic adaptive enclosure of any quantity that adds
+  up under bisection. The integrators in `SecondOrder`, `ElemIntegral`, and `ElemSecond` supply only
+  a cell enclosure, a stopping rule, and an axis rule.
 -/
 
 namespace Smooth.Multi
@@ -209,6 +212,28 @@ theorem refine_sound {test : (Fin n → ℚ) → (Fin n → ℚ) → Bool}
             rcases inBox_split hx i with hl | hr
             · exact ih h.1 hl
             · exact ih h.2 hr
+
+/-- The widest axis of a cell, the first one on ties. `none` only in dimension `0`. -/
+def widestAxis (r : Fin n → ℚ) : Option (Fin n) :=
+  (List.finRange n).foldl
+    (fun best i =>
+      match best with
+      | none => some i
+      | some j => if r j < r i then some i else some j)
+    none
+
+/-- The center of the box `[lo, hi]`. -/
+def midOf (lo hi : Fin n → ℚ) (i : Fin n) : ℚ := (lo i + hi i) / 2
+
+/-- The per-axis radius of the box `[lo, hi]`. -/
+def radOf (lo hi : Fin n → ℚ) (i : Fin n) : ℚ := (hi i - lo i) / 2
+
+theorem inBox_midOf {lo hi : Fin n → ℚ} {x : Fin n → ℝ}
+    (hx : ∀ i, (lo i : ℝ) ≤ x i ∧ x i ≤ (hi i : ℝ)) : InBox (midOf lo hi) (radOf lo hi) x := by
+  intro i
+  simp only [midOf, radOf]
+  push_cast
+  exact abs_le.mpr ⟨by linarith [(hx i).1], by linarith [(hx i).2]⟩
 
 /-! ### Cell bounds -/
 
@@ -422,6 +447,76 @@ theorem integral_cell_split (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 �
   rw [cell_eq_union hr i]
   exact setIntegral_union₀ (measure_halves_inter i)
     measurableSet_Icc.nullMeasurableSet (integrableOn_cell e _ _) (integrableOn_cell e _ _)
+
+/-! ### Adaptive integration -/
+
+/-- Adaptive enclosure of a quantity that adds up over the two halves of a split cell, such as an
+integral. `enc` encloses one cell, `none` meaning it failed. A cell keeps its own enclosure when
+`stop` accepts it or `axis` gives no split, and each path splits at most `fuel` times. The result
+is `none` if a kept cell has no enclosure. -/
+def integrateCells (enc : (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ))
+    (stop : (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ) → Bool)
+    (axis : (Fin n → ℚ) → (Fin n → ℚ) → Option (Fin n)) :
+    ℕ → (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ)
+  | 0, c, r => enc c r
+  | k + 1, c, r =>
+      let C := enc c r
+      if stop c r C then C
+      else
+        match axis c r with
+        | none => C
+        | some i =>
+            match integrateCells enc stop axis k (leftCenter c r i) (halfRadius r i),
+              integrateCells enc stop axis k (rightCenter c r i) (halfRadius r i) with
+            | some L, some R => some (L.1 + R.1, L.2 + R.2)
+            | _, _ => none
+
+/-- `integrateCells` is sound for any bound `B c r a b` that each cell enclosure satisfies and
+that adds up over the halves of a split. -/
+theorem integrateCells_sound {enc : (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ)}
+    {stop : (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ) → Bool}
+    {axis : (Fin n → ℚ) → (Fin n → ℚ) → Option (Fin n)}
+    {B : (Fin n → ℚ) → (Fin n → ℚ) → ℚ → ℚ → Prop}
+    (henc : ∀ {c r a b}, (∀ i, 0 ≤ r i) → enc c r = some (a, b) → B c r a b)
+    (hsplit : ∀ {c r a b a' b'}, (∀ i, 0 ≤ r i) → ∀ i,
+      B (leftCenter c r i) (halfRadius r i) a b → B (rightCenter c r i) (halfRadius r i) a' b' →
+      B c r (a + a') (b + b'))
+    (k : ℕ) {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i) {a b : ℚ}
+    (h : integrateCells enc stop axis k c r = some (a, b)) : B c r a b := by
+  induction k generalizing c r a b with
+  | zero => exact henc hr h
+  | succ k ih =>
+      simp only [integrateCells] at h
+      split_ifs at h
+      · exact henc hr h
+      · cases hax : axis c r with
+        | none =>
+            simp only [hax] at h
+            exact henc hr h
+        | some i =>
+            simp only [hax] at h
+            cases hL : integrateCells enc stop axis k (leftCenter c r i) (halfRadius r i) with
+            | none => simp [hL] at h
+            | some L =>
+                cases hR : integrateCells enc stop axis k (rightCenter c r i) (halfRadius r i) with
+                | none => simp [hL, hR] at h
+                | some R =>
+                    simp only [hL, hR, Option.some.injEq, Prod.mk.injEq] at h
+                    obtain ⟨rfl, rfl⟩ := h
+                    exact hsplit hr i (ih (halfRadius_nonneg hr i) hL)
+                      (ih (halfRadius_nonneg hr i) hR)
+
+/-- Whether an enclosure exists and lies in `[lo, hi]`. -/
+def enclosedIn (lo hi : ℚ) : Option (ℚ × ℚ) → Bool
+  | some (a, b) => decide (lo ≤ a) && decide (b ≤ hi)
+  | none => false
+
+theorem enclosedIn_sound {lo hi : ℚ} {I : Option (ℚ × ℚ)} (h : enclosedIn lo hi I = true) :
+    ∃ a b, I = some (a, b) ∧ lo ≤ a ∧ b ≤ hi := by
+  match I, h with
+  | some (a, b), h =>
+      simp only [enclosedIn, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact ⟨a, b, rfl, h⟩
 
 /-! ### Example -/
 
