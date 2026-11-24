@@ -577,13 +577,11 @@ theorem mem_boxL {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx : ∀ i, |x i - (
     have hA : ∀ j, mat (boxL c r).A i j = if i = j then (1 : ℚ) else 0 := fun j =>
       mat_ofFn (fun i j : Fin n => if i = j then (1 : ℚ) else 0) i j
     rw [Finset.sum_eq_single i]
-    · rw [hA, if_pos rfl]
-      push_cast
-      ring
+    · rw [hA]
+      simp
     · intro j _ hj
-      rw [hA, if_neg (Ne.symm hj)]
-      push_cast
-      ring
+      rw [hA]
+      simp [Ne.symm hj]
     · simp
 
 end Smooth.Dynamics.Lohner

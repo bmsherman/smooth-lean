@@ -23,6 +23,7 @@ public import Smooth.Probability.OpenSets
 public import Smooth.Multi.Box
 public import Smooth.Multi.SecondOrder
 public import Smooth.Multi.Elementary
+public import Smooth.Multi.ElemIntegral
 public import Smooth.Dynamics.Lyapunov
 public import Smooth.Dynamics.LyapunovN
 public import Smooth.Dynamics.Flow
