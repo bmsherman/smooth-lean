@@ -24,11 +24,14 @@ public import Smooth.Multi.Box
 public import Smooth.Multi.SecondOrder
 public import Smooth.Multi.Elementary
 public import Smooth.Multi.ElemIntegral
+public import Smooth.Multi.ElemSecond
 public import Smooth.Dynamics.Lyapunov
 public import Smooth.Dynamics.LyapunovN
 public import Smooth.Dynamics.Flow
 public import Smooth.Dynamics.Attract
 public import Smooth.Dynamics.Lohner
+public import Smooth.Dynamics.Lift
+public import Smooth.Dynamics.LiftOde
 public import Smooth.Lang.Optimize
 public import Smooth.Tactic.SmoothDecide
 public import Smooth.Tactic.Box

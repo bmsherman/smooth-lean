@@ -5,6 +5,8 @@ public meta import Smooth.Tactic.Box
 public meta import Smooth.Dynamics.Flow
 public import Smooth.Dynamics.Lohner
 public meta import Smooth.Dynamics.Lohner
+public import Smooth.Dynamics.LiftOde
+public meta import Smooth.Dynamics.LiftOde
 public meta import Lean
 
 @[expose] public section
@@ -15,8 +17,14 @@ public meta import Lean
 `smooth_ode` proves that a polynomial initial value problem has a solution with a stated endpoint
 enclosure. The start may be a box: goals of the form `∀ a, lo ≤ a → a ≤ hi → ∃ y, y 0 = ![a, …] ∧ …`
 are accepted, and so is a conjunct `∀ t ∈ Set.Icc 0 T, lo ≤ y t i ∧ y t i ≤ hi` bounding the whole
-trajectory. An uncertain parameter can be added as a state with zero derivative. There is no
-subdivision of the start box, so wide boxes give loose enclosures.
+trajectory. An uncertain parameter can be added as a state with zero derivative. When one run over
+the start box is too loose, the tactic splits the box and proves each piece.
+
+The field may use `Real.sin`, `Real.cos`, `Real.exp`, and division of polynomials in the state. Each
+such term becomes an added polynomial state, and `Lift.lift_sound` transfers the result back. Their
+arguments must be polynomials in the state.
+
+Set the environment variable `SMOOTH_ODE_LOG` to a file path to log the search.
 
 ```
 example : ∃ y : ℝ → Fin 2 → ℝ, y 0 = ![1, 0] ∧
@@ -108,6 +116,25 @@ partial def conjuncts (e : Expr) : Array Expr :=
   | (``And, #[a, b]) => conjuncts a ++ conjuncts b
   | _ => #[e]
 
+/-- A term of the field that becomes an added state variable. `kind` is 0 for a `sin`/`cos`
+pair, 1 for `exp`, and 2 for a reciprocal. -/
+structure AtomInfo where
+  kind : Nat
+  arg : Expr
+  g : Term
+  k : Nat
+  k2 : Nat
+  deriving Inhabited
+
+/-- Rewrites `a / b` with non-constant `b` as `a * b⁻¹`. -/
+def splitDiv (e : Expr) : MetaM Expr :=
+  Meta.transform e (post := fun e => do
+    match e.getAppFnArgs with
+    | (``HDiv.hDiv, #[_, _, _, _, a, b]) =>
+        if (← constQ? b).isSome then return .continue
+        return .done (← mkAppM ``HMul.hMul #[a, ← mkAppM ``Inv.inv #[b]])
+    | _ => return .continue)
+
 /-- The parsed initial value problem. -/
 structure Problem where
   dim : Nat
@@ -115,6 +142,8 @@ structure Problem where
   startLo : Array Rat
   startHi : Array Rat
   startExpr : Expr
+  /-- The start coordinates as written in the goal. -/
+  startEs : Array Expr
   field : Array Term
   T : Rat
   timeExpr : Expr
@@ -124,6 +153,9 @@ structure Problem where
   tlo : Array (Option Rat)
   thi : Array (Option Rat)
   hasSafety : Bool
+  /-- Added state variables, numbered from `dim`. -/
+  atoms : Array AtomInfo
+  slots : Nat
 
 /-- Adds the bound in `c` on a coordinate of `y` at `a` to `lo` and `hi`. Returns `false` if `c` is
 not such a bound. -/
@@ -179,10 +211,31 @@ def parseGoal (goal : Expr) : MetaM Problem := do
       unless 0 < T do throwError "smooth_ode: the final time must be positive"
       let fieldEs ← vecEntries fieldV
       unless fieldEs.size == dim do throwError "smooth_ode: start and field sizes differ"
+      let atomsRef ← IO.mkRef (#[] : Array AtomInfo)
+      let slotsRef ← IO.mkRef (0 : Nat)
+      let register (e : Expr) : StateT (Array Expr) MetaM (Option Nat) := do
+        if let some i ← coordOf? y t e then return some i
+        let (kind, arg, isCos) ← match e.consumeMData.getAppFnArgs with
+          | (``Real.sin, #[a]) => pure (0, a, false)
+          | (``Real.cos, #[a]) => pure (0, a, true)
+          | (``Real.exp, #[a]) => pure (1, a, false)
+          | (``Inv.inv, #[_, _, a]) => pure (2, a, false)
+          | _ => return none
+        let atoms ← atomsRef.get
+        if let some at_ := atoms.find? (fun a => a.kind == kind && a.arg == arg) then
+          return some (if isCos then at_.k2 else at_.k)
+        let (g, _) ← (reifyWith (fun e => coordOf? y t e) arg).run #[]
+        let k := dim + (← slotsRef.get)
+        let k2 := if kind == 0 then k + 1 else k
+        slotsRef.set ((← slotsRef.get) + (if kind == 0 then 2 else 1))
+        atomsRef.set (atoms.push { kind, arg, g, k, k2 })
+        return some (if isCos then k2 else k)
       let mut field : Array Term := #[]
       for c in fieldEs do
-        let (stx, _) ← (reifyWith (fun e => coordOf? y t e) c).run #[]
+        let (stx, _) ← (reifyWith register (← splitDiv c)).run #[]
         field := field.push stx
+      let atoms ← atomsRef.get
+      let slots ← slotsRef.get
       let mut lo : Array (Option Rat) := .replicate dim none
       let mut hi : Array (Option Rat) := .replicate dim none
       let mut tlo : Array (Option Rat) := .replicate dim none
@@ -210,8 +263,8 @@ def parseGoal (goal : Expr) : MetaM Problem := do
         else
           throwError "smooth_ode: unsupported endpoint bound{indentExpr c}"
       let P : Problem :=
-        { dim, startLo, startHi, startExpr := startV, field, T, timeExpr, lo, hi, tlo, thi,
-          hasSafety }
+        { dim, startLo, startHi, startExpr := startV, startEs, field, T, timeExpr, lo, hi, tlo, thi,
+          hasSafety, atoms, slots }
       return P
 
 /-- A tube large enough never to be the binding constraint on a stated problem. -/
@@ -264,14 +317,30 @@ def finishLohner : MetaM (TSyntax `tactic) :=
              casesm* _ ∧ _
              and_intros <;> linarith)))
 
-/-- Runs a proof attempt, restoring the state if it fails. -/
+/-- Appends a line to the file named by the environment variable `SMOOTH_ODE_LOG`, if set. Use it
+to follow a long search, since Lean holds back messages until the tactic finishes. -/
+def dbgLog (m : String) : IO Unit := do
+  let some path ← IO.getEnv "SMOOTH_ODE_LOG" | return
+  IO.FS.withFile path .append fun h => h.putStrLn m
+
+/-- Runs a proof attempt, restoring the state if it fails. Logs why to `SMOOTH_ODE_LOG`. -/
 def tryAttempt (attempt : TSyntax `tactic) : TacticM Bool := do
   let saved ← saveState
+  let errors : TacticM Nat := do
+    return (← Core.getMessageLog).toList.countP (·.severity == .error)
+  let before ← errors
   try
     Term.withoutErrToSorry <| withoutRecover <| evalTactic attempt
+    -- An error inside a nested `by` can be logged rather than thrown.
+    if (← errors) > before then
+      let msgs := (← Core.getMessageLog).toList.filter (·.severity == .error)
+      let last ← (msgs.drop before).mapM fun m => m.data.toString
+      throwError "smooth_ode: a nested proof step failed: {last}"
     return true
-  catch _ =>
+  catch e =>
+    let msg ← e.toMessageData.toString
     saved.restore
+    dbgLog s!"attempt failed: {msg}"
     return false
 
 /-- Evaluates a checkpoint plan with compiled code. -/
@@ -293,11 +362,226 @@ def lstSyntax (S : Smooth.Dynamics.Lohner.LSt) : MetaM Term := do
   let u ← S.u.toArray.mapM ratSyntax
   `(({ m := [$m,*], A := [$rows,*], u := [$u,*] } : Smooth.Dynamics.Lohner.LSt))
 
-/-- Proves the goal. -/
-def runOde : TacticM Unit := do
-  evalTactic (← `(tactic| intros))
-  withMainContext do
+/-- Rational bounds from compiled interval evaluation. -/
+def evalBounds (stx : Term) : TacticM (Option (Rat × Rat)) := do
+  let ty := mkApp (mkConst ``Option [0]) (mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Rat) (mkConst ``Rat))
+  try
+    let e ← Term.withSynthesize <| Term.elabTermEnsuringType stx ty
+    let e ← instantiateMVars e
+    unsafe evalExpr (Option (Rat × Rat)) ty e
+  catch _ => return none
+
+/-- Tries checkpointed Lohner runs of the lifted system, for a field with `sin`, `cos`, `exp`, or
+division. -/
+def runLift (P : Problem) : TacticM Bool := withMainContext do
+  let say (m : String) : TacticM Unit := dbgLog m
+  say "lifting"
+  let n0 := P.dim
+  let N := n0 + P.slots
+  let NLit := Syntax.mkNumLit (toString N)
+  let n0Lit := Syntax.mkNumLit (toString n0)
+  let B := tubeBound P
+  let zeroM ← `(Smooth.Multi.MExpr.const 0)
+  let G ← vecSyntax (P.field ++ .replicate P.slots zeroM)
+  let G ← `(($G : Fin $NLit → Smooth.Multi.MExpr $NLit))
+  -- atoms
+  let mut atomStx : Array Term := #[]
+  for a in P.atoms do
+    let kind ← match a.kind with
+      | 0 => `(Smooth.Dynamics.Lift.Kind.sincos)
+      | 1 => `(Smooth.Dynamics.Lift.Kind.exp)
+      | _ => `(Smooth.Dynamics.Lift.Kind.inv)
+    let kL := Syntax.mkNumLit (toString a.k)
+    let k2L := Syntax.mkNumLit (toString a.k2)
+    atomStx := atomStx.push (← `(({ kind := $kind, g := $(a.g), k := $kL, k2 := $k2L } :
+      Smooth.Dynamics.Lift.Atom $NLit)))
+  let atomsL ← `([$atomStx,*])
+  -- the lifted field
+  let mut rowsF : Array Term := P.field
+  for j in [0:P.slots] do
+    let idx := n0 + j
+    let some ai := P.atoms.findIdx? (fun a => a.k == idx || a.k2 == idx) | return false
+    let a := P.atoms[ai]!
+    let aS := atomStx[ai]!
+    rowsF := rowsF.push (← if a.k == idx then `((Smooth.Dynamics.Lift.rows $G $aS).1)
+      else `((Smooth.Dynamics.Lift.rows $G $aS).2))
+  let F ← vecSyntax rowsF
+  let F ← `(($F : Fin $NLit → Smooth.Multi.MExpr $NLit))
+  -- start of the original coordinates, padded with zeros
+  let zeroR ← `((0 : ℝ))
+  let x0o ← vecSyntax ((← P.startEs.mapM fun e => Term.exprToSyntax e) ++ .replicate P.slots zeroR)
+  let x0o ← `(($x0o : Fin $NLit → ℝ))
+  let c0 := (List.range n0).toArray.map (fun i => (P.startLo[i]! + P.startHi[i]!) / 2) ++
+    .replicate P.slots 0
+  let r0 := (List.range n0).toArray.map (fun i => (P.startHi[i]! - P.startLo[i]!) / 2) ++
+    .replicate P.slots 0
+  let c0V ← vecSyntax (← c0.mapM fun q => (ratSyntax q : MetaM Term))
+  let r0V ← vecSyntax (← r0.mapM fun q => (ratSyntax q : MetaM Term))
+  -- start values and bounds for the added coordinates
+  let mut vals : Array Term := .replicate P.slots zeroR
+  let mut cA : Array Rat := .replicate P.slots 0
+  let mut rA : Array Rat := .replicate P.slots 0
+  let mut boundTacs : Array (TSyntax `tactic) := #[]
+  let mut boundNames : Array Ident := #[]
+  let mut nb := 0
+  for a in P.atoms do
+    let gF ← `(Smooth.Dynamics.Lift.toF ($(a.g) : Smooth.Multi.MExpr $NLit))
+    let gv ← `(Smooth.Multi.MExpr.denote ($(a.g) : Smooth.Multi.MExpr $NLit) $x0o)
+    let parts : Array (Nat × Term × Term) ← match a.kind with
+      | 0 => pure #[(a.k, ← `(Smooth.Multi.FExpr.sin $gF), ← `(Real.sin $gv)),
+          (a.k2, ← `(Smooth.Multi.FExpr.cos $gF), ← `(Real.cos $gv))]
+      | 1 => pure #[(a.k, ← `(Smooth.Multi.FExpr.exp $gF), ← `(Real.exp $gv))]
+      | _ => pure #[(a.k, ← `(Smooth.Multi.FExpr.div (.const 1) $gF), ← `(($gv)⁻¹)),
+          (N, gF, gv)]
+    for (slot, eF, v) in parts do
+      say s!"bounding slot {slot}"
+      let some (l, u) ← evalBounds (← `(Smooth.Multi.finBounds 40
+          (Smooth.Multi.FExpr.eval 40 14 (Smooth.Multi.cellI 40 $c0V $r0V)
+            ($eF : Smooth.Multi.FExpr $NLit)))) | return false
+      if slot == N then
+        -- the argument of a reciprocal must stay away from zero
+        unless 0 < l || u < 0 do return false
+      else
+        vals := vals.set! (slot - n0) v
+        cA := cA.set! (slot - n0) ((l + u) / 2)
+        rA := rA.set! (slot - n0) ((u - l) / 2)
+      let name := mkIdent (Name.mkSimple s!"hsmoothb{nb}")
+      nb := nb + 1
+      boundNames := boundNames.push name
+      let lS ← ratSyntax l
+      let uS ← ratSyntax u
+      boundTacs := boundTacs.push (← `(tactic|
+        have $name := Smooth.Dynamics.Lift.fbound (e := ($eF : Smooth.Multi.FExpr $NLit)) (p := 40)
+          (terms := 14) (c := $c0V) (r := $r0V) (l := $lS) (u := $uS) (by decide +kernel)
+          (x := $x0o)
+          (by intro i; fin_cases i <;> (rw [abs_le]; constructor <;> (try norm_num) <;> linarith))))
+  let x0 ← vecSyntax ((← P.startEs.mapM fun e => Term.exprToSyntax e) ++ vals)
+  let x0 ← `(($x0 : Fin $NLit → ℝ))
+  let center := (List.range n0).toArray.map (fun i => (P.startLo[i]! + P.startHi[i]!) / 2) ++ cA
+  let radius := (List.range n0).toArray.map (fun i => (P.startHi[i]! - P.startLo[i]!) / 2) ++ rA
+  let cV ← vecSyntax (← center.mapM fun q => (ratSyntax q : MetaM Term))
+  let rV ← vecSyntax (← radius.mapM fun q => (ratSyntax q : MetaM Term))
+  let pad (xs : Array (Option Rat)) (d : Rat) : MetaM Term := do
+    vecSyntax (← (xs.map (·.getD d) ++ .replicate P.slots d).mapM fun q => (ratSyntax q : MetaM Term))
+  let tloV ← pad P.tlo (-B)
+  let thiV ← pad P.thi B
+  let loV ← pad P.lo (-B)
+  let hiV ← pad P.hi B
+  let T ← Term.exprToSyntax P.timeExpr
+  let yV ← vecSyntax (← (List.range n0).toArray.mapM fun i => do
+    let iL := Syntax.mkNumLit (toString i)
+    `(z t $iL))
+  let holdsTac ← `(tactic| (
+    intro a ha
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+    repeat' (rcases ha with rfl | ha)
+    all_goals simp [Smooth.Dynamics.Lift.Holds, Smooth.Multi.MExpr.denote]
+    all_goals
+      rw [inv_mul_cancel₀]
+      intro h0
+      first
+        | (simp only [Smooth.Multi.FExpr.denote, Smooth.Dynamics.Lift.denote_toF,
+            Smooth.Multi.MExpr.denote] at *; norm_num at *; linarith)
+        | skip))
+  let mut factTacs : Array (TSyntax `tactic) := #[]
+  for a in P.atoms, ai in [0:P.atoms.size] do
+    let aS := atomStx[ai]!
+    let name := mkIdent (Name.mkSimple s!"hsmoothl{ai}")
+    if a.kind == 2 then
+      factTacs := factTacs.push (← `(tactic|
+        have $name := Smooth.Dynamics.Lift.inv_of_holds rfl (hL $aS (by simp) t ht)))
+    else
+      factTacs := factTacs.push (← `(tactic| have $name := hL $aS (by simp) t ht))
+    factTacs := factTacs.push (← `(tactic|
+      simp only [Smooth.Dynamics.Lift.Holds, Smooth.Multi.MExpr.denote] at $name:ident))
+  let factNames : Array Ident := (List.range P.atoms.size).toArray.map fun ai =>
+    mkIdent (Name.mkSimple s!"hsmoothl{ai}")
+  for n in boundNames do
+    boundTacs := boundTacs.push (← `(tactic|
+      simp only [Smooth.Multi.FExpr.denote, Smooth.Dynamics.Lift.denote_toF, one_div] at $n:ident))
+    boundTacs := boundTacs.push (← `(tactic| try push_cast at $n:ident))
+    boundTacs := boundTacs.push (← `(tactic| try simp only [one_div] at $n:ident))
+  let seqTac (xs : Array (TSyntax `tactic)) : MetaM (TSyntax `tactic) := do
+    let start ← `(tactic| skip)
+    xs.foldlM (fun acc x => `(tactic| ($acc; $x))) start
+  let boundSeq ← seqTac boundTacs
+  let factSeq ← seqTac factTacs
+  let factLemmas : Array (TSyntax `Lean.Parser.Tactic.simpLemma) ← factNames.mapM fun n =>
+    `(Lean.Parser.Tactic.simpLemma| $n:ident)
+  for (steps, order, prec) in [(16, 6, 40), (32, 6, 40), (64, 6, 40), (128, 6, 40), (256, 6, 40),
+      (256, 8, 48), (512, 8, 64)] do
+    let segs := steps / 16
+    let h : Rat := P.T / steps
+    let hSyn ← ratSyntax h
+    let pLit := Syntax.mkNumLit (toString order)
+    let precLit := Syntax.mkNumLit (toString prec)
+    let segLit := Syntax.mkNumLit (toString segs)
+    let planStx ← `(Smooth.Dynamics.Lohner.lplan $F $hSyn $pLit $precLit 24
+      $tloV $thiV 15 $segLit (Smooth.Dynamics.Lohner.boxL $cV $rV))
+    say s!"planning {steps} steps"
+    let some plan ← evalPlan planStx | continue
+    say "planned"
+    let some (first, rest) := (match plan with | a :: r => some (a, r) | [] => none) | continue
+    let loQ := (P.lo.map (·.getD (-B)) ++ .replicate P.slots (-B))
+    let hiQ := (P.hi.map (·.getD B) ++ .replicate P.slots B)
+    if !(Smooth.Dynamics.Lohner.lInBounds (n := N) (fun i => loQ[i]!) (fun i => hiQ[i]!)
+        (rest.getLastD first)) then
+      continue
+    let firstSyn ← lstSyntax first
+    let restArr : Array Term ← rest.toArray.mapM fun S => (lstSyntax S : MetaM Term)
+    let restSyn ← `([$restArr,*])
+    let check ← `(Smooth.Dynamics.Lohner.lodeCheck $F $hSyn $pLit $precLit 24
+      $tloV $thiV 15 (Smooth.Dynamics.Lohner.boxL $cV $rV) $firstSyn $restSyn $loV $hiV)
+    let allBounds ← boundNames.mapM fun n => `(term| $n:ident)
+    let attempt ← `(tactic| (
+      $boundSeq:tactic
+      have hsmoothcheck : $check = true := by decide +kernel
+      obtain ⟨z, hz0, hz, hW, hE, hL⟩ := Smooth.Dynamics.Lift.lift_ode (m := $n0Lit) (G := $G)
+        (atoms := $atomsL) (K := $segLit) $x0 (by decide +kernel) (by norm_num) rfl
+        (by
+          intro i
+          fin_cases i <;> first
+            | (simp only [Fin.isValue, Fin.zero_eta, Fin.mk_one, Fin.reduceFinMk, Matrix.cons_val]
+               rw [abs_le]
+               push_cast
+               constructor <;> linarith [$allBounds,*])
+            | (rw [abs_le]; constructor <;> (try norm_num) <;> linarith))
+        hsmoothcheck (by $holdsTac:tactic)
+      have htime : ((($segLit : ℕ) : ℝ) * (((15 + 1 : ℕ) : ℝ) * (($hSyn : ℚ) : ℝ))) = $T :=
+        (by norm_num)
+      rw [htime] at hz hW hE hL
+      refine ⟨fun t => $yV, ?_, fun t ht => ?_, ?_⟩
+      · funext i
+        fin_cases i <;> simp [hz0]
+      · $factSeq:tactic
+        rw [hasDerivWithinAt_pi]
+        intro i
+        have hc := hasDerivWithinAt_pi.mp (hz t ht) (Fin.castLE (by norm_num) i)
+        convert hc using 1 <;> fin_cases i <;>
+          simp only [Smooth.Dynamics.Flow.field, Fin.isValue, Fin.zero_eta, Fin.mk_one,
+            Fin.reduceFinMk, Fin.castLE_mk, Matrix.cons_val] <;>
+          simp [Smooth.Multi.MExpr.denote, div_eq_mul_inv, $factLemmas,*] <;>
+          ring_nf
+      · simp only [Smooth.Dynamics.Flow.Within, Fin.forall_fin_succ] at hE
+        norm_num at hE
+        casesm* _ ∧ _
+        and_intros <;> first
+          | (norm_num <;> linarith)
+          | linarith
+          | (intro t ht
+             have hs := hW t ht
+             simp only [Smooth.Dynamics.Flow.Within, Fin.forall_fin_succ] at hs
+             norm_num at hs ⊢
+             casesm* _ ∧ _
+             and_intros <;> linarith)))
+    if ← tryAttempt attempt then return true
+  return false
+
+/-- Tries one validated run on the main goal. Returns `false`, leaving the goal unchanged, if no
+run proves it. -/
+def runOnce : TacticM Bool := withMainContext do
   let P ← parseGoal (← getMainTarget)
+  if !P.atoms.isEmpty then return ← runLift P
   let B := tubeBound P
   let nLit := Syntax.mkNumLit (toString P.dim)
   let F ← vecSyntax P.field
@@ -327,7 +611,7 @@ def runOde : TacticM Unit := do
           obtain ⟨y, hy0, hy, hE⟩ := Smooth.Dynamics.Flow.ode_explicit hsmoothcheck
           have htime : ((($nStep + 1 : ℕ) : ℝ) * (($hSyn : ℚ) : ℝ)) = $T := (by norm_num)
           $fin))
-        if ← tryAttempt attempt then return
+        if ← tryAttempt attempt then return true
   let center := (List.range P.dim).toArray.map fun i => (P.startLo[i]! + P.startHi[i]!) / 2
   let radius := (List.range P.dim).toArray.map fun i => (P.startHi[i]! - P.startLo[i]!) / 2
   let cV ← vecSyntax (← center.mapM fun q => (ratSyntax q : MetaM Term))
@@ -369,9 +653,42 @@ def runOde : TacticM Unit := do
       have htime : ((($segLit : ℕ) : ℝ) * (((15 + 1 : ℕ) : ℝ) * (($hSyn : ℚ) : ℝ))) = $T :=
         (by norm_num)
       $fin))
-    if ← tryAttempt attempt then return
-  throwError "smooth_ode: no box run up to 32 steps and no Lohner run up to 512 steps proves \
-    these bounds"
+    if ← tryAttempt attempt then return true
+  return false
+
+/-- A real numeral for a rational. -/
+def realSyntax (q : Rat) : MetaM Term := do
+  let num := Syntax.mkNumLit (toString q.num.natAbs)
+  let den := Syntax.mkNumLit (toString q.den)
+  if q.num < 0 then `((-($num : ℝ) / ($den : ℝ) : ℝ)) else `((($num : ℝ) / ($den : ℝ) : ℝ))
+
+/-- Proves the main goal, splitting the widest uncertain start coordinate in half when no single
+run works. Each half reads its tighter bound from the new hypothesis. -/
+partial def solveSplit (depth : Nat) : TacticM Unit := withMainContext do
+  if ← runOnce then return
+  let fail : TacticM Unit := throwError "smooth_ode: no box run up to 32 steps and no Lohner run \
+    up to 512 steps proves these bounds, even after splitting the start box {maxSplits} times"
+  if depth == 0 then fail
+  let P ← parseGoal (← getMainTarget)
+  let widths := (List.range P.dim).map fun i => (i, P.startHi[i]! - P.startLo[i]!)
+  let best := widths.foldl (fun b w => if b.2 < w.2 then w else b) (0, 0)
+  unless 0 < best.2 do fail
+  let i := best.1
+  let x ← Term.exprToSyntax P.startEs[i]!
+  let mid ← realSyntax ((P.startLo[i]! + P.startHi[i]!) / 2)
+  evalTactic (← `(tactic| rcases le_total $x $mid with hsplit | hsplit))
+  let goals ← getGoals
+  for g in goals do
+    setGoals [g]
+    solveSplit (depth - 1)
+  setGoals []
+where
+  maxSplits : Nat := 6
+
+/-- Introduces the start variables, then proves the goal. -/
+def runOde : TacticM Unit := do
+  evalTactic (← `(tactic| intros))
+  solveSplit solveSplit.maxSplits
 
 end
 
@@ -411,6 +728,28 @@ example : ∀ a b k : ℝ, 9 / 10 ≤ a → a ≤ 11 / 10 → -1 / 10 ≤ b → 
         ![y t 1, -(y t 2 * y t 0) - y t 1 / 5, 0] (Set.Icc 0 2) t) ∧
       (∀ t ∈ Set.Icc (0 : ℝ) 2, -6 / 5 ≤ y t 0 ∧ y t 0 ≤ 6 / 5) ∧
       (-3 / 5 ≤ y 2 0 ∧ y 2 0 ≤ 1 / 10) := by
+  smooth_ode
+
+-- The kernel check of the lifted four-state system takes about 20 seconds, above the default
+-- heartbeat limit.
+set_option maxHeartbeats 1000000 in
+/-- A damped pendulum written with `Real.sin`. The tactic adds `sin θ` and `cos θ` as states. -/
+example : ∃ y : ℝ → Fin 2 → ℝ, y 0 = ![0, 1] ∧
+    (∀ t ∈ Set.Icc (0 : ℝ) 1, HasDerivWithinAt y
+      ![y t 1, -Real.sin (y t 0) - y t 1 / 2] (Set.Icc 0 1) t) ∧
+    (666 / 1000 ≤ y 1 0 ∧ y 1 0 ≤ 667 / 1000) ∧ (290 / 1000 ≤ y 1 1 ∧ y 1 1 ≤ 291 / 1000) := by
+  smooth_ode
+
+/-- `x' = exp (-x)`, whose solution has `x 1 = log 2 ≈ 0.6931`. -/
+example : ∃ y : ℝ → Fin 1 → ℝ, y 0 = ![0] ∧
+    (∀ t ∈ Set.Icc (0 : ℝ) 1, HasDerivWithinAt y ![Real.exp (-y t 0)] (Set.Icc 0 1) t) ∧
+    (693 / 1000 ≤ y 1 0 ∧ y 1 0 ≤ 694 / 1000) := by
+  smooth_ode
+
+/-- `x' = 1 / (1 + x)`, whose solution has `x 1 = √3 - 1 ≈ 0.7321`. -/
+example : ∃ y : ℝ → Fin 1 → ℝ, y 0 = ![0] ∧
+    (∀ t ∈ Set.Icc (0 : ℝ) 1, HasDerivWithinAt y ![1 / (1 + y t 0)] (Set.Icc 0 1) t) ∧
+    (732 / 1000 ≤ y 1 0 ∧ y 1 0 ≤ 733 / 1000) := by
   smooth_ode
 
 end Examples
