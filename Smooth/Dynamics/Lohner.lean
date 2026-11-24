@@ -539,6 +539,46 @@ def lplan (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) (lo hi : Fin n �
       | none => none
       | some T => (lplan f h p prec fuel lo hi N K T).map (T :: ·)
 
+/-- Untrusted progress report for failure messages: runs up to `N` steps from `S` and returns how
+many succeeded, counting from `k`, with the last state reached. -/
+def lprogress (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) (lo hi : Fin n → ℚ) :
+    ℕ → ℕ → LSt → ℕ × LSt
+  | 0, k, S => (k, S)
+  | N + 1, k, S =>
+      match lstep (Scheme.ofField f h p prec fuel) lo hi S with
+      | some S' => lprogress f h p prec fuel lo hi N (k + 1) S'
+      | none => (k, S)
+
+/-- Untrusted search for `K` checkpoints, each `N + 1` steps apart, that also reports how far it got:
+the checkpoints found, the number of steps that succeeded, and the last state reached. -/
+def lplanTrace (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) (lo hi : Fin n → ℚ) (N : ℕ) :
+    ℕ → ℕ → LSt → List LSt × ℕ × LSt
+  | 0, k, S => ([], k, S)
+  | K + 1, k, S =>
+      match lprogress f h p prec fuel lo hi (N + 1) 0 S with
+      | (j, T) =>
+          if j = N + 1 then
+            match lplanTrace f h p prec fuel lo hi N K (k + j) T with
+            | (l, k', U) => (T :: l, k', U)
+          else ([], k + j, T)
+
+/-- Whether some coordinate's bounding interval lies entirely outside `[lo, hi]`. -/
+def lOutside (lo hi : Fin n → ℚ) (S : LSt) : Bool :=
+  let r := hullR (mat S.A) (vec S.u)
+  (List.finRange n).any fun i => decide (vec S.m i + r i < lo i) || decide (hi i < vec S.m i - r i)
+
+/-- Untrusted search for a rigorous counterexample to trajectory bounds `[tlo, thi]`: runs up to `N`
+steps inside the tube `[lo, hi]` and returns the first step, counting from `k`, whose enclosure lies
+outside `[tlo, thi]` in some coordinate. -/
+def lfindExit (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) (lo hi tlo thi : Fin n → ℚ) :
+    ℕ → ℕ → LSt → Option (ℕ × LSt)
+  | 0, _, _ => none
+  | N + 1, k, S =>
+      match lstep (Scheme.ofField f h p prec fuel) lo hi S with
+      | some S' => if lOutside tlo thi S' then some (k + 1, S')
+          else lfindExit f h p prec fuel lo hi tlo thi N (k + 1) S'
+      | none => none
+
 /-- The bounding box of a Lohner state lies in `[lo, hi]`. -/
 def lInBounds (lo hi : Fin n → ℚ) (S : LSt) : Bool :=
   inBounds lo hi (vec S.m) (hullR (mat S.A) (vec S.u))
