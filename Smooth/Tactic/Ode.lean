@@ -20,10 +20,10 @@ are accepted, and so is a conjunct `∀ t ∈ Set.Icc 0 T, lo ≤ y t i ∧ y t 
 trajectory. An uncertain parameter can be added as a state with zero derivative. When one run over
 the start box is too loose, the tactic splits the box and proves each piece.
 
-The field may use `Real.sin`, `Real.cos`, `Real.exp`, and division, nested to any depth. Each such
-term becomes an added polynomial state, inner terms first, and `Lift.lift_sound` transfers the result
-back. The field may also mention the time `t`, which becomes an added state that starts at `0`
-with derivative `1`, so forced systems such as `x'' = -x + sin t` are accepted.
+The field may use `Real.sin`, `Real.cos`, `Real.exp`, `Real.log`, and division, nested to any depth.
+Each such term becomes an added polynomial state, inner terms first, and `Lift.lift_sound` transfers
+the result back. The field may also mention the time `t`, which becomes an added state that starts
+at `0` with derivative `1`, so forced systems such as `x'' = -x + sin t` are accepted.
 
 On failure, the tactic reports its closest run: the time where a run stopped, or each endpoint
 enclosure next to its target. An enclosure that lies outside a stated bound proves the goal false,
@@ -121,7 +121,8 @@ partial def conjuncts (e : Expr) : Array Expr :=
   | _ => #[e]
 
 /-- A term of the field that becomes an added state variable. `kind` is 0 for a `sin`/`cos`
-pair, 1 for `exp`, and 2 for a reciprocal. -/
+pair, 1 for `exp`, 2 for a reciprocal, and 3 for a `log` with the reciprocal of its argument.
+`k2` is the second slot of a two-slot kind. -/
 structure AtomInfo where
   kind : Nat
   arg : Expr
@@ -141,8 +142,8 @@ def splitDiv (e : Expr) : MetaM Expr :=
         return .done (← mkAppM ``HMul.hMul #[a, ← mkAppM ``Inv.inv #[b]])
     | _ => return .continue)
 
-/-- Reifies a coordinate of `y` at time `t`, or registers `sin`, `cos`, `exp`, or a reciprocal as an
-added variable numbered from `dim`. An argument's own added variables are registered first, so a
+/-- Reifies a coordinate of `y` at time `t`, or registers `sin`, `cos`, `exp`, `log`, or a
+reciprocal as an added variable numbered from `dim`. An argument's own added variables are registered first, so a
 nested term such as `sin (exp x)` gets a lower slot for `exp x`. The time `t` itself also gets a
 slot, for a state that starts at `0` with derivative `1`. -/
 partial def registerAtom (y t : Expr) (dim : Nat) (atomsRef : IO.Ref (Array AtomInfo))
@@ -160,13 +161,14 @@ partial def registerAtom (y t : Expr) (dim : Nat) (atomsRef : IO.Ref (Array Atom
     | (``Real.cos, #[a]) => pure (0, a, true)
     | (``Real.exp, #[a]) => pure (1, a, false)
     | (``Inv.inv, #[_, _, a]) => pure (2, a, false)
+    | (``Real.log, #[a]) => pure (3, a, false)
     | _ => return none
   if let some at_ := (← atomsRef.get).find? (fun a => a.kind == kind && a.arg == arg) then
     return some (if isCos then at_.k2 else at_.k)
   let (g, _) ← (reifyWith (registerAtom y t dim atomsRef slotsRef timeRef) arg).run #[]
   let k := dim + (← slotsRef.get)
-  let k2 := if kind == 0 then k + 1 else k
-  slotsRef.modify (· + (if kind == 0 then 2 else 1))
+  let k2 := if kind == 0 || kind == 3 then k + 1 else k
+  slotsRef.modify (· + (if kind == 0 || kind == 3 then 2 else 1))
   let argStr := toString (← PrettyPrinter.ppExpr arg)
   atomsRef.modify (·.push { kind, arg, argStr, g, k, k2 })
   return some (if isCos then k2 else k)
@@ -395,14 +397,12 @@ def mexprSyntax {n : Nat} : Smooth.Multi.MExpr n → MetaM Term
   | .mul a b => do `(Smooth.Multi.MExpr.mul $(← mexprSyntax a) $(← mexprSyntax b))
 
 /-- An atom's rows from compiled evaluation. -/
-def evalRows (N : Nat) (stx : Term) :
-    TacticM (Option (Smooth.Multi.MExpr N × Smooth.Multi.MExpr N)) := do
-  let mty := mkApp (mkConst ``Smooth.Multi.MExpr) (mkNatLit N)
-  let ty := mkApp2 (mkConst ``Prod [0, 0]) mty mty
+def evalRows (N : Nat) (stx : Term) : TacticM (Option (List (Smooth.Multi.MExpr N))) := do
+  let ty := mkApp (mkConst ``List [0]) (mkApp (mkConst ``Smooth.Multi.MExpr) (mkNatLit N))
   try
     let e ← Term.withSynthesize <| Term.elabTermEnsuringType stx ty
     let e ← instantiateMVars e
-    unsafe evalExpr (Smooth.Multi.MExpr N × Smooth.Multi.MExpr N) ty e
+    unsafe evalExpr (List (Smooth.Multi.MExpr N)) ty e
   catch _ => return none
 
 /-! ### Failure reports -/
@@ -619,13 +619,15 @@ def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Dia
   -- atoms
   let mut atomStx : Array Term := #[]
   for a in P.atoms do
-    let kind ← match a.kind with
-      | 0 => `(Smooth.Dynamics.Lift.Kind.sincos)
-      | 1 => `(Smooth.Dynamics.Lift.Kind.exp)
-      | _ => `(Smooth.Dynamics.Lift.Kind.inv)
+    let rule ← match a.kind with
+      | 0 => `(Smooth.Dynamics.Lift.Rule.sincos)
+      | 1 => `(Smooth.Dynamics.Lift.Rule.exp)
+      | 2 => `(Smooth.Dynamics.Lift.Rule.inv)
+      | _ => `(Smooth.Dynamics.Lift.Rule.log)
     let kL := Syntax.mkNumLit (toString a.k)
     let k2L := Syntax.mkNumLit (toString a.k2)
-    atomStx := atomStx.push (← `(({ kind := $kind, g := $(a.g), k := $kL, k2 := $k2L } :
+    let ks ← if a.k2 == a.k then `(![$kL]) else `(![$kL, $k2L])
+    atomStx := atomStx.push (← `(({ rule := $rule, g := $(a.g), ks := $ks } :
       Smooth.Dynamics.Lift.Atom $NLit)))
   let atomsL ← `([$atomStx,*])
   -- the lifted field
@@ -635,11 +637,10 @@ def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Dia
     if P.timeSlot == some rowsF.size then rowsF := rowsF.push oneM
     unless a.k == rowsF.size do return some (internalDiag "added states are out of order")
     let Gj ← vecSyntax (rowsF ++ .replicate (N - rowsF.size) zeroM)
-    let some (r1, r2) ← evalRows N
-        (← `(Smooth.Dynamics.Lift.rows ($Gj : Fin $NLit → Smooth.Multi.MExpr $NLit) $aS))
+    let some rs ← evalRows N
+        (← `(Smooth.Dynamics.Lift.rowList ($Gj : Fin $NLit → Smooth.Multi.MExpr $NLit) $aS))
       | return some (internalDiag "an added state's equation could not be computed")
-    rowsF := rowsF.push (← mexprSyntax r1)
-    if a.kind == 0 then rowsF := rowsF.push (← mexprSyntax r2)
+    for r in rs do rowsF := rowsF.push (← mexprSyntax r)
   if P.timeSlot == some rowsF.size then rowsF := rowsF.push oneM
   unless rowsF.size == N do return some (internalDiag "the lifted field has the wrong size")
   let F ← vecSyntax rowsF
@@ -674,7 +675,9 @@ def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Dia
     let parts : Array (Nat × Term) ← match a.kind with
       | 0 => pure #[(a.k, ← `(Smooth.Multi.FExpr.sin $gF)), (a.k2, ← `(Smooth.Multi.FExpr.cos $gF))]
       | 1 => pure #[(a.k, ← `(Smooth.Multi.FExpr.exp $gF))]
-      | _ => pure #[(N, gF), (a.k, ← `(Smooth.Multi.FExpr.div (.const 1) $gF))]
+      | 2 => pure #[(N, gF), (a.k, ← `(Smooth.Multi.FExpr.div (.const 1) $gF))]
+      | _ => pure #[(N, gF), (a.k, ← `(Smooth.Multi.FExpr.log $gF)),
+          (a.k2, ← `(Smooth.Multi.FExpr.div (.const 1) $gF))]
     for (slot, eF) in parts do
       let v ← `(Smooth.Multi.FExpr.denote ($eF : Smooth.Multi.FExpr $NLit) $x0o)
       if slot != N then sigma := sigma.push eF
@@ -722,8 +725,7 @@ def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Dia
   let holdsTac ← `(tactic| (
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
     and_intros
-    all_goals simp [Smooth.Dynamics.Lift.Holds, Smooth.Multi.MExpr.denote,
-      Smooth.Multi.FExpr.denote]
+    all_goals simp [Smooth.Multi.MExpr.denote, Smooth.Multi.FExpr.denote]
     all_goals
       rw [inv_mul_cancel₀]
       intro h0
@@ -737,11 +739,17 @@ def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Dia
     let name := mkIdent (Name.mkSimple s!"hsmoothl{ai}")
     if a.kind == 2 then
       factTacs := factTacs.push (← `(tactic|
-        have $name := Smooth.Dynamics.Lift.inv_of_holds rfl (hL $aS (by simp) t ht)))
+        have $name := Smooth.Dynamics.Lift.inv_of_holds (hL $aS (by simp) t ht)))
+    else if a.kind == 3 then
+      -- Only `log`; the reciprocal slot is not in the user's field.
+      factTacs := factTacs.push (← `(tactic|
+        have $name := Smooth.Dynamics.Lift.log_of_holds (hL $aS (by simp) t ht)))
     else
       factTacs := factTacs.push (← `(tactic| have $name := hL $aS (by simp) t ht))
     factTacs := factTacs.push (← `(tactic|
-      simp only [Smooth.Dynamics.Lift.Holds, Smooth.Multi.MExpr.denote] at $name:ident))
+      simp only [Smooth.Dynamics.Lift.holds_sincos, Smooth.Dynamics.Lift.holds_exp,
+        Smooth.Multi.MExpr.denote, Matrix.cons_val_zero, Matrix.cons_val_one,
+        Matrix.head_cons] at $name:ident))
   let mut factNames : Array Ident := (List.range P.atoms.size).toArray.map fun ai =>
     mkIdent (Name.mkSimple s!"hsmoothl{ai}")
   if let some k := P.timeSlot then
@@ -1087,6 +1095,12 @@ example : ∃ y : ℝ → Fin 1 → ℝ, y 0 = ![1] ∧
 example : ∃ y : ℝ → Fin 2 → ℝ, y 0 = ![1, 0] ∧
     (∀ t ∈ Set.Icc (0 : ℝ) 1, HasDerivWithinAt y ![y t 1, -y t 0 + Real.sin t] (Set.Icc 0 1) t) ∧
     (690 / 1000 ≤ y 1 0 ∧ y 1 0 ≤ 691 / 1000) ∧ (-421 / 1000 ≤ y 1 1 ∧ y 1 1 ≤ -420 / 1000) := by
+  smooth_ode
+
+/-- `x' = -log x` from `2`, which decays toward `1`; `x 1 ≈ 1.4685`. -/
+example : ∃ y : ℝ → Fin 1 → ℝ, y 0 = ![2] ∧
+    (∀ t ∈ Set.Icc (0 : ℝ) 1, HasDerivWithinAt y ![-Real.log (y t 0)] (Set.Icc 0 1) t) ∧
+    (1468 / 1000 ≤ y 1 0 ∧ y 1 0 ≤ 1469 / 1000) := by
   smooth_ode
 
 end Examples

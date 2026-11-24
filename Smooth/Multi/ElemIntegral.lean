@@ -36,6 +36,7 @@ theorem FExpr.measurable_denote (e : FExpr n) : Measurable e.denote := by
   | sin a ih => exact Real.measurable_sin.comp ih
   | cos a ih => exact Real.measurable_cos.comp ih
   | exp a ih => exact Real.measurable_exp.comp ih
+  | log a ih => exact Real.measurable_log.comp ih
 
 /-- The rational endpoints of a finite interval. -/
 def finBounds (p : ℕ) (I : SInterval) : Option (ℚ × ℚ) :=

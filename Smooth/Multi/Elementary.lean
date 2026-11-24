@@ -8,9 +8,9 @@ public import Smooth.Interval.Elementary
 /-!
 # Elementary Box Checks (`Smooth.Multi.Elementary`)
 
-`FExpr` extends box expressions with powers, division, `sin`, `cos`, and `exp`. Its enclosures use
-the repository's verified `SInterval` functions, and `posF` splits along the widest axis until
-every cell is certified positive. Division follows Lean's convention `x / 0 = 0`.
+`FExpr` extends box expressions with powers, division, `sin`, `cos`, `exp`, and `log`. Its
+enclosures use the repository's verified `SInterval` functions, and `posF` splits along the widest
+axis until every cell is certified positive. Division follows Lean's convention `x / 0 = 0`.
 
 `MExpr` is the polynomial fragment of `FExpr`. `MExpr.toF` embeds it, and `FExpr.toPoly?` recovers
 the polynomial when an expression uses only `+`, `-`, `*`, natural powers, and division by a
@@ -34,6 +34,7 @@ inductive FExpr (n : ℕ) where
   | sin (a : FExpr n)
   | cos (a : FExpr n)
   | exp (a : FExpr n)
+  | log (a : FExpr n)
 
 namespace FExpr
 
@@ -52,6 +53,7 @@ noncomputable def denote : FExpr n → (Fin n → ℝ) → ℝ
   | .sin a, x => Real.sin (a.denote x)
   | .cos a, x => Real.cos (a.denote x)
   | .exp a, x => Real.exp (a.denote x)
+  | .log a, x => Real.log (a.denote x)
 
 /-- Interval power by repeated multiplication. -/
 def powI (p : ℕ) (I : SInterval) : ℕ → SInterval
@@ -81,6 +83,7 @@ def eval (p terms : ℕ) (B : Fin n → SInterval) : FExpr n → SInterval
   | .sin a => SInterval.sin p terms (a.eval p terms B)
   | .cos a => SInterval.cos p terms (a.eval p terms B)
   | .exp a => SInterval.exp p terms (a.eval p terms B)
+  | .log a => SInterval.log p terms (a.eval p terms B)
 
 theorem eval_sound (e : FExpr n) {p terms : ℕ} {B : Fin n → SInterval} {x : Fin n → ℝ}
     (hx : ∀ i, SInterval.mem p (x i) (B i)) : SInterval.mem p (e.denote x) (e.eval p terms B) := by
@@ -96,6 +99,7 @@ theorem eval_sound (e : FExpr n) {p terms : ℕ} {B : Fin n → SInterval} {x : 
   | sin a ih => exact SInterval.mem_sin ih
   | cos a ih => exact SInterval.mem_cos ih
   | exp a ih => exact SInterval.mem_exp ih
+  | log a ih => exact SInterval.mem_log ih
 
 /-! ### Polynomial fragment -/
 
@@ -156,7 +160,7 @@ theorem denote_toPoly? {e : FExpr n} {p : MExpr n} (h : e.toPoly? = some p) :
       obtain ⟨p', hp', rfl⟩ := Option.map_eq_some_iff.mp h
       funext x
       simp [denote, ih hp']
-  | sin | cos | exp => simp [toPoly?] at h
+  | sin | cos | exp | log => simp [toPoly?] at h
 
 /-- A polynomial as an elementary expression. -/
 def _root_.Smooth.Multi.MExpr.toF : MExpr n → FExpr n

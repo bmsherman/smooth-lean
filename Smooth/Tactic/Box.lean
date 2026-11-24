@@ -14,7 +14,7 @@ public meta import Lean
 # Surface Tactic for Box Inequalities (`Smooth.Tactic.Box`)
 
 `smooth_box` proves a strict inequality over real variables with rational bounds. It handles
-polynomials, division, `sin`, `cos`, and `exp`:
+polynomials, division, `sin`, `cos`, `exp`, and `log`:
 
 ```
 example (x y : ℝ) (hx : x ∈ Set.Icc (-1) 1) (hy : |y| ≤ 1) : x * y < 2 + x ^ 2 := by
@@ -124,11 +124,12 @@ inductive RExpr where
   | sin (a : RExpr)
   | cos (a : RExpr)
   | exp (a : RExpr)
+  | log (a : RExpr)
   deriving Inhabited
 
 /-- Reifies a real expression. `atom` assigns a coordinate to each leaf that is not arithmetic or,
-when `elementary` holds, `sin`, `cos`, `exp`, or a division. Without `elementary`, only division by
-a nonzero rational constant is accepted, so the result is a polynomial. -/
+when `elementary` holds, `sin`, `cos`, `exp`, `log`, or a division. Without `elementary`, only
+division by a nonzero rational constant is accepted, so the result is a polynomial. -/
 partial def reifyR (elementary : Bool) (atom : Expr → StateT (Array Expr) MetaM (Option Nat))
     (e : Expr) : StateT (Array Expr) MetaM RExpr := do
   let go := reifyR elementary atom
@@ -154,6 +155,7 @@ partial def reifyR (elementary : Bool) (atom : Expr → StateT (Array Expr) Meta
   | (``Real.sin, #[a]) => if elementary then return .sin (← go a) else leaf e
   | (``Real.cos, #[a]) => if elementary then return .cos (← go a) else leaf e
   | (``Real.exp, #[a]) => if elementary then return .exp (← go a) else leaf e
+  | (``Real.log, #[a]) => if elementary then return .log (← go a) else leaf e
   | _ => leaf e
 where
   leaf (e : Expr) : StateT (Array Expr) MetaM RExpr := do
@@ -194,6 +196,7 @@ partial def fexpr : RExpr → MetaM Term
   | .sin a => do `(Smooth.Multi.FExpr.sin $(← a.fexpr))
   | .cos a => do `(Smooth.Multi.FExpr.cos $(← a.fexpr))
   | .exp a => do `(Smooth.Multi.FExpr.exp $(← a.fexpr))
+  | .log a => do `(Smooth.Multi.FExpr.log $(← a.fexpr))
 
 /-- The expression as `MExpr` syntax, written as `FExpr.toPoly?` would compute it. -/
 partial def mexpr : RExpr → MetaM Term
@@ -355,6 +358,9 @@ example (x : ℝ) (hx : 0 ≤ x) (hx' : x ≤ 2) : x / (1 + x ^ 2) < 3 / 5 := by
   smooth_box
 
 example (t : ℝ) (ht : |t| ≤ 1) : Real.cos t + t ^ 2 / 4 > 1 / 2 := by
+  smooth_box
+
+example (x : ℝ) (hx : 0 ≤ x) (hx' : x ≤ 1) : Real.log (1 + x) < x + 1 / 100 := by
   smooth_box
 
 -- Negation, a zeroth power, and division by a constant stay in the polynomial engine.

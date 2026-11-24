@@ -39,6 +39,7 @@ def diff (i : Fin n) : FExpr n → FExpr n
   | .sin a => .mul (.cos a) (diff i a)
   | .cos a => .neg (.mul (.sin a) (diff i a))
   | .exp a => .mul (.exp a) (diff i a)
+  | .log a => .div (diff i a) a
 
 /-- Every denominator of `e` is nonzero at `x`. -/
 def Defined (x : Fin n → ℝ) : FExpr n → Prop
@@ -46,6 +47,7 @@ def Defined (x : Fin n → ℝ) : FExpr n → Prop
   | .neg a | .pow a _ | .sin a | .cos a | .exp a => Defined x a
   | .add a b | .sub a b | .mul a b => Defined x a ∧ Defined x b
   | .div a b => Defined x a ∧ Defined x b ∧ b.denote x ≠ 0
+  | .log a => Defined x a ∧ a.denote x ≠ 0
 
 /-- The chain rule along the line `t ↦ x₀ + t v`. -/
 theorem hasDerivAt_line (e : FExpr n) (x₀ v : Fin n → ℝ) (t : ℝ)
@@ -108,6 +110,10 @@ theorem hasDerivAt_line (e : FExpr n) (x₀ v : Fin n → ℝ) (t : ℝ)
       refine (ih hd).exp.congr_deriv ?_
       simp only [denote, diff, Finset.mul_sum]
       exact Finset.sum_congr rfl fun i _ => by ring
+  | log a ih =>
+      refine (ih hd.1).log hd.2 |>.congr_deriv ?_
+      simp only [denote, diff, Finset.sum_div]
+      exact Finset.sum_congr rfl fun i _ => by ring
 
 end FExpr
 
@@ -129,6 +135,7 @@ def defOk (p terms : ℕ) (B : Fin n → SInterval) : FExpr n → Bool
   | .neg a | .pow a _ | .sin a | .cos a | .exp a => defOk p terms B a
   | .add a b | .sub a b | .mul a b => defOk p terms B a && defOk p terms B b
   | .div a b => defOk p terms B a && defOk p terms B b && nonzeroI (b.eval p terms B)
+  | .log a => defOk p terms B a && nonzeroI (a.eval p terms B)
 
 theorem defined_of_defOk {p terms : ℕ} {B : Fin n → SInterval} {x : Fin n → ℝ}
     (hx : ∀ i, SInterval.mem p (x i) (B i)) :
@@ -143,6 +150,9 @@ theorem defined_of_defOk {p terms : ℕ} {B : Fin n → SInterval} {x : Fin n �
       simp only [defOk, Bool.and_eq_true] at h
       exact ⟨defined_of_defOk hx h.1.1, defined_of_defOk hx h.1.2,
         ne_zero_of_nonzeroI h.2 (b.eval_sound hx)⟩
+  | .log a, h => by
+      simp only [defOk, Bool.and_eq_true] at h
+      exact ⟨defined_of_defOk hx h.1, ne_zero_of_nonzeroI h.2 (a.eval_sound hx)⟩
 
 /-! ### The mean value bound -/
 

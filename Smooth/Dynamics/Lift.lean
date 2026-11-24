@@ -11,19 +11,23 @@ public import Mathlib.Analysis.ODE.Gronwall
 /-!
 # Lifting Elementary ODEs (`Smooth.Dynamics.Lift`)
 
-An ODE with `sin`, `cos`, `exp`, or division becomes polynomial after adding each such term as a
-state variable. For example, `s = sin θ` and `c = cos θ` satisfy `s' = c θ'` and `c' = -s θ'`.
+An ODE with `sin`, `cos`, `exp`, `log`, or division becomes polynomial after adding each such term
+as a state variable. For example, `s = sin θ` and `c = cos θ` satisfy `s' = c θ'` and `c' = -s θ'`.
 The polynomial integrator then applies unchanged.
 
 The lifting theorems prove that the added variables really equal the functions they stand for:
 
 - `sincos_lift`: `s = sin θ` and `c = cos θ`;
 - `exp_lift`: `u = exp x`;
-- `inv_lift`: `v * g = 1`, so `v = 1 / g` and `g` never vanishes.
+- `inv_lift`: `v * g = 1`, so `v = 1 / g` and `g` never vanishes;
+- `log_lift`: `u = log g` and `v * g = 1`.
 
-`Lift.lift_sound` packages these for a whole polynomial system. A kernel-decidable check confirms
-that each added row has the required form, and the theorem then transfers the identities from the
-start to every time. An argument may use other added variables, so terms can nest.
+Each becomes a `Lift.Rule`: the derivatives of its added variables, as polynomials in those
+variables times `θ'`, the identity they stand for, and the proof that the identity persists. A new
+function needs only a new `Rule`. `Lift.lift_sound` packages the rules for a whole polynomial
+system. A kernel-decidable check confirms that each added row has the required form, and the
+theorem then transfers the identities from the start to every time. An argument may use other
+added variables, so terms can nest.
 -/
 
 namespace Smooth.Dynamics.Elementary
@@ -124,6 +128,34 @@ theorem inv_lift {g w v : ℝ → ℝ} {T : ℝ}
   simp only [q] at hz
   linarith
 
+/-- Added variables with the `log` and reciprocal equations satisfy `u = log g` and `v * g = 1`. -/
+theorem log_lift {g w u v : ℝ → ℝ} {T : ℝ}
+    (hg : ∀ t ∈ Icc 0 T, HasDerivWithinAt g (w t) (Icc 0 T) t)
+    (hu : ∀ t ∈ Icc 0 T, HasDerivWithinAt u (v t * w t) (Icc 0 T) t)
+    (hv : ∀ t ∈ Icc 0 T, HasDerivWithinAt v (-(v t * v t) * w t) (Icc 0 T) t)
+    (hw : ContinuousOn w (Icc 0 T)) (h0u : u 0 = Real.log (g 0)) (h0v : v 0 * g 0 = 1) :
+    ∀ t ∈ Icc 0 T, u t = Real.log (g t) ∧ v t * g t = 1 := by
+  have hinv := inv_lift hg hv hw h0v
+  let D : ℝ → ℝ := fun t => u t - Real.log (g t)
+  have hD : ∀ t ∈ Icc 0 T, HasDerivWithinAt D 0 (Icc 0 T) t := by
+    intro t ht
+    have hne : g t ≠ 0 := fun h => by
+      have := hinv t ht
+      rw [h, mul_zero] at this
+      exact zero_ne_one this
+    have h := (hu t ht).sub ((hg t ht).log hne)
+    convert h using 1
+    rw [eq_inv_of_mul_eq_one_left (hinv t ht), div_eq_mul_inv]
+    ring
+  have hconst := constant_of_has_deriv_right_zero
+    (fun t ht => (hD t ht).continuousWithinAt)
+    (fun t ht => right_of_Icc (hD t ⟨ht.1, ht.2.le⟩) ht)
+  intro t ht
+  have hDt : D t = 0 := by
+    rw [hconst t ht]
+    simp [D, h0u]
+  exact ⟨sub_eq_zero.mp hDt, hinv t ht⟩
+
 end Smooth.Dynamics.Elementary
 
 namespace Smooth.Dynamics.Lift
@@ -187,46 +219,121 @@ of `e` give the same restriction, so rows built from a partial field pass the ch
 def mask (e : MExpr n) (F : Fin n → MExpr n) (i : Fin n) : MExpr n :=
   if usesVar i e then F i else .const 0
 
+/-- Substitutes polynomials for the coordinates of a polynomial. -/
+def _root_.Smooth.Multi.MExpr.subst {m : ℕ} (σ : Fin m → MExpr n) : MExpr m → MExpr n
+  | .const q => .const q
+  | .var i => σ i
+  | .add a b => .add (a.subst σ) (b.subst σ)
+  | .sub a b => .sub (a.subst σ) (b.subst σ)
+  | .mul a b => .mul (a.subst σ) (b.subst σ)
+
+@[simp] theorem _root_.Smooth.Multi.MExpr.denote_subst {m : ℕ} (σ : Fin m → MExpr n)
+    (e : MExpr m) (x : Fin n → ℝ) : (e.subst σ).denote x = e.denote fun i => (σ i).denote x := by
+  induction e <;> simp_all [MExpr.subst, MExpr.denote]
+
+/-! ### Rules -/
+
+/-- A rule for lifting a function of one argument `θ` to `m` added variables `y`. Along a solution,
+`y j' = der j (y) * θ'`. `sound` proves that `Holds y θ`, once true at the start, stays true. -/
+structure Rule where
+  /-- The number of added variables. -/
+  m : ℕ
+  /-- The derivative of each added variable, divided by `θ'`. -/
+  der : Fin m → MExpr m
+  /-- The identity the added variables stand for. -/
+  Holds : (Fin m → ℝ) → ℝ → Prop
+  sound : ∀ {θ w : ℝ → ℝ} {y : ℝ → Fin m → ℝ} {T : ℝ},
+    (∀ t ∈ Icc 0 T, HasDerivWithinAt θ (w t) (Icc 0 T) t) → ContinuousOn w (Icc 0 T) →
+    (∀ j, ∀ t ∈ Icc 0 T,
+      HasDerivWithinAt (fun s => y s j) ((der j).denote (y t) * w t) (Icc 0 T) t) →
+    Holds (y 0) (θ 0) → ∀ t ∈ Icc 0 T, Holds (y t) (θ t)
+
+namespace Rule
+
+/-- The derivative of added variable `j` along a rule's solution, read off `sound`'s hypothesis. -/
+theorem der_at {m : ℕ} {der : Fin m → MExpr m} {w : ℝ → ℝ} {y : ℝ → Fin m → ℝ} {T : ℝ}
+    (hy : ∀ j, ∀ t ∈ Icc 0 T,
+      HasDerivWithinAt (fun s => y s j) ((der j).denote (y t) * w t) (Icc 0 T) t)
+    (j : Fin m) {d : ℝ → ℝ} (hd : ∀ t, (der j).denote (y t) * w t = d t) :
+    ∀ t ∈ Icc 0 T, HasDerivWithinAt (fun s => y s j) (d t) (Icc 0 T) t :=
+  fun t ht => (hy j t ht).congr_deriv (hd t)
+
+/-- `y 0 = sin θ` and `y 1 = cos θ`. -/
+def sincos : Rule where
+  m := 2
+  der := ![.var 1, .sub (.const 0) (.var 0)]
+  Holds y θ := y 0 = Real.sin θ ∧ y 1 = Real.cos θ
+  sound hθ _ hy h0 :=
+    sincos_lift hθ (der_at hy 0 fun t => by simp [MExpr.denote])
+      (der_at hy 1 fun t => by simp [MExpr.denote]) h0.1 h0.2
+
+/-- `y 0 = exp θ`. -/
+def exp : Rule where
+  m := 1
+  der := ![.var 0]
+  Holds y θ := y 0 = Real.exp θ
+  sound hθ _ hy h0 := exp_lift hθ (der_at hy 0 fun t => by simp [MExpr.denote]) h0
+
+/-- `y 0 * θ = 1`. -/
+def inv : Rule where
+  m := 1
+  der := ![.sub (.const 0) (.mul (.var 0) (.var 0))]
+  Holds y θ := y 0 * θ = 1
+  sound hθ hw hy h0 := inv_lift hθ (der_at hy 0 fun t => by simp [MExpr.denote]) hw h0
+
+/-- `y 0 = log θ` and `y 1 * θ = 1`. -/
+def log : Rule where
+  m := 2
+  der := ![.var 1, .sub (.const 0) (.mul (.var 1) (.var 1))]
+  Holds y θ := y 0 = Real.log θ ∧ y 1 * θ = 1
+  sound hθ hw hy h0 :=
+    log_lift hθ (der_at hy 0 fun t => by simp [MExpr.denote])
+      (der_at hy 1 fun t => by simp [MExpr.denote]) hw h0.1 h0.2
+
+end Rule
+
 /-! ### Atoms -/
 
-/-- The kind of an added variable. -/
-inductive Kind where
-  /-- `x k = sin g` and `x k2 = cos g`. -/
-  | sincos
-  /-- `x k = exp g`. -/
-  | exp
-  /-- `x k * g = 1`. -/
-  | inv
-
-/-- An added variable at index `k` (and `k2` for `cos`), standing for a function of `g`. -/
+/-- Added variables at indices `ks`, standing for `rule` applied to `g`. -/
 structure Atom (n : ℕ) where
-  kind : Kind
+  rule : Rule
   g : MExpr n
-  k : Fin n
-  k2 : Fin n
+  ks : Fin rule.m → Fin n
 
 /-- The identity an atom stands for. -/
 def Holds (a : Atom n) (x : Fin n → ℝ) : Prop :=
-  match a.kind with
-  | .sincos => x a.k = Real.sin (a.g.denote x) ∧ x a.k2 = Real.cos (a.g.denote x)
-  | .exp => x a.k = Real.exp (a.g.denote x)
-  | .inv => x a.k * a.g.denote x = 1
+  a.rule.Holds (fun j => x (a.ks j)) (a.g.denote x)
 
-/-- The rows an atom requires in the field `F`. The argument `g` may use added coordinates too, so
-atoms can nest: `sin (exp x)` adds `e = exp x`, then `sin e` and `cos e`. -/
-def rows (F : Fin n → MExpr n) (a : Atom n) : MExpr n × MExpr n :=
-  let w := (vdot a.g (mask a.g F)).normalize
-  match a.kind with
-  | .sincos => (.mul (.var a.k2) w, .mul (.sub (.const 0) (.var a.k)) w)
-  | .exp => (.mul (.var a.k) w, .const 0)
-  | .inv => (.mul (.sub (.const 0) (.mul (.var a.k) (.var a.k))) w, .const 0)
+/-! `Holds` for each rule, stated with plain `Fin 2` or `Fin 1` indices. Unfolding `Holds`
+directly leaves indices of type `Fin rule.m`, which `simp` cannot reduce. -/
+
+@[simp] theorem holds_sincos {g : MExpr n} {ks : Fin 2 → Fin n} {x : Fin n → ℝ} :
+    Holds ⟨Rule.sincos, g, ks⟩ x ↔
+      x (ks 0) = Real.sin (g.denote x) ∧ x (ks 1) = Real.cos (g.denote x) := Iff.rfl
+
+@[simp] theorem holds_exp {g : MExpr n} {ks : Fin 1 → Fin n} {x : Fin n → ℝ} :
+    Holds ⟨Rule.exp, g, ks⟩ x ↔ x (ks 0) = Real.exp (g.denote x) := Iff.rfl
+
+@[simp] theorem holds_inv {g : MExpr n} {ks : Fin 1 → Fin n} {x : Fin n → ℝ} :
+    Holds ⟨Rule.inv, g, ks⟩ x ↔ x (ks 0) * g.denote x = 1 := Iff.rfl
+
+@[simp] theorem holds_log {g : MExpr n} {ks : Fin 2 → Fin n} {x : Fin n → ℝ} :
+    Holds ⟨Rule.log, g, ks⟩ x ↔
+      x (ks 0) = Real.log (g.denote x) ∧ x (ks 1) * g.denote x = 1 := Iff.rfl
+
+/-- The row an atom requires in the field `F` for its added variable `j`. The argument `g` may use
+added coordinates too, so atoms can nest: `sin (exp x)` adds `e = exp x`, then `sin e` and
+`cos e`. -/
+def rows (F : Fin n → MExpr n) (a : Atom n) (j : Fin a.rule.m) : MExpr n :=
+  .mul ((a.rule.der j).subst fun l => .var (a.ks l)) (vdot a.g (mask a.g F)).normalize
+
+/-- An atom's rows in order. -/
+def rowList (F : Fin n → MExpr n) (a : Atom n) : List (MExpr n) :=
+  (List.finRange a.rule.m).map (rows F a)
 
 /-- Checks one atom's rows in the field `F`. -/
 def atomOk (F : Fin n → MExpr n) (a : Atom n) : Bool :=
-  beqE (F a.k) (rows F a).1 &&
-    match a.kind with
-    | .sincos => beqE (F a.k2) (rows F a).2
-    | _ => true
+  (List.finRange a.rule.m).all fun j => beqE (F (a.ks j)) (rows F a j)
 
 /-- Checks every atom's rows in the field `F`. -/
 def liftOk (F : Fin n → MExpr n) (atoms : List (Atom n)) : Bool :=
@@ -259,8 +366,7 @@ theorem lift_sound {F : Fin n → MExpr n} {atoms : List (Atom n)}
     {a : Atom n} (ha : a ∈ atoms) (h0 : Holds a (z 0)) : ∀ t ∈ Icc 0 T, Holds a (z t) := by
   simp only [liftOk, List.all_eq_true] at hok
   have hA := hok a ha
-  simp only [atomOk, Bool.and_eq_true] at hA
-  obtain ⟨hFk, hFk2⟩ := hA
+  simp only [atomOk, List.all_eq_true, List.mem_finRange, forall_const] at hA
   have hcomp : ∀ i, ∀ t ∈ Icc 0 T,
       HasDerivWithinAt (fun s => z s i) ((F i).denote (z t)) (Icc 0 T) t :=
     fun i t ht => hasDerivWithinAt_pi.mp (hz t ht) i
@@ -273,34 +379,14 @@ theorem lift_sound {F : Fin n → MExpr n} {atoms : List (Atom n)}
     cases hi : usesVar i a.g
     · rw [diff_eq_zero hi, zero_mul, zero_mul]
     · simp only [mask, hi, ↓reduceIte]
-  have hk' : ∀ t ∈ Icc 0 T, HasDerivWithinAt (fun s => z s a.k)
-      ((rows F a).1.denote (z t)) (Icc 0 T) t := by
-    intro t ht
-    have h := hcomp a.k t ht
-    rwa [eq_of_beqE hFk] at h
   have hwc : ContinuousOn w (Icc 0 T) :=
     (contDiff_denote _).continuous.comp_continuousOn hz.continuousOn
-  unfold Holds at h0 ⊢
-  cases hkind : a.kind with
-  | sincos =>
-      simp only [hkind] at h0 hFk2 ⊢
-      have hk2' : ∀ t ∈ Icc 0 T, HasDerivWithinAt (fun s => z s a.k2)
-          ((rows F a).2.denote (z t)) (Icc 0 T) t := by
-        intro t ht
-        have h := hcomp a.k2 t ht
-        rwa [eq_of_beqE hFk2] at h
-      simp only [rows, hkind, MExpr.denote, MExpr.denote_normalize] at hk' hk2'
-      refine sincos_lift (w := w) hθ (fun t ht => ?_) (fun t ht => ?_) h0.1 h0.2
-      · exact (hk' t ht).congr_deriv rfl
-      · refine (hk2' t ht).congr_deriv ?_
-        simp [w]
-  | exp =>
-      simp only [hkind] at h0 ⊢
-      simp only [rows, hkind, MExpr.denote, MExpr.denote_normalize] at hk'
-      exact exp_lift (w := w) hθ (fun t ht => (hk' t ht).congr_deriv rfl) h0
-  | inv =>
-      simp only [hkind] at h0 ⊢
-      simp only [rows, hkind, MExpr.denote, MExpr.denote_normalize] at hk'
-      exact inv_lift (w := w) hθ (fun t ht => (hk' t ht).congr_deriv (by simp [w])) hwc h0
+  have hy : ∀ j, ∀ t ∈ Icc 0 T, HasDerivWithinAt (fun s => z s (a.ks j))
+      ((a.rule.der j).denote (fun l => z t (a.ks l)) * w t) (Icc 0 T) t := by
+    intro j t ht
+    have h := hcomp (a.ks j) t ht
+    rw [eq_of_beqE (hA j)] at h
+    simpa [rows, MExpr.denote, MExpr.denote_normalize, w] using h
+  exact a.rule.sound (y := fun s l => z s (a.ks l)) hθ hwc hy h0
 
 end Smooth.Dynamics.Lift

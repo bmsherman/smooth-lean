@@ -10,8 +10,8 @@ public import Smooth.Multi.ElemIntegral
 # Lifted Validated Runs (`Smooth.Dynamics.LiftOde`)
 
 `lift_ode` combines a checkpointed Lohner run of a lifted polynomial system with `Lift.lift_sound`.
-`smooth_ode` uses it for fields with `sin`, `cos`, `exp`, and division. `fbound` gives rational
-bounds on the start values of the added variables.
+`smooth_ode` uses it for fields with `sin`, `cos`, `exp`, `log`, and division. `fbound` gives
+rational bounds on the start values of the added variables.
 -/
 
 namespace Smooth.Dynamics.Lift
@@ -76,10 +76,12 @@ theorem time_of_sol {F : Fin n → MExpr n} {z : ℝ → Fin n → ℝ} {T : ℝ
   simp only [h0, sub_zero] at this
   linarith
 
-theorem inv_of_holds {a : Atom n} {x : Fin n → ℝ} (ha : a.kind = .inv) (h : Holds a x) :
-    x a.k = (a.g.denote x)⁻¹ := by
-  unfold Holds at h
-  simp only [ha] at h
-  exact eq_inv_of_mul_eq_one_left h
+theorem inv_of_holds {g : MExpr n} {ks : Fin 1 → Fin n} {x : Fin n → ℝ}
+    (h : Holds ⟨Rule.inv, g, ks⟩ x) : x (ks 0) = (g.denote x)⁻¹ :=
+  eq_inv_of_mul_eq_one_left h
+
+theorem log_of_holds {g : MExpr n} {ks : Fin 2 → Fin n} {x : Fin n → ℝ}
+    (h : Holds ⟨Rule.log, g, ks⟩ x) : x (ks 0) = Real.log (g.denote x) :=
+  h.1
 
 end Smooth.Dynamics.Lift
