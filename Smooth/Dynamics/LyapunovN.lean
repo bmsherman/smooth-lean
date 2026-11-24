@@ -376,14 +376,23 @@ noncomputable def listQ (A : Fin n → Fin n → ℚ) (x : Fin n → ℝ) (l : L
 def schur (A : Fin n → Fin n → ℚ) (k : Fin n) (i j : Fin n) : ℚ :=
   A i j - A i k * A k j / A k k
 
-/-- Stores a matrix in a table, so later eliminations do not recompute it. -/
+/-- Reads a matrix entry from a table of rows. -/
+@[noinline] def readRows (t : List (List ℚ)) (i j : Fin n) : ℚ := (t.getD i []).getD j 0
+
+/-- Evaluates a matrix into a table of rows. -/
+@[noinline] def buildRows (A : Fin n → Fin n → ℚ) : List (List ℚ) :=
+  List.ofFn fun i => List.ofFn fun j => A i j
+
+/-- Stores a matrix in a table for the kernel. Compiled code eta-expands this definition, so a
+caller that needs sharing there must bind `buildRows A` to a variable and use `readRows`. -/
 def freeze (A : Fin n → Fin n → ℚ) : Fin n → Fin n → ℚ :=
-  let t := List.ofFn fun i => List.ofFn fun j => A i j
-  fun i j => (t.getD i []).getD j 0
+  readRows (buildRows A)
+
+theorem readRows_buildRows (A : Fin n → Fin n → ℚ) : readRows (buildRows A) = freeze A := rfl
 
 theorem freeze_eq (A : Fin n → Fin n → ℚ) : freeze A = A := by
   funext i j
-  simp [freeze, List.getD_eq_getElem?_getD]
+  simp [freeze, readRows, buildRows, List.getD_eq_getElem?_getD]
 
 /-- Exact `LDLᵀ`: every pivot on the list is positive. -/
 def ldlPos (A : Fin n → Fin n → ℚ) : List (Fin n) → Bool

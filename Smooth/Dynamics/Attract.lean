@@ -98,7 +98,7 @@ theorem exists_uniform_step (h : lyapunovCheck V f α level ρ fuel = true) :
 
 /-- From the region, solutions exist on every bounded interval. -/
 theorem exists_on (h : lyapunovCheck V f α level ρ fuel = true) {x₀ : Fin n → ℝ}
-    (hx₀ : Inv V level ρ x₀) {T : ℝ} (hT : 0 ≤ T) :
+    (hx₀ : Inv V level ρ x₀) {T : ℝ} (_hT : 0 ≤ T) :
     ∃ y : ℝ → Fin n → ℝ, y 0 = x₀ ∧ IsSolOn (field f) y 0 T := by
   obtain ⟨τ, hτ, hstep⟩ := exists_uniform_step h
   have hτ' : (0 : ℝ) < τ := by exact_mod_cast hτ

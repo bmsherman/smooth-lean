@@ -27,6 +27,7 @@ public import Smooth.Dynamics.Lyapunov
 public import Smooth.Dynamics.LyapunovN
 public import Smooth.Dynamics.Flow
 public import Smooth.Dynamics.Attract
+public import Smooth.Dynamics.Lohner
 public import Smooth.Lang.Optimize
 public import Smooth.Tactic.SmoothDecide
 public import Smooth.Tactic.Box
