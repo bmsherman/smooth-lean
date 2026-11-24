@@ -31,6 +31,19 @@ def toF : MExpr n → FExpr n
 @[simp] theorem denote_toF (e : MExpr n) (x : Fin n → ℝ) : (toF e).denote x = e.denote x := by
   induction e <;> simp_all [toF, FExpr.denote, MExpr.denote]
 
+/-- Substitutes elementary expressions for the coordinates of a polynomial. `smooth_ode` uses it
+to write a nested added variable, such as `sin (exp x)`, in terms of the original coordinates. -/
+def substF (σ : Fin n → FExpr n) : MExpr n → FExpr n
+  | .const q => .const q
+  | .var i => σ i
+  | .add a b => .add (substF σ a) (substF σ b)
+  | .sub a b => .sub (substF σ a) (substF σ b)
+  | .mul a b => .mul (substF σ a) (substF σ b)
+
+@[simp] theorem denote_substF (σ : Fin n → FExpr n) (e : MExpr n) (x : Fin n → ℝ) :
+    (substF σ e).denote x = e.denote fun i => (σ i).denote x := by
+  induction e <;> simp_all [substF, FExpr.denote, MExpr.denote]
+
 /-- Bounds on an elementary expression over a box, from a finite interval enclosure. -/
 theorem fbound {e : FExpr n} {p terms : ℕ} {c r : Fin n → ℚ} {l u : ℚ}
     (h : finBounds p (e.eval p terms (cellI p c r)) = some (l, u)) {x : Fin n → ℝ}
@@ -38,9 +51,9 @@ theorem fbound {e : FExpr n} {p terms : ℕ} {c r : Fin n → ℚ} {l u : ℚ}
   finBounds_sound h (e.eval_sound fun i => mem_cellI hx i)
 
 /-- A validated run of a lifted system, with the lifted identities at every time. -/
-theorem lift_ode {m : ℕ} {F G : Fin n → MExpr n} {atoms : List (Atom n)} {h : ℚ}
+theorem lift_ode {F : Fin n → MExpr n} {atoms : List (Atom n)} {h : ℚ}
     {p prec fuel N K : ℕ} {c r lo hi tlo thi : Fin n → ℚ} {T : LSt} {rest : List LSt}
-    (x₀ : Fin n → ℝ) (hok : liftOk m F G atoms = true) (hh : 0 ≤ h) (hK : rest.length + 1 = K)
+    (x₀ : Fin n → ℝ) (hok : liftOk F atoms = true) (hh : 0 ≤ h) (hK : rest.length + 1 = K)
     (hx : ∀ i, |x₀ i - (c i : ℝ)| ≤ (r i : ℝ))
     (hc : lodeCheck F h p prec fuel lo hi N (boxL c r) T rest tlo thi = true)
     (hinit : ∀ a ∈ atoms, Holds a x₀) :

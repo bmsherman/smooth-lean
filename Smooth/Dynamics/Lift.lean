@@ -23,7 +23,7 @@ The lifting theorems prove that the added variables really equal the functions t
 
 `Lift.lift_sound` packages these for a whole polynomial system. A kernel-decidable check confirms
 that each added row has the required form, and the theorem then transfers the identities from the
-start to every time.
+start to every time. An argument may use other added variables, so terms can nest.
 -/
 
 namespace Smooth.Dynamics.Elementary
@@ -159,29 +159,33 @@ theorem eq_of_beqE : ∀ {a b : MExpr n}, beqE a b = true → a = b
   | .mul _ _, .const _, h | .mul _ _, .var _, h | .mul _ _, .add _ _, h | .mul _ _, .sub _ _, h =>
       by simp [beqE] at h
 
-/-- Whether `e` uses only coordinates below `m`. -/
-def usesBelow (m : ℕ) : MExpr n → Bool
-  | .const _ => true
-  | .var i => decide (i.val < m)
-  | .add a b | .sub a b | .mul a b => usesBelow m a && usesBelow m b
+/-- Whether `e` mentions coordinate `i`. -/
+def usesVar (i : Fin n) : MExpr n → Bool
+  | .const _ => false
+  | .var j => decide (j = i)
+  | .add a b | .sub a b | .mul a b => usesVar i a || usesVar i b
 
-theorem diff_eq_zero {m : ℕ} {e : MExpr n} (he : usesBelow m e = true) {i : Fin n}
-    (hi : m ≤ i.val) (x : Fin n → ℝ) : (e.diff i).denote x = 0 := by
+theorem diff_eq_zero {i : Fin n} {e : MExpr n} (he : usesVar i e = false) (x : Fin n → ℝ) :
+    (e.diff i).denote x = 0 := by
   induction e with
   | const q => simp [MExpr.diff, MExpr.denote]
   | var j =>
-      simp only [usesBelow, decide_eq_true_eq] at he
-      have hne : j ≠ i := fun h => by subst h; omega
-      simp [MExpr.diff, MExpr.denote, hne]
+      simp only [usesVar, decide_eq_false_iff_not] at he
+      simp [MExpr.diff, MExpr.denote, he]
   | add a b iha ihb =>
-      simp only [usesBelow, Bool.and_eq_true] at he
+      simp only [usesVar, Bool.or_eq_false_iff] at he
       simp [MExpr.diff, MExpr.denote, iha he.1, ihb he.2]
   | sub a b iha ihb =>
-      simp only [usesBelow, Bool.and_eq_true] at he
+      simp only [usesVar, Bool.or_eq_false_iff] at he
       simp [MExpr.diff, MExpr.denote, iha he.1, ihb he.2]
   | mul a b iha ihb =>
-      simp only [usesBelow, Bool.and_eq_true] at he
+      simp only [usesVar, Bool.or_eq_false_iff] at he
       simp [MExpr.diff, MExpr.denote, iha he.1, ihb he.2]
+
+/-- The rows of `F` that `e` uses, with zeros elsewhere. Two fields that agree on the coordinates
+of `e` give the same restriction, so rows built from a partial field pass the check. -/
+def mask (e : MExpr n) (F : Fin n → MExpr n) (i : Fin n) : MExpr n :=
+  if usesVar i e then F i else .const 0
 
 /-! ### Atoms -/
 
@@ -208,25 +212,25 @@ def Holds (a : Atom n) (x : Fin n → ℝ) : Prop :=
   | .exp => x a.k = Real.exp (a.g.denote x)
   | .inv => x a.k * a.g.denote x = 1
 
-/-- The rows an atom requires, given the original rows `G`. -/
-def rows (G : Fin n → MExpr n) (a : Atom n) : MExpr n × MExpr n :=
-  let w := (vdot a.g G).normalize
+/-- The rows an atom requires in the field `F`. The argument `g` may use added coordinates too, so
+atoms can nest: `sin (exp x)` adds `e = exp x`, then `sin e` and `cos e`. -/
+def rows (F : Fin n → MExpr n) (a : Atom n) : MExpr n × MExpr n :=
+  let w := (vdot a.g (mask a.g F)).normalize
   match a.kind with
   | .sincos => (.mul (.var a.k2) w, .mul (.sub (.const 0) (.var a.k)) w)
   | .exp => (.mul (.var a.k) w, .const 0)
   | .inv => (.mul (.sub (.const 0) (.mul (.var a.k) (.var a.k))) w, .const 0)
 
-/-- Checks one atom against the field `F`. -/
-def atomOk (m : ℕ) (F G : Fin n → MExpr n) (a : Atom n) : Bool :=
-  usesBelow m a.g && decide (m ≤ a.k.val) && decide (m ≤ a.k2.val) &&
-    beqE (F a.k) (rows G a).1 &&
+/-- Checks one atom's rows in the field `F`. -/
+def atomOk (F : Fin n → MExpr n) (a : Atom n) : Bool :=
+  beqE (F a.k) (rows F a).1 &&
     match a.kind with
-    | .sincos => beqE (F a.k2) (rows G a).2
+    | .sincos => beqE (F a.k2) (rows F a).2
     | _ => true
 
-/-- Checks that `F` is `G` below `m`, with the atom rows above. -/
-def liftOk (m : ℕ) (F G : Fin n → MExpr n) (atoms : List (Atom n)) : Bool :=
-  atoms.all (atomOk m F G) && (List.finRange n).all fun i => decide (m ≤ i.val) || beqE (F i) (G i)
+/-- Checks every atom's rows in the field `F`. -/
+def liftOk (F : Fin n → MExpr n) (atoms : List (Atom n)) : Bool :=
+  atoms.all (atomOk F)
 
 /-! ### Soundness -/
 
@@ -250,30 +254,27 @@ theorem hasDerivWithinAt_comp (e : MExpr n) {z : ℝ → Fin n → ℝ} {z' : Fi
       refine congrArg₂ (· + ·) (Finset.sum_congr rfl fun i _ => by ring)
         (Finset.sum_congr rfl fun i _ => by ring)
 
-theorem lift_sound {m : ℕ} {F G : Fin n → MExpr n} {atoms : List (Atom n)}
-    (hok : liftOk m F G atoms = true) {z : ℝ → Fin n → ℝ} {T : ℝ} (hz : IsSolOn (field F) z 0 T)
+theorem lift_sound {F : Fin n → MExpr n} {atoms : List (Atom n)}
+    (hok : liftOk F atoms = true) {z : ℝ → Fin n → ℝ} {T : ℝ} (hz : IsSolOn (field F) z 0 T)
     {a : Atom n} (ha : a ∈ atoms) (h0 : Holds a (z 0)) : ∀ t ∈ Icc 0 T, Holds a (z t) := by
-  simp only [liftOk, Bool.and_eq_true, List.all_eq_true] at hok
-  obtain ⟨hatoms, hrows⟩ := hok
-  have hA := hatoms a ha
-  simp only [atomOk, Bool.and_eq_true, decide_eq_true_eq] at hA
-  obtain ⟨⟨⟨⟨hg, hk⟩, hk2⟩, hFk⟩, hFk2⟩ := hA
+  simp only [liftOk, List.all_eq_true] at hok
+  have hA := hok a ha
+  simp only [atomOk, Bool.and_eq_true] at hA
+  obtain ⟨hFk, hFk2⟩ := hA
   have hcomp : ∀ i, ∀ t ∈ Icc 0 T,
       HasDerivWithinAt (fun s => z s i) ((F i).denote (z t)) (Icc 0 T) t :=
     fun i t ht => hasDerivWithinAt_pi.mp (hz t ht) i
-  let w : ℝ → ℝ := fun t => (vdot a.g G).denote (z t)
+  let w : ℝ → ℝ := fun t => (vdot a.g (mask a.g F)).denote (z t)
   have hθ : ∀ t ∈ Icc 0 T, HasDerivWithinAt (fun s => a.g.denote (z s)) (w t) (Icc 0 T) t := by
     intro t ht
     refine (hasDerivWithinAt_comp a.g fun i => hcomp i t ht).congr_deriv ?_
     simp only [w, denote_vdot]
     refine Finset.sum_congr rfl fun i _ => ?_
-    by_cases hi : m ≤ i.val
-    · rw [diff_eq_zero hg hi, zero_mul, zero_mul]
-    · have h := hrows i (List.mem_finRange i)
-      simp only [hi, decide_false, Bool.false_or] at h
-      rw [eq_of_beqE h]
+    cases hi : usesVar i a.g
+    · rw [diff_eq_zero hi, zero_mul, zero_mul]
+    · simp only [mask, hi, ↓reduceIte]
   have hk' : ∀ t ∈ Icc 0 T, HasDerivWithinAt (fun s => z s a.k)
-      ((rows G a).1.denote (z t)) (Icc 0 T) t := by
+      ((rows F a).1.denote (z t)) (Icc 0 T) t := by
     intro t ht
     have h := hcomp a.k t ht
     rwa [eq_of_beqE hFk] at h
@@ -284,7 +285,7 @@ theorem lift_sound {m : ℕ} {F G : Fin n → MExpr n} {atoms : List (Atom n)}
   | sincos =>
       simp only [hkind] at h0 hFk2 ⊢
       have hk2' : ∀ t ∈ Icc 0 T, HasDerivWithinAt (fun s => z s a.k2)
-          ((rows G a).2.denote (z t)) (Icc 0 T) t := by
+          ((rows F a).2.denote (z t)) (Icc 0 T) t := by
         intro t ht
         have h := hcomp a.k2 t ht
         rwa [eq_of_beqE hFk2] at h
