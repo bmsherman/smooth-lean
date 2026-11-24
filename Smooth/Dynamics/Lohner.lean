@@ -359,12 +359,15 @@ theorem lstep_sound {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi
         intro k
         have ht := taylor_bound hz hzY p (.var k)
           (((((σ.R k).range m fun i => r i + a).absUB : ℚ)) : ℝ)
-          (fun x hx => Ball.abs_le_absUB ((σ.R k).range_sound hx)) h hmem
+          (fun x hx => by
+            have hb := Ball.abs_le_absUB ((σ.R k).range_sound hx)
+            simp only [hσ, Scheme.ofField, denote_taylorR] at hb
+            exact hb) h hmem
         rw [hz0] at ht
         have hsec := (σ.P k).second_sound hbox
         have hPd : (σ.P k).denote x₀ = taylorVal f h p (.var k) x₀ := by
           simp only [hσ, Scheme.ofField]
-          rw [MExpr.denote_normalize, denote_taylorExpr]
+          rw [denote_taylorP]
         have hrem : (σ.P k).second m r = (J k).1 := by rw [hJ, MExpr.jet_fst]
         rw [hrem, hPd, ← hv k] at hsec
         have hlin : (σ.P k).linPart m x₀ = ∑ j, (G k j : ℝ) * (x₀ j - (m j : ℝ)) := by

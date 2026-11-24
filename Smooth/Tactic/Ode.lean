@@ -756,9 +756,6 @@ example : ∀ a b k : ℝ, 9 / 10 ≤ a → a ≤ 11 / 10 → -1 / 10 ≤ b → 
       (-3 / 5 ≤ y 2 0 ∧ y 2 0 ≤ 1 / 10) := by
   smooth_ode
 
--- The kernel check of the lifted four-state system takes about 20 seconds, above the default
--- heartbeat limit.
-set_option maxHeartbeats 1000000 in
 /-- A damped pendulum written with `Real.sin`. The tactic adds `sin θ` and `cos θ` as states. -/
 example : ∃ y : ℝ → Fin 2 → ℝ, y 0 = ![0, 1] ∧
     (∀ t ∈ Set.Icc (0 : ℝ) 1, HasDerivWithinAt y
@@ -778,8 +775,6 @@ example : ∃ y : ℝ → Fin 1 → ℝ, y 0 = ![0] ∧
     (732 / 1000 ≤ y 1 0 ∧ y 1 0 ≤ 733 / 1000) := by
   smooth_ode
 
--- Four states, like the pendulum, so the kernel check needs more than the default heartbeats.
-set_option maxHeartbeats 1000000 in
 /-- `x' = exp (sin x)`, nesting `sin` inside `exp`. -/
 example : ∃ y : ℝ → Fin 1 → ℝ, y 0 = ![0] ∧
     (∀ t ∈ Set.Icc (0 : ℝ) (1 / 2), HasDerivWithinAt y ![Real.exp (Real.sin (y t 0))]

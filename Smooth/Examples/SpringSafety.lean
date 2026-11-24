@@ -14,7 +14,7 @@ A damped spring `x'' = -k x - x'/5` with uncertain start and stiffness: `x(0) âˆ
 `x(2) âˆˆ [-0.44, -0.07]`. A single run over the whole start box is too loose for this bound, so
 `smooth_ode` splits the box and proves each piece.
 
-This module is not imported by `Smooth`. It takes about two and a half minutes. Check it with
+This module is not imported by `Smooth`. It takes about 75 seconds. Check it with
 `lake build Smooth.Examples.SpringSafety`.
 -/
 

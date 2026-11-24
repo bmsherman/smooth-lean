@@ -140,37 +140,75 @@ abbrev Terms (n : ℕ) := List (ℚ × List (Fin n))
 def termsVal (p : Terms n) (x : Fin n → ℝ) : ℝ :=
   (p.map fun t => (t.1 : ℝ) * monoVal t.2 x).sum
 
-/-- Adds a term, merging it with an equal monomial. -/
-def addTerm (t : ℚ × List (Fin n)) : Terms n → Terms n
-  | [] => [t]
-  | s :: r => if s.2 = t.2 then (s.1 + t.1, s.2) :: r else s :: addTerm t r
+/-- Pure lexicographic order on exponent vectors, read off sorted variable lists: at the first
+difference, the list with the smaller variable has more of it and is larger, and a proper prefix is
+smaller. Multiplying by a monomial preserves the order, so products of sorted term lists stay
+sorted. -/
+def monoLt : List (Fin n) → List (Fin n) → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | u :: a, v :: b => if u.val < v.val then false else if v.val < u.val then true else monoLt a b
 
-theorem termsVal_addTerm (t : ℚ × List (Fin n)) (p : Terms n) (x : Fin n → ℝ) :
-    termsVal (addTerm t p) x = (t.1 : ℝ) * monoVal t.2 x + termsVal p x := by
-  induction p with
-  | nil => simp [addTerm, termsVal]
-  | cons s r ih =>
-      by_cases h : s.2 = t.2
-      · simp only [addTerm, h, ↓reduceIte, termsVal, List.map_cons, List.sum_cons, Rat.cast_add]
-        ring
-      · simp only [addTerm, h, ↓reduceIte]
-        have ih' : ((addTerm t r).map fun t => (t.1 : ℝ) * monoVal t.2 x).sum =
-            (t.1 : ℝ) * monoVal t.2 x + (r.map fun t => (t.1 : ℝ) * monoVal t.2 x).sum := ih
-        simp only [termsVal, List.map_cons, List.sum_cons, ih']
-        ring
+theorem eq_of_not_monoLt : ∀ {a b : List (Fin n)}, monoLt a b = false → monoLt b a = false → a = b
+  | [], [], _, _ => rfl
+  | [], _ :: _, h, _ => by simp [monoLt] at h
+  | _ :: _, [], _, h => by simp [monoLt] at h
+  | u :: a, v :: b, h₁, h₂ => by
+      simp only [monoLt] at h₁ h₂
+      by_cases huv : u.val < v.val
+      · have hvu : ¬v.val < u.val := by omega
+        simp only [huv, hvu, ↓reduceIte] at h₂
+        exact absurd h₂ (by decide)
+      by_cases hvu : v.val < u.val
+      · simp only [huv, hvu, ↓reduceIte] at h₁
+        exact absurd h₁ (by decide)
+      simp only [huv, hvu, ↓reduceIte] at h₁ h₂
+      rw [Fin.ext (by omega : u.val = v.val), eq_of_not_monoLt h₁ h₂]
 
-/-- Sum of term lists. -/
-def addTerms (p q : Terms n) : Terms n := p.foldr addTerm q
+/-- Merges `x :: xs` into a sorted list, given the merge `rec` of `xs` into any list. The nesting
+keeps the recursion structural, so the kernel can evaluate it. -/
+def mergeAux (x : ℚ × List (Fin n)) (xs : Terms n) (rec : Terms n → Terms n) : Terms n → Terms n
+  | [] => x :: xs
+  | y :: ys =>
+      if monoLt x.2 y.2 then x :: rec (y :: ys)
+      else if monoLt y.2 x.2 then y :: mergeAux x xs rec ys
+      else (x.1 + y.1, x.2) :: rec ys
+
+/-- Sum of term lists. On lists sorted by `monoLt` this is a linear merge, and the result is sorted
+with equal monomials combined. -/
+def addTerms : Terms n → Terms n → Terms n
+  | [], q => q
+  | x :: xs, q => mergeAux x xs (addTerms xs) q
+
+theorem termsVal_mergeAux (x : ℚ × List (Fin n)) (xs : Terms n) (rec : Terms n → Terms n)
+    (x' : Fin n → ℝ) (hrec : ∀ q, termsVal (rec q) x' = termsVal xs x' + termsVal q x')
+    (q : Terms n) :
+    termsVal (mergeAux x xs rec q) x' = termsVal (x :: xs) x' + termsVal q x' := by
+  induction q with
+  | nil => simp [mergeAux, termsVal]
+  | cons y ys ih =>
+      simp only [mergeAux]
+      split
+      · simp only [termsVal, List.map_cons, List.sum_cons] at hrec ⊢
+        rw [hrec]
+        simp only [List.map_cons, List.sum_cons]
+        ring
+      · split
+        · simp only [termsVal, List.map_cons, List.sum_cons] at ih ⊢
+          rw [ih]
+          ring
+        · rename_i h₁ h₂
+          have he := eq_of_not_monoLt (Bool.not_eq_true _ ▸ h₁) (Bool.not_eq_true _ ▸ h₂)
+          simp only [termsVal, List.map_cons, List.sum_cons, Rat.cast_add] at hrec ⊢
+          rw [hrec, he]
+          ring
 
 theorem termsVal_addTerms (p q : Terms n) (x : Fin n → ℝ) :
     termsVal (addTerms p q) x = termsVal p x + termsVal q x := by
-  induction p with
+  induction p generalizing q with
   | nil => simp [addTerms, termsVal]
-  | cons s r ih =>
-      have ih' : termsVal (r.foldr addTerm q) x = termsVal r x + termsVal q x := ih
-      simp only [addTerms, List.foldr_cons, termsVal_addTerm, ih']
-      simp only [termsVal, List.map_cons, List.sum_cons]
-      ring
+  | cons s r ih => exact termsVal_mergeAux s r (addTerms r) x ih q
 
 /-- Multiplies a term list by one term. -/
 def scaleTerms (t : ℚ × List (Fin n)) (q : Terms n) : Terms n :=

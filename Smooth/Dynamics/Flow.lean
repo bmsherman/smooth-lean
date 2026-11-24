@@ -218,8 +218,93 @@ theorem abs_le_of_deriv_bound {u u' : ℝ → ℝ} {h K : ℝ} {p : ℕ}
   simp only [g0, h0, sub_zero, add_zero] at a₁ a₂
   exact abs_le.mpr ⟨by simp only [g] at a₂; linarith, by simp only [g] at a₁; linarith⟩
 
+/-! ### Lie derivatives on term lists
+
+The Taylor coefficients of a flow are iterated Lie derivatives. They are computed directly on
+sorted term lists: each monomial is differentiated factor by factor, and the results are merged.
+This avoids expanding the product rule symbolically, which dominated kernel time. -/
+
+open MExpr in
+/-- The Lie derivative of `c * pre * m` along the rows `fT`, differentiating only the factors of
+`m`. -/
+def lieMono (fT : Fin n → Terms n) (c : ℚ) : List (Fin n) → List (Fin n) → Terms n
+  | _, [] => []
+  | pre, v :: rest => addTerms (scaleTerms (c, pre ++ rest) (fT v)) (lieMono fT c (pre ++ [v]) rest)
+
+open MExpr in
+/-- The Lie derivative of a term list along the rows `fT`. -/
+def lieT (fT : Fin n → Terms n) (p : Terms n) : Terms n :=
+  p.foldr (fun t acc => addTerms (lieMono fT t.1 [] t.2) acc) []
+
+open MExpr in
+theorem monoVal_append (a b : List (Fin n)) (x : Fin n → ℝ) :
+    monoVal (a ++ b) x = monoVal a x * monoVal b x := by
+  simp [monoVal, List.map_append, List.prod_append]
+
+open MExpr in
+theorem hasDerivAt_lieMono (fT : Fin n → Terms n) {z : ℝ → Fin n → ℝ} {t : ℝ}
+    (hz : ∀ i, HasDerivAt (fun s => z s i) (termsVal (fT i) (z t)) t) (c : ℚ) :
+    ∀ (m pre : List (Fin n)), ∃ D, HasDerivAt (fun s => monoVal m (z s)) D t ∧
+      termsVal (lieMono fT c pre m) (z t) = c * monoVal pre (z t) * D
+  | [], pre => ⟨0, by simpa [monoVal] using hasDerivAt_const t (1 : ℝ), by
+      simp [lieMono, termsVal]⟩
+  | v :: rest, pre => by
+      obtain ⟨D, hD, hv⟩ := hasDerivAt_lieMono fT hz c rest (pre ++ [v])
+      refine ⟨termsVal (fT v) (z t) * monoVal rest (z t) + z t v * D, ?_, ?_⟩
+      · have h := (hz v).fun_mul hD
+        simpa [monoVal] using h
+      · simp only [lieMono, termsVal_addTerms, termsVal_scaleTerms, hv, monoVal_append]
+        simp only [monoVal, List.map_cons, List.map_nil, List.prod_cons, List.prod_nil]
+        ring
+
+open MExpr in
+/-- The chain rule for term lists: along a solution of the field `fT`, the value of `p` changes at
+the rate given by `lieT fT p`. -/
+theorem hasDerivAt_lieT (fT : Fin n → Terms n) {z : ℝ → Fin n → ℝ} {t : ℝ}
+    (hz : ∀ i, HasDerivAt (fun s => z s i) (termsVal (fT i) (z t)) t) :
+    ∀ p : Terms n, HasDerivAt (fun s => termsVal p (z s)) (termsVal (lieT fT p) (z t)) t
+  | [] => by simpa [lieT, termsVal] using hasDerivAt_const t (0 : ℝ)
+  | (c, m) :: r => by
+      obtain ⟨D, hD, hv⟩ := hasDerivAt_lieMono fT hz c m []
+      have h := (hD.const_mul (c : ℝ)).fun_add (hasDerivAt_lieT fT hz r)
+      have hl : lieT fT ((c, m) :: r) = addTerms (lieMono fT c [] m) (lieT fT r) := rfl
+      rw [hl, termsVal_addTerms, hv]
+      simpa [termsVal, monoVal] using h
+
+open MExpr in
+/-- `lieT` depends only on the polynomial function a term list represents. -/
+theorem lieT_congr (fT : Fin n → Terms n) {p q : Terms n} (h : ∀ y, termsVal p y = termsVal q y)
+    (x : Fin n → ℝ) : termsVal (lieT fT p) x = termsVal (lieT fT q) x := by
+  let v : Fin n → ℝ := fun i => termsVal (fT i) x
+  let z : ℝ → Fin n → ℝ := fun s i => x i + s * v i
+  have hz0 : z 0 = x := by funext i; simp [z]
+  have hz : ∀ i, HasDerivAt (fun s => z s i) (termsVal (fT i) (z 0)) 0 := by
+    intro i
+    rw [hz0]
+    simpa [z, v] using ((hasDerivAt_id (0 : ℝ)).mul_const (v i)).const_add (x i)
+  have hp := hasDerivAt_lieT fT hz p
+  have hq := hasDerivAt_lieT fT hz q
+  have he : (fun s => termsVal p (z s)) = fun s => termsVal q (z s) := funext fun s => h (z s)
+  rw [he] at hp
+  rw [← hz0]
+  exact hp.unique hq
+
 /-- The Lie derivative of `e` along `f`, in normal form. -/
-def lie (f : Fin n → MExpr n) (e : MExpr n) : MExpr n := (vdot e f).normalize
+def lie (f : Fin n → MExpr n) (e : MExpr n) : MExpr n :=
+  MExpr.ofTerms (lieT (fun i => (f i).toTerms) e.toTerms)
+
+theorem denote_lie_eq (f : Fin n → MExpr n) (e : MExpr n) (x : Fin n → ℝ) :
+    (lie f e).denote x = MExpr.termsVal (lieT (fun i => (f i).toTerms) e.toTerms) x :=
+  MExpr.denote_ofTerms _ x
+
+/-- The chain rule for `lie`: along a solution of `f`, `e` changes at the rate `lie f e`. -/
+theorem hasDerivAt_lie (f : Fin n → MExpr n) (e : MExpr n) {z : ℝ → Fin n → ℝ} {t : ℝ}
+    (hz : ∀ i, HasDerivAt (fun s => z s i) ((f i).denote (z t)) t) :
+    HasDerivAt (fun s => e.denote (z s)) ((lie f e).denote (z t)) t := by
+  have h := hasDerivAt_lieT (fun i => (f i).toTerms) (z := z) (t := t)
+    (fun i => by simpa [MExpr.termsVal_toTerms] using hz i) e.toTerms
+  rw [denote_lie_eq]
+  simpa [MExpr.termsVal_toTerms] using h
 
 /-- `k`-fold Lie derivative. -/
 def lieN (f : Fin n → MExpr n) : ℕ → MExpr n → MExpr n
@@ -262,10 +347,6 @@ theorem hasDerivAt_taylorVal (f : Fin n → MExpr n) (t : ℝ) (p : ℕ) (e : ME
   rw [he]
   exact hadd
 
-theorem denote_lie (f : Fin n → MExpr n) (e : MExpr n) (x : Fin n → ℝ) :
-    (lie f e).denote x = ∑ i, (e.diff i).denote x * (f i).denote x := by
-  rw [lie, MExpr.denote_normalize, denote_vdot]
-
 /-- Taylor's theorem along a solution, with a remainder bounded on an enclosure `Y`. -/
 theorem taylor_bound {f : Fin n → MExpr n} {z : ℝ → Fin n → ℝ} {h : ℝ}
     (hz : IsSolOn (field f) z 0 h) {Y : (Fin n → ℝ) → Prop} (hY : ∀ t ∈ Icc 0 h, Y (z t))
@@ -281,13 +362,7 @@ theorem taylor_bound {f : Fin n → MExpr n} {z : ℝ → Fin n → ℝ} {h : �
           ((lie f e).denote (z t) - taylorVal f t p (lie f e) (z 0)) t := by
         intro t ht
         have hzt := hz.hasDerivAt ht
-        have hcomp := MExpr.hasDerivAt_comp e (z := z) (z' := field f (z t)) (t := t)
-          fun i => (hasDerivAt_pi.mp hzt) i
-        have hl : (lie f e).denote (z t) =
-            ∑ i, (e.diff i).denote (z t) * field f (z t) i := by
-          rw [denote_lie]
-          rfl
-        rw [hl]
+        have hcomp := hasDerivAt_lie f e (z := z) (t := t) fun i => (hasDerivAt_pi.mp hzt) i
         exact hcomp.fun_sub (hasDerivAt_taylorVal f t p e (z 0))
       have hcT : Continuous fun s => taylorVal f s (p + 1) e (z 0) :=
         continuous_iff_continuousAt.mpr fun s => (hasDerivAt_taylorVal f s p e (z 0)).continuousAt
@@ -300,19 +375,71 @@ theorem taylor_bound {f : Fin n → MExpr n} {z : ℝ → Fin n → ℝ} {h : �
       exact abs_le_of_deriv_bound hc hd h0 fun t ht =>
         ih (lie f e) (by simpa [lieN] using hK) t (Ioo_subset_Icc_self ht)
 
-/-- The Taylor polynomial at a fixed rational step, as an expression in the initial state. -/
-def taylorExpr (f : Fin n → MExpr n) (h : ℚ) : ℕ → MExpr n → MExpr n
-  | 0, _ => .const 0
-  | p + 1, e => .add (taylorExpr f h p e) (.mul (.const (h ^ p / (p ! : ℚ))) (lieN f p e))
+theorem lieN_succ' (f : Fin n → MExpr n) : ∀ (k : ℕ) (e : MExpr n),
+    lieN f (k + 1) e = lie f (lieN f k e)
+  | 0, _ => rfl
+  | k + 1, e => by
+      show lieN f (k + 1) (lie f e) = lie f (lieN f k (lie f e))
+      exact lieN_succ' f k (lie f e)
 
-theorem denote_taylorExpr (f : Fin n → MExpr n) (h : ℚ) (p : ℕ) (e : MExpr n)
-    (x : Fin n → ℝ) : (taylorExpr f h p e).denote x = taylorVal f h p e x := by
-  induction p with
-  | zero => simp [taylorExpr, taylorVal, MExpr.denote]
-  | succ p ih =>
-      simp only [taylorExpr, MExpr.denote, ih, taylorVal, Finset.sum_range_succ]
-      push_cast
-      rfl
+open MExpr in
+/-- Runs `p` more Taylor orders from order `k`: `cur` holds the `k`-th Lie derivative and `acc` the
+Taylor sum so far. Returns the Taylor polynomial and the next Lie derivative, for the remainder.
+Each Lie derivative is computed once. -/
+def taylorT (fT : Fin n → Terms n) (h : ℚ) : ℕ → ℕ → Terms n → Terms n → Terms n × Terms n
+  | 0, _, cur, acc => (acc, cur)
+  | p + 1, k, cur, acc =>
+      taylorT fT h p (k + 1) (lieT fT cur) (addTerms acc (scaleTerms (h ^ k / (k ! : ℚ), []) cur))
+
+/-- The order-`p` Taylor polynomial of `e` at step `h`, and its `p`-th Lie derivative. -/
+def taylorPR (f : Fin n → MExpr n) (h : ℚ) (p : ℕ) (e : MExpr n) : MExpr.Terms n × MExpr.Terms n :=
+  taylorT (fun i => (f i).toTerms) h p 0 e.toTerms []
+
+/-- The Taylor polynomial at a fixed rational step, as an expression in the initial state. -/
+def taylorP (f : Fin n → MExpr n) (h : ℚ) (p : ℕ) (e : MExpr n) : MExpr n :=
+  MExpr.ofTerms (taylorPR f h p e).1
+
+/-- The `p`-th Lie derivative, which bounds the Taylor remainder. -/
+def taylorR (f : Fin n → MExpr n) (h : ℚ) (p : ℕ) (e : MExpr n) : MExpr n :=
+  MExpr.ofTerms (taylorPR f h p e).2
+
+open MExpr in
+theorem taylorT_val (f : Fin n → MExpr n) (h : ℚ) (e : MExpr n) :
+    ∀ (p k : ℕ) (cur acc : Terms n), (∀ y, termsVal cur y = (lieN f k e).denote y) →
+      (∀ y, termsVal acc y = taylorVal f h k e y) → ∀ x,
+        termsVal (taylorT (fun i => (f i).toTerms) h p k cur acc).1 x = taylorVal f h (k + p) e x ∧
+        termsVal (taylorT (fun i => (f i).toTerms) h p k cur acc).2 x = (lieN f (k + p) e).denote x
+  | 0, k, cur, acc, hc, ha, x => by simp [taylorT, hc, ha]
+  | p + 1, k, cur, acc, hc, ha, x => by
+      have hc' : ∀ y, termsVal (lieT (fun i => (f i).toTerms) cur) y =
+          (lieN f (k + 1) e).denote y := by
+        intro y
+        rw [lieN_succ', denote_lie_eq]
+        exact lieT_congr _ (fun y => by rw [hc, termsVal_toTerms]) y
+      have ha' : ∀ y, termsVal (addTerms acc (scaleTerms (h ^ k / (k ! : ℚ), []) cur)) y =
+          taylorVal f h (k + 1) e y := by
+        intro y
+        rw [termsVal_addTerms, termsVal_scaleTerms, ha, hc]
+        simp only [taylorVal, Finset.sum_range_succ, monoVal, List.map_nil, List.prod_nil]
+        push_cast
+        ring
+      have := taylorT_val f h e p (k + 1) _ _ hc' ha' x
+      rw [show k + 1 + p = k + (p + 1) by omega] at this
+      exact this
+
+theorem denote_taylorP (f : Fin n → MExpr n) (h : ℚ) (p : ℕ) (e : MExpr n) (x : Fin n → ℝ) :
+    (taylorP f h p e).denote x = taylorVal f h p e x := by
+  have := (taylorT_val f h e p 0 e.toTerms [] (fun y => by simp [MExpr.termsVal_toTerms, lieN])
+    (fun y => by simp [MExpr.termsVal, taylorVal]) x).1
+  rw [taylorP, taylorPR, MExpr.denote_ofTerms]
+  simpa using this
+
+theorem denote_taylorR (f : Fin n → MExpr n) (h : ℚ) (p : ℕ) (e : MExpr n) (x : Fin n → ℝ) :
+    (taylorR f h p e).denote x = (lieN f p e).denote x := by
+  have := (taylorT_val f h e p 0 e.toTerms [] (fun y => by simp [MExpr.termsVal_toTerms, lieN])
+    (fun y => by simp [MExpr.termsVal, taylorVal]) x).2
+  rw [taylorR, taylorPR, MExpr.denote_ofTerms]
+  simpa using this
 
 /-! ### The integrator -/
 
@@ -405,8 +532,8 @@ def Scheme.ofField (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) : Schem
   order := p
   prec := prec
   fuel := fuel
-  P := fun i => (taylorExpr f h p (.var i)).normalize
-  R := fun i => lieN f p (.var i)
+  P := fun i => taylorP f h p (.var i)
+  R := fun i => taylorR f h p (.var i)
 
 /-- One validated step. -/
 def step (σ : Scheme n) (lo hi : Fin n → ℚ) (S : St) : Option St :=
@@ -457,27 +584,29 @@ theorem step_sound {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi 
   have hmem : (h : ℝ) ∈ Icc (0 : ℝ) h := ⟨hh', le_rfl⟩
   intro i
   have ht := taylor_bound hz hzY p (.var i)
-    ((((lieN f p (.var i)).range c fun i => r i + a).absUB : ℚ) : ℝ)
-    (fun x hx => Ball.abs_le_absUB ((lieN f p (.var i)).range_sound hx)) h hmem
-  have hP := (taylorExpr f h p (.var i)).normalize.center_sound hx₀
-  rw [Ball.Mem, MExpr.denote_normalize, denote_taylorExpr] at hP
+    ((((taylorR f h p (.var i)).range c fun i => r i + a).absUB : ℚ) : ℝ)
+    (fun x hx => by
+      rw [← denote_taylorR f h]
+      exact Ball.abs_le_absUB ((taylorR f h p (.var i)).range_sound hx)) h hmem
+  have hP := (taylorP f h p (.var i)).center_sound hx₀
+  rw [Ball.Mem, denote_taylorP] at hP
   rw [hz0] at ht
   have hmemb : Ball.Mem
-      (((taylorExpr f h p (.var i)).normalize.center c r).1,
-        ((taylorExpr f h p (.var i)).normalize.center c r).2 +
-          h ^ p / (p ! : ℚ) * ((lieN f p (.var i)).range c fun i => r i + a).absUB)
+      (((taylorP f h p (.var i)).center c r).1,
+        ((taylorP f h p (.var i)).center c r).2 +
+          h ^ p / (p ! : ℚ) * ((taylorR f h p (.var i)).range c fun i => r i + a).absUB)
       (z h i) := by
     simp only [Ball.Mem]
     push_cast
-    have e : z h i - (((taylorExpr f h p (.var i)).normalize.center c r).1 : ℝ) =
+    have e : z h i - (((taylorP f h p (.var i)).center c r).1 : ℝ) =
         (z h i - taylorVal f h p (.var i) x₀) +
           (taylorVal f h p (.var i) x₀ -
-            (((taylorExpr f h p (.var i)).normalize.center c r).1 : ℝ)) := by ring
+            (((taylorP f h p (.var i)).center c r).1 : ℝ)) := by ring
     rw [e]
     refine (abs_add_le _ _).trans ?_
     have ht' : |z h i - taylorVal f h p (.var i) x₀| ≤
         (h : ℝ) ^ p / (p ! : ℝ) *
-          ((((lieN f p (.var i)).range c fun i => r i + a).absUB : ℚ) : ℝ) := by
+          ((((taylorR f h p (.var i)).range c fun i => r i + a).absUB : ℚ) : ℝ) := by
       have := ht
       simp only [MExpr.denote] at this
       calc _ ≤ _ := this
@@ -485,9 +614,9 @@ theorem step_sound {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi 
     linarith
   have hr := mem_roundBall prec hmemb
   have : (S'.getD i (0, 0)) = roundBall prec
-      (((taylorExpr f h p (.var i)).normalize.center c r).1,
-        ((taylorExpr f h p (.var i)).normalize.center c r).2 +
-          h ^ p / (p ! : ℚ) * ((lieN f p (.var i)).range c fun i => r i + a).absUB) := by
+      (((taylorP f h p (.var i)).center c r).1,
+        ((taylorP f h p (.var i)).center c r).2 +
+          h ^ p / (p ! : ℚ) * ((taylorR f h p (.var i)).range c fun i => r i + a).absUB) := by
     rw [← hS]
     exact getD_ofFn _ i
   change Ball.Mem (S'.getD i (0, 0)) (z h i)
