@@ -15,7 +15,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      # Several modules peak at 6-8 GB and Lake elaborates them at the same time, which exhausts
+      # the runner's 16 GB and gets the job killed (exit 143). Extra swap lets the peaks spill to disk.
+      - name: Add swap space
+        run: |
+          dir=$(df --output=avail,target / /mnt 2>/dev/null | tail -n +2 | sort -n | tail -1 | awk '{print $2}')
+          sudo swapoff -a
+          sudo rm -f /mnt/swapfile /swapfile
+          sudo fallocate -l 16G "$dir/swapfile.ci"
+          sudo chmod 600 "$dir/swapfile.ci"
+          sudo mkswap "$dir/swapfile.ci"
+          sudo swapon "$dir/swapfile.ci"
+          free -h
       # The build runs the smoke tests, `#guard_msgs` checks, and axiom checks.
       - uses: leanprover/lean-action@v1
         with:
