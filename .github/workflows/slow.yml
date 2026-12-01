@@ -40,4 +40,13 @@ jobs:
           test: false
           lint: false
           use-mathlib-cache: true
+      # `OptimizerFlagship` alone peaks at about 12 GB. Built alongside the other examples, it and
+      # they spend most of their time swapping, so build it last, on its own.
+      - name: Build the other slow examples
+        run: >-
+          lake build Smooth.Examples.LorenzFlow Smooth.Examples.LorenzLohner
+          Smooth.Examples.SpringSafety Smooth.Examples.VanDerPolAttract
+      - name: Build OptimizerFlagship
+        run: lake build Smooth.Examples.OptimizerFlagship
+      # Catches any root added to `SmoothSlow` but not to the steps above.
       - run: lake build SmoothSlow
