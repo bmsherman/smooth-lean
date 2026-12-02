@@ -551,18 +551,27 @@ theorem soundAt_cos {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint
     SoundAt p s (cos p terms s a) x₀ (fun x => Real.cos (f x)) :=
   (soundAt_sinCos ha).2
 
-/-- Tangent `tan = sin / cos` on `Carrier s`. -/
-def tan (p terms : Nat) (s : Shape) (a : Carrier s) : Carrier s :=
-  div p s (sinCos p terms s a).1 (sinCos p terms s a).2
+/-- Tangent `tan = sin / cos` on `Carrier s`. Delegates scalar intervals directly to `SInterval.tan`. -/
+def tan (p terms : Nat) : (s : Shape) → Carrier s → Carrier s
+  | [], I => SInterval.tan p terms I
+  | d :: ds, a =>
+      let sc := sinCos p terms (d :: ds) a
+      div p (d :: ds) sc.1 sc.2
 
 theorem soundAt_tan {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint s}
     {f : DomPoint s → ℝ} (ha : SoundAt p s a x₀ f) :
     SoundAt p s (tan p terms s a) x₀ (fun x => Real.tan (f x)) := by
-  unfold tan
-  have h := soundAt_div (soundAt_sinCos (terms := terms) ha).1 (soundAt_sinCos (terms := terms) ha).2
-  have heq : (fun x => Real.sin (f x) / Real.cos (f x)) = (fun x => Real.tan (f x)) := by
-    funext x; exact (Real.tan_eq_sin_div_cos (f x)).symm
-  rwa [heq] at h
+  cases s with
+  | nil =>
+      cases x₀
+      simpa [SoundAt, tan] using SInterval.mem_tan ha
+  | cons d ds =>
+      unfold tan
+      dsimp only
+      have h := soundAt_div (soundAt_sinCos (terms := terms) ha).1 (soundAt_sinCos (terms := terms) ha).2
+      have heq : (fun x => Real.sin (f x) / Real.cos (f x)) = (fun x => Real.tan (f x)) := by
+        funext x; exact (Real.tan_eq_sin_div_cos (f x)).symm
+      rwa [heq] at h
 
 /-- Simultaneous `(sinh, cosh)` on `Carrier s`. -/
 def sinhCosh (p terms : Nat) : (s : Shape) → Carrier s → Carrier s × Carrier s
@@ -706,18 +715,27 @@ theorem soundAt_cosh {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoin
     SoundAt p s (cosh p terms s a) x₀ (fun x => Real.cosh (f x)) :=
   (soundAt_sinhCosh ha).2
 
-/-- Hyperbolic tangent `tanh = sinh / cosh` on `Carrier s`. -/
-def tanh (p terms : Nat) (s : Shape) (a : Carrier s) : Carrier s :=
-  div p s (sinhCosh p terms s a).1 (sinhCosh p terms s a).2
+/-- Hyperbolic tangent `tanh = sinh / cosh` on `Carrier s`. Delegates scalar intervals directly to `SInterval.tanh`. -/
+def tanh (p terms : Nat) : (s : Shape) → Carrier s → Carrier s
+  | [], I => SInterval.tanh p terms I
+  | d :: ds, a =>
+      let sc := sinhCosh p terms (d :: ds) a
+      div p (d :: ds) sc.1 sc.2
 
 theorem soundAt_tanh {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint s}
     {f : DomPoint s → ℝ} (ha : SoundAt p s a x₀ f) :
     SoundAt p s (tanh p terms s a) x₀ (fun x => Real.tanh (f x)) := by
-  unfold tanh
-  have h := soundAt_div (soundAt_sinhCosh (terms := terms) ha).1 (soundAt_sinhCosh (terms := terms) ha).2
-  have heq : (fun x => Real.sinh (f x) / Real.cosh (f x)) = (fun x => Real.tanh (f x)) := by
-    funext x; exact (Real.tanh_eq_sinh_div_cosh (f x)).symm
-  rwa [heq] at h
+  cases s with
+  | nil =>
+      cases x₀
+      simpa [SoundAt, tanh] using SInterval.mem_tanh ha
+  | cons d ds =>
+      unfold tanh
+      dsimp only
+      have h := soundAt_div (soundAt_sinhCosh (terms := terms) ha).1 (soundAt_sinhCosh (terms := terms) ha).2
+      have heq : (fun x => Real.sinh (f x) / Real.cosh (f x)) = (fun x => Real.tanh (f x)) := by
+        funext x; exact (Real.tanh_eq_sinh_div_cosh (f x)).symm
+      rwa [heq] at h
 
 /-- Square root `sqrt` on `Carrier s` (`O(d²)` algebraic recurrence when strictly positive). -/
 def sqrt (p : Nat) : (s : Shape) → Carrier s → Carrier s
@@ -1071,7 +1089,7 @@ theorem soundAt_atan {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoin
         have hdenom : SoundAt p (d :: ds) denom (t₀, y₀) (fun x => 1 + (f x) ^ 2) :=
           soundAt_add (soundAt_one p (d :: ds) (t₀, y₀)) (soundAt_pow ha 2)
         have hdenom_sm : denom.smooth = true := by
-          simp [denom, add, one, ofSInterval, pow, mul, hsa]
+          simp [denom, add, one, ofSInterval, pow, square, hsa]
         obtain ⟨_, _, hcden⟩ := hdenom.2 hdenom_sm
         have hinv0 := soundAt_recip hdenom.1
         have hcoeff : ∀ (k : Fin (d + 1)),

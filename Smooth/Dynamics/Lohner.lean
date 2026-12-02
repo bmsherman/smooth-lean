@@ -278,9 +278,10 @@ def lstep (σ : Scheme n) (lo hi : Fin n → ℚ) (S : LSt) : Option LSt :=
   let u : Fin n → ℚ := vec S.u
   let rt := buildTab (hullR A u)
   let r := readTab 0 rt
-  let a := findA σ.f σ.h m r σ.fuel (σ.h * maxAbs σ.f m r)
+  let am := findAM σ.f σ.h m r σ.fuel (σ.h * maxAbs σ.f m r)
+  let a := am.1
+  let M := am.2
   let r' : Fin n → ℚ := fun i => r i + a
-  let M := maxAbs σ.f m r'
   if 0 ≤ a ∧ 0 ≤ M ∧ σ.h * M ≤ a ∧ inBounds lo hi m r' = true then
     let Jt := buildTab fun i => (σ.P i).jet m r
     let J := readTab jetDefault Jt
@@ -305,7 +306,7 @@ theorem lstep_sound {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi
     ∃ z : ℝ → Fin n → ℝ, z 0 = x₀ ∧ IsSolOn (field f) z 0 h ∧
       (∀ t ∈ Icc (0 : ℝ) h, Within lo hi (z t)) ∧ InL S' (z h) := by
   set σ := Scheme.ofField f h p prec fuel with hσ
-  simp only [lstep, readTab_buildTab, readRows_buildRows] at hs
+  simp only [lstep, readTab_buildTab, readRows_buildRows, findAM_snd] at hs
   obtain ⟨⟨ha, hM, hMh, hin⟩, hrest⟩ := ite_none hs
   have hr : (tab (0 : ℚ) (hullR (n := n) (mat S.A) (vec S.u)) : Fin n → ℚ) =
       hullR (mat S.A) (vec S.u) := tab_eq _ _

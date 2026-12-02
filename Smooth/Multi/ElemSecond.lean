@@ -214,18 +214,79 @@ theorem mean_value_bound {e : FExpr n} {c r : Fin n → ℚ} {lo hi : Fin n → 
 def gradI (e : FExpr n) (p terms : ℕ) (c r : Fin n → ℚ) (i : Fin n) : Option (ℚ × ℚ) :=
   finBounds p ((FExpr.diff i e).eval p terms (cellI p c r))
 
+def collectGrad (diffs : Fin n → FExpr n) (p terms : ℕ) (B : Fin n → SInterval)
+    (r : Fin n → ℚ) : List (Fin n) → Option ℚ
+  | [] => some 0
+  | i :: rest =>
+      match finBounds p ((diffs i).eval p terms B) with
+      | none => none
+      | some g =>
+          match collectGrad diffs p terms B r rest with
+          | none => none
+          | some acc => some ((g.2 - g.1) / 2 * r i + acc)
+
+private theorem collectGrad_sound {diffs : Fin n → FExpr n} {p terms : ℕ}
+    {B : Fin n → SInterval} {r : Fin n → ℚ} {l : List (Fin n)} {R : ℚ}
+    (h : collectGrad diffs p terms B r l = some R) :
+    ∃ G : Fin n → ℚ × ℚ,
+      (∀ i ∈ l, finBounds p ((diffs i).eval p terms B) = some (G i)) ∧
+      R = (l.map fun i => ((G i).2 - (G i).1) / 2 * r i).sum := by
+  induction l generalizing R with
+  | nil =>
+      simp only [collectGrad, Option.some.injEq] at h
+      exact ⟨fun _ => (0, 0), fun _ hi => (List.not_mem_nil hi).elim, by simp [← h]⟩
+  | cons i rest ih =>
+      unfold collectGrad at h
+      cases hg : finBounds p ((diffs i).eval p terms B) with
+      | none => simp [hg] at h
+      | some g =>
+          simp only [hg] at h
+          cases hrest : collectGrad diffs p terms B r rest with
+          | none => simp [hrest] at h
+          | some acc =>
+              simp only [hrest, Option.some.injEq] at h
+              obtain ⟨G, hG, hacc⟩ := ih hrest
+              by_cases hmem : i ∈ rest
+              · have hgi : G i = g := by
+                  have h1 := hG i hmem
+                  rw [hg, Option.some.injEq] at h1
+                  exact h1.symm
+                refine ⟨G, ?_, ?_⟩
+                · intro j hj
+                  rcases List.mem_cons.mp hj with rfl | hj'
+                  · rwa [hgi]
+                  · exact hG j hj'
+                · simp [← h, hacc, hgi]
+              · let G' : Fin n → ℚ × ℚ := fun j => if j = i then g else G j
+                refine ⟨G', ?_, ?_⟩
+                · intro j hj
+                  rcases List.mem_cons.mp hj with rfl | hj'
+                  · simp [G', hg]
+                  · have hne : j ≠ i := fun heq => hmem (heq ▸ hj')
+                    simp [G', hne, hG j hj']
+                · have hmap : rest.map (fun j => ((G' j).2 - (G' j).1) / 2 * r j) =
+                      rest.map (fun j => ((G j).2 - (G j).1) / 2 * r j) := by
+                    refine List.map_congr_left fun j hj => ?_
+                    have hne : j ≠ i := fun heq => hmem (heq ▸ hj)
+                    simp [G', hne]
+                  simp [← h, hacc, hmap, G']
+
+/-- A second-order enclosure of `∫ x in cell c r, e x`, using precomputed partial derivatives. -/
+def cellInt2With (e : FExpr n) (diffs : Fin n → FExpr n) (p terms : ℕ) (c r : Fin n → ℚ) :
+    Option (ℚ × ℚ) :=
+  let B := cellI p c r
+  if defOk p terms B e then
+    match collectGrad diffs p terms B r (List.finRange n) with
+    | none => none
+    | some R =>
+        match finBounds p (e.eval p terms (cellI p c fun _ => 0)) with
+        | some (a, b) => some (cellVol r * (a - R), cellVol r * (b + R))
+        | none => none
+  else none
+
 /-- A second-order enclosure of `∫ x in cell c r, e x`. -/
 def cellInt2 (e : FExpr n) (p terms : ℕ) (c r : Fin n → ℚ) : Option (ℚ × ℚ) :=
-  if defOk p terms (cellI p c r) e &&
-      (List.finRange n).all (fun i => (gradI e p terms c r i).isSome) then
-    match finBounds p (e.eval p terms (cellI p c fun _ => 0)) with
-    | some (a, b) =>
-        let R := ((List.finRange n).map fun i =>
-          let g := (gradI e p terms c r i).getD (0, 0)
-          (g.2 - g.1) / 2 * r i).sum
-        some (cellVol r * (a - R), cellVol r * (b + R))
-    | none => none
-  else none
+  cellInt2With e (fun i => FExpr.diff i e) p terms c r
 
 theorem integral_affine_cell (c r : Fin n → ℚ) (m : Fin n → ℝ) :
     ∫ x in cell c r, ∑ i, m i * (x i - (c i : ℝ)) = 0 := by
@@ -237,123 +298,145 @@ theorem integrableOn_affine (c r : Fin n → ℚ) (m : Fin n → ℝ) :
     IntegrableOn (fun x : Fin n → ℝ => ∑ i, m i * (x i - (c i : ℝ))) (cell c r) volume :=
   integrable_finsetSum _ fun i _ => (integrableOn_offset c r i).const_mul _
 
+theorem cellInt2With_sound {e : FExpr n} {diffs : Fin n → FExpr n}
+    (hdiffs : ∀ i, diffs i = FExpr.diff i e) {p terms : ℕ} {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i)
+    {a b : ℚ} (h : cellInt2With e diffs p terms c r = some (a, b)) : IntBound e c r a b := by
+  unfold cellInt2With at h
+  dsimp only at h
+  split_ifs at h with hdefok
+  · cases hcol : collectGrad diffs p terms (cellI p c r) r (List.finRange n) with
+    | none => simp [hcol] at h
+    | some R =>
+      simp only [hcol] at h
+      cases hc : finBounds p (e.eval p terms (cellI p c fun _ => 0)) with
+      | none => simp [hc] at h
+      | some ab =>
+        obtain ⟨a₀, b₀⟩ := ab
+        simp only [hc, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨G, hG, hR⟩ := collectGrad_sound hcol
+        let lo : Fin n → ℚ := fun i => (G i).1
+        let hi : Fin n → ℚ := fun i => (G i).2
+        have hgb : ∀ i, ∀ y ∈ cell c r, (lo i : ℝ) ≤ (FExpr.diff i e).denote y ∧
+            (FExpr.diff i e).denote y ≤ (hi i : ℝ) := by
+          intro i y hy
+          have hGi : finBounds p ((FExpr.diff i e).eval p terms (cellI p c r)) = some (lo i, hi i) := by
+            simpa [hdiffs i] using hG i (List.mem_finRange i)
+          exact finBounds_sound hGi ((FExpr.diff i e).eval_sound fun j => mem_cellI (mem_cell.mp hy) j)
+        have hdef : ∀ y ∈ cell c r, FExpr.Defined y e := fun y hy =>
+          defined_of_defOk (fun i => mem_cellI (mem_cell.mp hy) i) hdefok
+        have hctr : (a₀ : ℝ) ≤ e.denote (ctr c) ∧ e.denote (ctr c) ≤ (b₀ : ℝ) := by
+          refine finBounds_sound hc (e.eval_sound fun i => mem_cellI ?_ i)
+          intro j
+          simp [ctr]
+        -- the remainder, as a real number
+        let ρ : Fin n → ℝ := fun i => (((hi i - lo i) / 2 : ℚ) : ℝ)
+        let m : Fin n → ℝ := fun i => (((lo i + hi i) / 2 : ℚ) : ℝ)
+        let Rr : ℝ := ∑ i, ρ i * (r i : ℝ)
+        have hpt : ∀ x ∈ cell c r, |e.denote x - e.denote (ctr c) - ∑ i, m i * (x i - (c i : ℝ))| ≤ Rr :=
+          fun x hx => mean_value_bound hdef hgb hx
+        have hfin : volume (cell c r) ≠ ⊤ := isCompact_Icc.measure_lt_top.ne
+        have hconst : ∀ q : ℝ, IntegrableOn (fun _ => q) (cell c r) volume :=
+          fun q => integrableOn_const hfin
+        have hL := integrableOn_affine c r m
+        have hvol : ∀ q : ℝ, ∫ x in cell c r, (q + ∑ i, m i * (x i - (c i : ℝ))) =
+            (cellVol r : ℝ) * q := by
+          intro q
+          rw [integral_add (hconst q) hL, integral_affine_cell, setIntegral_const, measure_cell hr,
+            smul_eq_mul, add_zero]
+        have hint : IntegrableOn e.denote (cell c r) volume := by
+          refine Measure.integrableOn_of_bounded
+            (M := max |(a₀ : ℝ)| |(b₀ : ℝ)| + Rr + ∑ i, |m i| * (r i : ℝ)) hfin
+            e.measurable_denote.aestronglyMeasurable ?_
+          refine (ae_restrict_iff' measurableSet_Icc).mpr (Filter.Eventually.of_forall fun x hx => ?_)
+          have h₁ := abs_le.mp (hpt x hx)
+          have hLx : |∑ i, m i * (x i - (c i : ℝ))| ≤ ∑ i, |m i| * (r i : ℝ) := by
+            refine (Finset.abs_sum_le_sum_abs _ _).trans (Finset.sum_le_sum fun i _ => ?_)
+            rw [abs_mul]
+            exact mul_le_mul_of_nonneg_left ((mem_cell.mp hx) i) (abs_nonneg _)
+          have hc₁ : |e.denote (ctr c)| ≤ max |(a₀ : ℝ)| |(b₀ : ℝ)| := by
+            rw [abs_le]
+            constructor
+            · linarith [neg_abs_le (a₀ : ℝ), le_max_left |(a₀ : ℝ)| |(b₀ : ℝ)|, hctr.1]
+            · linarith [le_abs_self (b₀ : ℝ), le_max_right |(a₀ : ℝ)| |(b₀ : ℝ)|, hctr.2]
+          rw [Real.norm_eq_abs, abs_le]
+          have := abs_le.mp hLx
+          have := abs_le.mp hc₁
+          constructor <;> linarith
+        refine ⟨hint, ?_, ?_⟩
+        · have h₁ := setIntegral_mono_on ((hconst ((a₀ : ℝ) - Rr)).add hL) hint measurableSet_Icc
+            fun x hx => by
+              have := (abs_le.mp (hpt x hx)).1
+              simp only [Pi.add_apply]
+              linarith [hctr.1]
+          have h₁' : ∫ x in cell c r, ((a₀ : ℝ) - Rr + ∑ i, m i * (x i - (c i : ℝ))) ≤
+              ∫ x in cell c r, e.denote x := h₁
+          rw [hvol] at h₁'
+          rw [hR]
+          simp only [← Fin.sum_univ_def]
+          simp only [Rr, ρ, lo, hi] at h₁'
+          push_cast at h₁' ⊢
+          linarith
+        · have h₂ := setIntegral_mono_on hint ((hconst ((b₀ : ℝ) + Rr)).add hL) measurableSet_Icc
+            fun x hx => by
+              have := (abs_le.mp (hpt x hx)).2
+              simp only [Pi.add_apply]
+              linarith [hctr.2]
+          have h₂' : ∫ x in cell c r, e.denote x ≤
+              ∫ x in cell c r, ((b₀ : ℝ) + Rr + ∑ i, m i * (x i - (c i : ℝ))) := h₂
+          rw [hvol] at h₂'
+          rw [hR]
+          simp only [← Fin.sum_univ_def]
+          simp only [Rr, ρ, lo, hi] at h₂'
+          push_cast at h₂' ⊢
+          linarith
+
 theorem cellInt2_sound {e : FExpr n} {p terms : ℕ} {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i)
-    {a b : ℚ} (h : cellInt2 e p terms c r = some (a, b)) : IntBound e c r a b := by
-  unfold cellInt2 at h
-  split_ifs at h with hok
-  simp only [Bool.and_eq_true, List.all_eq_true, List.mem_finRange, true_implies,
-    Option.isSome_iff_exists] at hok
-  obtain ⟨hdefok, hgrad⟩ := hok
-  cases hc : finBounds p (e.eval p terms (cellI p c fun _ => 0)) with
-  | none => simp [hc] at h
-  | some ab =>
-    obtain ⟨a₀, b₀⟩ := ab
-    simp only [hc, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    choose G hG using hgrad
-    let lo : Fin n → ℚ := fun i => (G i).1
-    let hi : Fin n → ℚ := fun i => (G i).2
-    have hgetD : ∀ i, (gradI e p terms c r i).getD (0, 0) = G i := fun i => by simp [hG i]
-    have hgb : ∀ i, ∀ y ∈ cell c r, (lo i : ℝ) ≤ (FExpr.diff i e).denote y ∧
-        (FExpr.diff i e).denote y ≤ (hi i : ℝ) := by
-      intro i y hy
-      have hGi : finBounds p ((FExpr.diff i e).eval p terms (cellI p c r)) = some (lo i, hi i) :=
-        hG i
-      exact finBounds_sound hGi ((FExpr.diff i e).eval_sound fun j => mem_cellI (mem_cell.mp hy) j)
-    have hdef : ∀ y ∈ cell c r, FExpr.Defined y e := fun y hy =>
-      defined_of_defOk (fun i => mem_cellI (mem_cell.mp hy) i) hdefok
-    have hctr : (a₀ : ℝ) ≤ e.denote (ctr c) ∧ e.denote (ctr c) ≤ (b₀ : ℝ) := by
-      refine finBounds_sound hc (e.eval_sound fun i => mem_cellI ?_ i)
-      intro j
-      simp [ctr]
-    -- the remainder, as a real number
-    let ρ : Fin n → ℝ := fun i => (((hi i - lo i) / 2 : ℚ) : ℝ)
-    let m : Fin n → ℝ := fun i => (((lo i + hi i) / 2 : ℚ) : ℝ)
-    let Rr : ℝ := ∑ i, ρ i * (r i : ℝ)
-    have hpt : ∀ x ∈ cell c r, |e.denote x - e.denote (ctr c) - ∑ i, m i * (x i - (c i : ℝ))| ≤ Rr :=
-      fun x hx => mean_value_bound hdef hgb hx
-    have hfin : volume (cell c r) ≠ ⊤ := isCompact_Icc.measure_lt_top.ne
-    have hconst : ∀ q : ℝ, IntegrableOn (fun _ => q) (cell c r) volume :=
-      fun q => integrableOn_const hfin
-    have hL := integrableOn_affine c r m
-    have hvol : ∀ q : ℝ, ∫ x in cell c r, (q + ∑ i, m i * (x i - (c i : ℝ))) =
-        (cellVol r : ℝ) * q := by
-      intro q
-      rw [integral_add (hconst q) hL, integral_affine_cell, setIntegral_const, measure_cell hr,
-        smul_eq_mul, add_zero]
-    have hint : IntegrableOn e.denote (cell c r) volume := by
-      refine Measure.integrableOn_of_bounded
-        (M := max |(a₀ : ℝ)| |(b₀ : ℝ)| + Rr + ∑ i, |m i| * (r i : ℝ)) hfin
-        e.measurable_denote.aestronglyMeasurable ?_
-      refine (ae_restrict_iff' measurableSet_Icc).mpr (Filter.Eventually.of_forall fun x hx => ?_)
-      have h₁ := abs_le.mp (hpt x hx)
-      have hLx : |∑ i, m i * (x i - (c i : ℝ))| ≤ ∑ i, |m i| * (r i : ℝ) := by
-        refine (Finset.abs_sum_le_sum_abs _ _).trans (Finset.sum_le_sum fun i _ => ?_)
-        rw [abs_mul]
-        exact mul_le_mul_of_nonneg_left ((mem_cell.mp hx) i) (abs_nonneg _)
-      have hc₁ : |e.denote (ctr c)| ≤ max |(a₀ : ℝ)| |(b₀ : ℝ)| := by
-        rw [abs_le]
-        constructor
-        · linarith [neg_abs_le (a₀ : ℝ), le_max_left |(a₀ : ℝ)| |(b₀ : ℝ)|, hctr.1]
-        · linarith [le_abs_self (b₀ : ℝ), le_max_right |(a₀ : ℝ)| |(b₀ : ℝ)|, hctr.2]
-      rw [Real.norm_eq_abs, abs_le]
-      have := abs_le.mp hLx
-      have := abs_le.mp hc₁
-      constructor <;> linarith
-    refine ⟨hint, ?_, ?_⟩
-    · have h₁ := setIntegral_mono_on ((hconst ((a₀ : ℝ) - Rr)).add hL) hint measurableSet_Icc
-        fun x hx => by
-          have := (abs_le.mp (hpt x hx)).1
-          simp only [Pi.add_apply]
-          linarith [hctr.1]
-      have h₁' : ∫ x in cell c r, ((a₀ : ℝ) - Rr + ∑ i, m i * (x i - (c i : ℝ))) ≤
-          ∫ x in cell c r, e.denote x := h₁
-      rw [hvol] at h₁'
-      simp only [hgetD, ← Fin.sum_univ_def]
-      simp only [Rr, ρ, lo, hi] at h₁'
-      push_cast at h₁' ⊢
-      linarith
-    · have h₂ := setIntegral_mono_on hint ((hconst ((b₀ : ℝ) + Rr)).add hL) measurableSet_Icc
-        fun x hx => by
-          have := (abs_le.mp (hpt x hx)).2
-          simp only [Pi.add_apply]
-          linarith [hctr.2]
-      have h₂' : ∫ x in cell c r, e.denote x ≤
-          ∫ x in cell c r, ((b₀ : ℝ) + Rr + ∑ i, m i * (x i - (c i : ℝ))) := h₂
-      rw [hvol] at h₂'
-      simp only [hgetD, ← Fin.sum_univ_def]
-      simp only [Rr, ρ, lo, hi] at h₂'
-      push_cast at h₂' ⊢
-      linarith
+    {a b : ℚ} (h : cellInt2 e p terms c r = some (a, b)) : IntBound e c r a b :=
+  cellInt2With_sound (fun _ => rfl) hr h
 
 /-- The second-order enclosure, or the first-order one where that fails. -/
-def cellBest (e : FExpr n) (p terms : ℕ) (c r : Fin n → ℚ) : Option (ℚ × ℚ) :=
-  match cellInt2 e p terms c r with
+def cellBestWith (e : FExpr n) (diffs : Fin n → FExpr n) (p terms : ℕ) (c r : Fin n → ℚ) :
+    Option (ℚ × ℚ) :=
+  match cellInt2With e diffs p terms c r with
   | some ab => some ab
   | none => cellIntF e p terms c r
 
-theorem cellBest_sound {e : FExpr n} {p terms : ℕ} {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i)
-    {a b : ℚ} (h : cellBest e p terms c r = some (a, b)) : IntBound e c r a b := by
-  unfold cellBest at h
-  cases h2 : cellInt2 e p terms c r with
+theorem cellBestWith_sound {e : FExpr n} {diffs : Fin n → FExpr n}
+    (hdiffs : ∀ i, diffs i = FExpr.diff i e) {p terms : ℕ} {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i)
+    {a b : ℚ} (h : cellBestWith e diffs p terms c r = some (a, b)) : IntBound e c r a b := by
+  unfold cellBestWith at h
+  cases h2 : cellInt2With e diffs p terms c r with
   | some ab =>
       rw [h2] at h
       cases h
-      exact cellInt2_sound hr h2
+      exact cellInt2With_sound hdiffs hr h2
   | none =>
       rw [h2] at h
       exact cellIntF_sound hr h
 
+/-- The second-order enclosure, or the first-order one where that fails. -/
+def cellBest (e : FExpr n) (p terms : ℕ) (c r : Fin n → ℚ) : Option (ℚ × ℚ) :=
+  cellBestWith e (fun i => FExpr.diff i e) p terms c r
+
+theorem cellBest_sound {e : FExpr n} {p terms : ℕ} {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i)
+    {a b : ℚ} (h : cellBest e p terms c r = some (a, b)) : IntBound e c r a b :=
+  cellBestWith_sound (fun _ => rfl) hr h
+
 /-- Second-order enclosure of `∫ x in cell c r, e x`, splitting until each cell's enclosure is at
-most `tol` wide. -/
+most `tol` wide. Precomputes the symbolic partial derivatives once. -/
 def integrate2F (e : FExpr n) (p terms : ℕ) (tol : ℚ) :
     ℕ → (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ) :=
-  integrateCells (cellBest e p terms) (fun _ _ C => narrow tol C) (fun _ r => widestAxis r)
+  let diffList := List.ofFn fun i : Fin n => FExpr.diff i e
+  let diffs : Fin n → FExpr n := fun i => diffList.getD i.val (.const 0)
+  integrateCells (cellBestWith e diffs p terms) (fun _ _ C => narrow tol C) (fun _ r => widestAxis r)
 
 theorem integrate2F_sound {e : FExpr n} {p terms : ℕ} {tol : ℚ} (k : ℕ) :
     ∀ {c r : Fin n → ℚ}, (∀ i, 0 ≤ r i) → ∀ {a b : ℚ},
-      integrate2F e p terms tol k c r = some (a, b) → IntBound e c r a b :=
-  fun hr _ _ h => integrateCells_sound (B := IntBound e) (fun hr h => cellBest_sound hr h)
+      integrate2F e p terms tol k c r = some (a, b) → IntBound e c r a b := by
+  intro c r hr a b h
+  refine integrateCells_sound (B := IntBound e)
+    (fun hr h => cellBestWith_sound (fun i => by simp [List.getD_eq_getElem?_getD]) hr h)
     (fun hr i hL hR => intBound_split hr i hL hR) k hr h
 
 /-- Checks that the second-order enclosure of `∫ x in cell c r, e x` lies in `[lo, hi]`. -/

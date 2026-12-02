@@ -49,30 +49,12 @@ theorem mem_cellInterval_iff (p : Nat) (x : ℝ) (a b : Int) :
   simp [SInterval.mem, cellInterval, Set.mem_Icc]
 
 private theorem nonpos_of_hi_isNonpos {p : Nat} {x : ℝ} {I : SInterval}
-    (hn : I.hi.isNonpos = true) (hx : SInterval.mem p x I) : x ≤ 0 := by
-  rcases hx with ⟨_, hhi⟩
-  cases h : I.hi with
-  | posInf => simp [h, EBound.isNonpos] at hn
-  | negInf => simp [h] at hhi
-  | finite b =>
-      simp [h, EBound.isNonpos] at hn
-      simp [h] at hhi
-      have h0 : BinaryGrid.value p b ≤ 0 := by
-        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p b 0).2 hn
-      exact hhi.trans h0
+    (hn : I.hi.isNonpos = true) (hx : SInterval.mem p x I) : x ≤ 0 :=
+  SInterval.nonpos_of_isNonpos hn hx
 
 private theorem nonneg_of_lo_isNonneg {p : Nat} {x : ℝ} {I : SInterval}
-    (hn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x := by
-  rcases hx with ⟨hlo, _⟩
-  cases h : I.lo with
-  | negInf => simp [h, EBound.isNonneg] at hn
-  | posInf => simp [h] at hlo
-  | finite a =>
-      simp [h, EBound.isNonneg] at hn
-      simp [h] at hlo
-      have h0 : 0 ≤ BinaryGrid.value p a := by
-        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 a).2 hn
-      exact h0.trans hlo
+    (hn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x :=
+  SInterval.nonneg_of_isNonneg hn hx
 
 private theorem mem_foldl_union {α : Type} {p : Nat} {v : ℝ} (g : α → SInterval)
     (xs : List α) (init : SInterval)
@@ -666,7 +648,7 @@ private def SupCellInv (p : Nat) (fI : SInterval → SInterval) (c : MaxCell) : 
 
 private theorem ebound_max_cases (a b : EBound) :
     EBound.max a b = a ∨ EBound.max a b = b := by
-  cases a <;> cases b <;> simp [EBound.max]
+  cases a <;> cases b <;> simp [EBound.max, FloatLib.Numerics.Kernel.Z.max_eq]
   exact le_total _ _
 
 private theorem ebound_le_max_left (p : Nat) (a b : EBound) :
@@ -676,7 +658,9 @@ private theorem ebound_le_max_left (p : Nat) (a b : EBound) :
 
 private theorem ebound_max_isPos {a b : EBound} (h : (EBound.max a b).isPos = true) :
     a.isPos = true ∨ b.isPos = true := by
-  cases a <;> cases b <;> simp [EBound.max, EBound.isPos] at h ⊢ <;> exact h
+  cases a <;> cases b <;>
+    simp [EBound.max, EBound.isPos, FloatLib.Numerics.Kernel.Z.max_eq, Int.blt'_eq_true] at h ⊢ <;>
+    exact h
 
 private theorem bnbSup01Go_sound {p : Nat} {f : ℝ → ℝ} {fI : SInterval → SInterval}
     (hf : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I → SInterval.mem p (f x) (fI I))
@@ -967,10 +951,10 @@ theorem exists01_sound_neg {p maxSteps : Nat} {fI : SInterval → SInterval} {f 
   exact not_lt_of_gt hfx (exists01_sound_neg_strict hf hneg x hx)
 
 private theorem ebound_neg_isPos_iff (b : EBound) : b.neg.isPos = true ↔ b.isNeg = true := by
-  cases b <;> simp [EBound.neg, EBound.isPos, EBound.isNeg]
+  cases b <;> simp [EBound.neg, EBound.isPos, EBound.isNeg, FloatLib.Numerics.Kernel.Z.neg_eq, Int.blt'_eq_true]
 
 private theorem ebound_neg_isNeg_iff (b : EBound) : b.neg.isNeg = true ↔ b.isPos = true := by
-  cases b <;> simp [EBound.neg, EBound.isPos, EBound.isNeg]
+  cases b <;> simp [EBound.neg, EBound.isPos, EBound.isNeg, FloatLib.Numerics.Kernel.Z.neg_eq, Int.blt'_eq_true]
 
 theorem forall01_sound_pos {p maxSteps : Nat} {fI : SInterval → SInterval} {f : ℝ → ℝ}
     (hf : ∀ (I : SInterval) (x : ℝ), SInterval.mem p x I → SInterval.mem p (f x) (fI I))

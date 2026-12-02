@@ -2,9 +2,6 @@ module
 
 public import Smooth.Tactic.Box
 public meta import Smooth.Tactic.Box
-public meta import Smooth.Dynamics.Flow
-public import Smooth.Dynamics.Lohner
-public meta import Smooth.Dynamics.Lohner
 public import Smooth.Dynamics.Zonotope
 public meta import Smooth.Dynamics.Zonotope
 public import Smooth.Dynamics.LiftOde
@@ -43,44 +40,6 @@ Compiled code searches for a step count and Taylor order, then the kernel checks
 using fixed-point dyadic zonotopes (`Smooth.Dynamics.Zonotope`) with untrusted per-step hints.
 -/
 
-namespace Smooth.Dynamics.Flow
-
-open Smooth.Multi
-
-/-- A point start state. -/
-def startSt {n : ℕ} (x₀ : Fin n → ℚ) : St := List.ofFn fun i => (x₀ i, 0)
-
-theorem ode_explicit {n : ℕ} {f : Fin n → MExpr n} {h B : ℚ} {p prec fuel N : ℕ}
-    {x₀ tlo thi : Fin n → ℚ}
-    (hc : odeCheck f h p prec fuel N (startSt x₀) (fun _ => -B) (fun _ => B) tlo thi = true) :
-    ∃ y : ℝ → Fin n → ℝ, y 0 = (fun i => (x₀ i : ℝ)) ∧
-      IsSolOn (field f) y 0 (((N + 1 : ℕ) : ℝ) * h) ∧
-      Within tlo thi (y (((N + 1 : ℕ) : ℝ) * h)) := by
-  have hx : InBox (cOf (n := n) (startSt x₀)) (rOf (startSt x₀)) fun i => (x₀ i : ℝ) := by
-    intro i
-    simp [cOf, rOf, startSt]
-  obtain ⟨y, hy0, hy, _, hE⟩ := ode_certified hc hx
-  exact ⟨y, hy0, hy, hE⟩
-
-end Smooth.Dynamics.Flow
-
-namespace Smooth.Dynamics.Lohner
-
-open Smooth.Multi Smooth.Dynamics.Flow
-
-theorem lode_box {n : ℕ} {f : Fin n → MExpr n} {h : ℚ} {p prec fuel N K : ℕ}
-    {c r lo hi tlo thi : Fin n → ℚ} {T : LSt} {rest : List LSt} (x₀ : Fin n → ℝ) (hh : 0 ≤ h)
-    (hK : rest.length + 1 = K) (hx : ∀ i, |x₀ i - (c i : ℝ)| ≤ (r i : ℝ))
-    (hc : lodeCheck f h p prec fuel lo hi N (boxL c r) T rest tlo thi = true) :
-    ∃ y : ℝ → Fin n → ℝ, y 0 = x₀ ∧
-      IsSolOn (field f) y 0 ((K : ℝ) * (((N + 1 : ℕ) : ℝ) * h)) ∧
-      (∀ t ∈ Set.Icc (0 : ℝ) ((K : ℝ) * (((N + 1 : ℕ) : ℝ) * h)), Within lo hi (y t)) ∧
-      Within tlo thi (y ((K : ℝ) * (((N + 1 : ℕ) : ℝ) * h))) := by
-  subst hK
-  exact_mod_cast lode_certified hh hc (mem_boxL hx)
-
-end Smooth.Dynamics.Lohner
-
 namespace Smooth.Tactic.OdeTactic
 
 public meta section
@@ -96,24 +55,25 @@ partial def vecEntries (e : Expr) : MetaM (Array Expr) := do
   | (``Matrix.vecEmpty, _) => return #[]
   | _ => throwError "smooth_ode: expected a vector literal, got{indentExpr e}"
 
-/-- The value of a `Fin` numeral. -/
-def finLit? (e : Expr) : MetaM (Option Nat) := do
+/-- The value of a `Fin dim` numeral (reduced modulo `dim`). -/
+def finLit? (dim : Nat) (e : Expr) : MetaM (Option Nat) := do
+  if dim == 0 then return none
   match e.consumeMData.getAppFnArgs with
   | (``OfNat.ofNat, #[_, k, _]) =>
       match ← whnf k with
-      | .lit (.natVal v) => return some v
+      | .lit (.natVal v) => return some (v % dim)
       | _ => return none
   | (``Zero.zero, _) => return some 0
-  | (``One.one, _) => return some 1
+  | (``One.one, _) => return some (1 % dim)
   | _ => return none
 
-/-- Reads `y a i` as a coordinate. -/
-def coordOf? (y a e : Expr) : MetaM (Option Nat) := do
+/-- Reads `y a i` as a coordinate in `0 .. dim - 1`. -/
+def coordOf? (y a : Expr) (dim : Nat) (e : Expr) : MetaM (Option Nat) := do
   let e := e.consumeMData
   unless e.getAppFn == y && e.getAppNumArgs == 2 do return none
   let args := e.getAppArgs
   unless ← isDefEq args[0]! a do return none
-  finLit? args[1]!
+  finLit? dim args[1]!
 
 /-- Conjuncts of a proposition. -/
 partial def conjuncts (e : Expr) : Array Expr :=
@@ -150,7 +110,7 @@ slot, for a state that starts at `0` with derivative `1`. -/
 partial def registerAtom (y t : Expr) (dim : Nat) (atomsRef : IO.Ref (Array AtomInfo))
     (slotsRef : IO.Ref Nat) (timeRef : IO.Ref (Option Nat)) (e : Expr) :
     StateT (Array Expr) MetaM (Option Nat) := do
-  if let some i ← coordOf? y t e then return some i
+  if let some i ← coordOf? y t dim e then return some i
   if e.consumeMData == t then
     if let some k ← timeRef.get then return some k
     let k := dim + (← slotsRef.get)
@@ -203,10 +163,10 @@ not such a bound. -/
 def addBound (y a c : Expr) (lo hi : Array (Option Rat)) :
     MetaM (Option (Array (Option Rat) × Array (Option Rat))) := do
   let (``LE.le, #[_, _, l, r]) := c.consumeMData.getAppFnArgs | return none
-  if let some i ← coordOf? y a r then
+  if let some i ← coordOf? y a lo.size r then
     let some q ← constQ? l | throwError "smooth_ode: bound must be rational{indentExpr l}"
     return some (lo.set! i (some (match lo[i]! with | some p => max p q | none => q)), hi)
-  else if let some i ← coordOf? y a l then
+  else if let some i ← coordOf? y a lo.size l then
     let some q ← constQ? r | throwError "smooth_ode: bound must be rational{indentExpr r}"
     return some (lo, hi.set! i (some (match hi[i]! with | some p => min p q | none => q)))
   return none
@@ -300,28 +260,8 @@ def tubeBound (P : Problem) : Rat :=
     P.tlo.filterMap id ++ P.thi.filterMap id ++ #[P.T]
   2 ^ 20 * (1 + bounds.foldl (fun acc q => max acc |q|) 0)
 
-/-- The shared end of a proof: fix the time, then match the start, field, and bounds. -/
-def finishTac : MetaM (TSyntax `tactic) :=
-  `(tactic| (
-      rw [htime] at hy hE
-      refine ⟨y, ?_, fun t ht => ?_, ?_⟩
-      · rw [hy0]
-        ext i
-        fin_cases i <;> norm_num
-      · have hf := hy t ht
-        convert hf using 1
-        ext i
-        fin_cases i <;>
-          simp only [Smooth.Dynamics.Flow.field, Smooth.Multi.MExpr.denote, Fin.isValue,
-            Fin.zero_eta, Fin.mk_one, Fin.reduceFinMk, Matrix.cons_val] <;>
-          push_cast <;> ring
-      · simp only [Smooth.Dynamics.Flow.Within, Fin.forall_fin_succ] at hE
-        norm_num at hE
-        casesm* _ ∧ _
-        and_intros <;> linarith))
-
-/-- The end of a Lohner proof: the start, field, endpoint bounds, and trajectory bounds. -/
-def finishLohner : MetaM (TSyntax `tactic) :=
+/-- The end of a zonotope proof: the start, field, endpoint bounds, and trajectory bounds. -/
+def finishZono : MetaM (TSyntax `tactic) :=
   `(tactic| (
       rw [htime] at hy hW hE
       refine ⟨y, hy0, fun t ht => ?_, ?_⟩
@@ -572,7 +512,7 @@ def diagnoseZono (P : Problem) (N : Nat) (F tloV thiV : Term) (steps order prec 
           blocked := true
           lines := lines.push "The enclosure over the next step reaches past a trajectory bound. \
             The bound may be false, or too tight to verify."
-        unless isFalse do
+        unless isFalse || steps < 32 do
           -- Keep going without the trajectory bounds, looking for a rigorous counterexample.
           if let some (k', S'') ← evalZExit N F h order prec maxGens negV bigV tloV thiV (steps - k)
               (← zstSyntax S) then
@@ -621,7 +561,7 @@ def diagnoseZono (P : Problem) (N : Nat) (F tloV thiV : Term) (steps order prec 
 def internalDiag (what : String) : Diag :=
   { score := -1, lines := #[s!"Internal error: {what}. Please report this goal."] }
 
-/-- Tries checkpointed Lohner runs of the lifted system, for a field with `sin`, `cos`, `exp`, or
+/-- Tries zonotope runs of the lifted system, for a field with `sin`, `cos`, `exp`, `log`, or
 division. Atoms are processed inside out: an atom's rows are computed from the field built so far,
 which already has the rows of every added variable its argument uses. -/
 def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Diag) :=
@@ -705,10 +645,16 @@ def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Dia
         | return some { score := -1, lines := #[s!"Could not bound {a.argStr} over the start \
             box."] }
       if slot == N then
-        -- the argument of a reciprocal must stay away from zero
-        unless 0 < l || u < 0 do
-          return some { score := -1, lines := #[s!"The denominator {a.argStr} may be zero at \
-            t = 0: over the start box it lies in {fmtI l u}."] }
+        if a.kind == 2 then
+          -- the argument of a reciprocal must stay away from zero
+          unless 0 < l || u < 0 do
+            return some { score := -1, lines := #[s!"The denominator {a.argStr} may be zero at \
+              t = 0: over the start box it lies in {fmtI l u}."] }
+        else
+          -- the argument of `Real.log` must stay strictly positive
+          unless 0 < l do
+            return some { score := -1, lines := #[s!"The argument of `Real.log` ({a.argStr}) may \
+              be nonpositive at t = 0: over the start box it lies in {fmtI l u}."] }
       else
         vals := vals.set! (slot - n0) v
         cA := cA.set! (slot - n0) ((l + u) / 2)
@@ -820,7 +766,7 @@ def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Dia
     let firstSyn ← stepHintSyntax first
     let restArr : Array Term ← rest.toArray.mapM fun h => (stepHintSyntax h : MetaM Term)
     let restSyn ← `([$restArr,*])
-    let check ← `(Smooth.Dynamics.Zonotope.zodeCheckHints $F $hSyn $pLit $precLit 24 $maxGLit
+    let check ← `(Smooth.Dynamics.Zonotope.zodeCheckHints $F $hSyn $pLit $precLit
       $tloV $thiV $loV $hiV $firstSyn $restSyn (Smooth.Dynamics.Zonotope.boxZ $precLit $cV $rV))
     let allBounds ← boundNames.mapM fun n => `(term| $n:ident)
     let attempt ← `(tactic| (
@@ -920,9 +866,9 @@ def runOnce (bestRef : IO.Ref (Option Diag)) : TacticM (Option Diag) := withMain
     let firstSyn ← stepHintSyntax first
     let restArr : Array Term ← rest.toArray.mapM fun h => (stepHintSyntax h : MetaM Term)
     let restSyn ← `([$restArr,*])
-    let check ← `(Smooth.Dynamics.Zonotope.zodeCheckHints $FT $hSyn $pLit $precLit 24 $maxGLit
+    let check ← `(Smooth.Dynamics.Zonotope.zodeCheckHints $FT $hSyn $pLit $precLit
       $tloV $thiV $loV $hiV $firstSyn $restSyn (Smooth.Dynamics.Zonotope.boxZ $precLit $cV $rV))
-    let fin ← finishLohner
+    let fin ← finishZono
     let attempt ← `(tactic| (
       have hsmoothcheck : $check = true := by decide +kernel
       obtain ⟨y, hy0, hy, hW, hE⟩ := Smooth.Dynamics.Zonotope.zode_box (K := $stepsLit) $x0
@@ -997,8 +943,8 @@ partial def solveSplit (depth : Nat) : TacticM Unit := withMainContext do
 where
   maxSplits : Nat := 6
 
-/-- Introduces the start variables, then proves the goal. -/
-def runOde : TacticM Unit := do
+/-- Introduces the start variables, then proves the main goal without touching sibling goals. -/
+def runOde : TacticM Unit := focus do
   -- Keep the goal's binder names, so failure reports can name the start variables.
   liftMetaTactic fun g => do
     let k := getIntrosSize (← g.getType)

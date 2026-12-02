@@ -239,7 +239,7 @@ def hints8_rest : List StepHint :=
    (366232618389, [.merge 1 4 (-8434996166), .merge 0 4 (-25376826463), .drop 3])]
 
 theorem segment (hint : StepHint) (rest : List StepHint) {S T : ZSt} (hlen : rest.length = 15)
-    (h : zsegCheckHints lorenz (1 / 128) 8 40 24 3 tubeLo tubeHi hint rest S T = true) :
+    (h : zsegCheckHints lorenz (1 / 128) 8 40 tubeLo tubeHi hint rest S T = true) :
     Reach lorenz (1 / 8) tubeLo tubeHi (InZ 40 S) (InZ 40 T) := by
   have hr := reach_of_zsegCheckHints (by norm_num) h
   rw [hlen] at hr

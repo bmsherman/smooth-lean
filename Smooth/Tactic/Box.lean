@@ -2,6 +2,7 @@ module
 
 public import Smooth.Dynamics.Flow
 public import Smooth.Multi.Elementary
+public meta import Smooth.Multi.Elementary
 public import Mathlib.Tactic.FinCases
 public import Mathlib.Tactic.Linarith
 public import Mathlib.Tactic.NormNum
@@ -64,7 +65,7 @@ public meta section
 
 open Lean Meta Elab Tactic
 
-/-- Evaluates a closed rational expression over `ℝ`. -/
+/-- Evaluates a closed rational expression over `ℝ` (including scientific decimal literals and casts). -/
 partial def constQ? (e : Expr) : MetaM (Option Rat) := do
   let e ← instantiateMVars e
   let e := e.consumeMData
@@ -75,6 +76,17 @@ partial def constQ? (e : Expr) : MetaM (Option Rat) := do
       | _ => return none
   | (``Zero.zero, _) => return some 0
   | (``One.one, _) => return some 1
+  | (``OfScientific.ofScientific, #[_, _, m, s, exp]) =>
+      let some mv ← natLit? m | return none
+      let some sv ← boolLit? s | return none
+      let some ev ← natLit? exp | return none
+      return some (OfScientific.ofScientific mv sv ev)
+  | (``NatCast.natCast, #[_, _, a]) | (``Nat.cast, #[_, _, a])
+  | (``IntCast.intCast, #[_, _, a]) | (``Int.cast, #[_, _, a])
+  | (``RatCast.ratCast, #[_, _, a]) | (``Rat.cast, #[_, _, a]) =>
+      constQ? a
+  | (``Int.ofNat, #[n]) => return (← natLit? n).map fun v => (v : Rat)
+  | (``Int.negSucc, #[n]) => return (← natLit? n).map fun v => -((v + 1 : Nat) : Rat)
   | (``Neg.neg, #[_, _, a]) => return (← constQ? a).map (- ·)
   | (``Inv.inv, #[_, _, a]) =>
       match ← constQ? a with
@@ -88,12 +100,8 @@ partial def constQ? (e : Expr) : MetaM (Option Rat) := do
       | some p, some q => return if q = 0 then none else some (p / q)
       | _, _ => return none
   | (``HPow.hPow, #[_, _, _, _, a, k]) =>
-      match ← constQ? a, (← whnf k) with
-      | some p, .lit (.natVal m) => return some (p ^ m)
-      | some p, k' =>
-          match k'.nat? with
-          | some m => return some (p ^ m)
-          | none => return none
+      match ← constQ? a, ← natLit? k with
+      | some p, some m => return some (p ^ m)
       | _, _ => return none
   | _ => return none
 where
@@ -101,6 +109,15 @@ where
     match a, b with
     | some p, some q => some (g p q)
     | _, _ => none
+  natLit? (n : Expr) : MetaM (Option Nat) := do
+    match (← whnf n) with
+    | .lit (.natVal v) => return some v
+    | e' => return e'.nat?
+  boolLit? (b : Expr) : MetaM (Option Bool) := do
+    match (← whnf b) with
+    | .const ``Bool.true _ => return some true
+    | .const ``Bool.false _ => return some false
+    | _ => return none
 
 /-- A rational as a term of type `ℚ`. -/
 def ratSyntax (q : Rat) : MetaM Term := do
@@ -131,8 +148,8 @@ inductive RExpr where
 when `elementary` holds, `sin`, `cos`, `exp`, `log`, or a division. Without `elementary`, only
 division by a nonzero rational constant is accepted, so the result is a polynomial. -/
 partial def reifyR (elementary : Bool) (atom : Expr → StateT (Array Expr) MetaM (Option Nat))
-    (e : Expr) : StateT (Array Expr) MetaM RExpr := do
-  let go := reifyR elementary atom
+    (e : Expr) (caller : String := "smooth_box") : StateT (Array Expr) MetaM RExpr := do
+  let go x := reifyR elementary atom x caller
   if let some q ← constQ? e then return .const q
   let e := e.consumeMData
   match e.getAppFnArgs with
@@ -143,14 +160,14 @@ partial def reifyR (elementary : Bool) (atom : Expr → StateT (Array Expr) Meta
       if elementary then return .div (← go a) (← go b)
       match ← constQ? b with
       | some q =>
-          if q = 0 then throwError "smooth_box: division by zero"
+          if q = 0 then throwError "{caller}: division by zero"
           return .div (← go a) (.const q)
-      | none => throwError "smooth_box: only division by a rational constant is supported"
+      | none => throwError "{caller}: only division by a rational constant is supported"
   | (``Neg.neg, #[_, _, a]) => return .neg (← go a)
   | (``HPow.hPow, #[_, _, _, _, a, k]) =>
       let k' ← whnf k
       let some m := (match k' with | .lit (.natVal v) => some v | _ => k'.nat?)
-        | throwError "smooth_box: exponent must be a numeral"
+        | throwError "{caller}: exponent must be a numeral"
       return .pow (← go a) m
   | (``Real.sin, #[a]) => if elementary then return .sin (← go a) else leaf e
   | (``Real.cos, #[a]) => if elementary then return .cos (← go a) else leaf e
@@ -161,7 +178,7 @@ where
   leaf (e : Expr) : StateT (Array Expr) MetaM RExpr := do
     match ← atom e with
     | some i => return .var i
-    | none => throwError "smooth_box: unsupported term{indentExpr e}"
+    | none => throwError "{caller}: unsupported term{indentExpr e}"
 
 /-- Registers a free variable as the next coordinate. -/
 def fvarAtom (e : Expr) : StateT (Array Expr) MetaM (Option Nat) := do
@@ -221,9 +238,9 @@ end RExpr
 
 /-- Reifies a real polynomial as `MExpr` syntax. `atom` assigns a coordinate to each
 non-arithmetic leaf. `smooth_ode` uses it to read vector fields. -/
-def reifyWith (atom : Expr → StateT (Array Expr) MetaM (Option Nat)) (e : Expr) :
-    StateT (Array Expr) MetaM Term := do
-  (← reifyR false atom e).mexpr
+def reifyWith (atom : Expr → StateT (Array Expr) MetaM (Option Nat)) (e : Expr)
+    (caller : String := "smooth_ode") : StateT (Array Expr) MetaM Term := do
+  (← reifyR false atom e caller).mexpr
 
 /-- Evaluates a closed Boolean check with compiled code. -/
 def evalBool (e : Expr) : MetaM Bool := unsafe evalExpr Bool (mkConst ``Bool) e
@@ -255,7 +272,7 @@ def goalSides (g : Expr) : MetaM (Expr × Expr × Bool) := do
   | (``GT.gt, #[_, _, a, b]) => return (b, a, false)
   | (``LE.le, #[_, _, a, b]) => return (a, b, true)
   | (``GE.ge, #[_, _, a, b]) => return (b, a, true)
-  | _ => throwError "smooth_box: the goal must be an inequality between real polynomials"
+  | _ => throwError "smooth_box: the goal must be an inequality between real expressions"
 
 /-- A vector literal `![a, b, c]`. -/
 def vecSyntax (xs : Array Term) : MetaM Term := `(![$xs,*])
@@ -296,7 +313,7 @@ def runChecks (e : RExpr) (vars : Array Expr) : TacticM Unit := withMainContext 
   let mut lastErr : Option Exception := none
   for (check, sound) in checks do
     let checkE ← Term.withSynthesize <| Term.elabTermEnsuringType check (mkConst ``Bool)
-    let passes ← try evalBool (← instantiateMVars checkE) catch _ => pure true
+    let passes ← try evalBool (← instantiateMVars checkE) catch _ => pure false
     unless passes do continue
     let saved ← saveState
     try

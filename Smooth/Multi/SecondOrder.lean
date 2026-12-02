@@ -292,8 +292,9 @@ theorem integrableOn_linPart (e : MExpr n) (c r : Fin n → ℚ) :
 
 /-- One cell's second-order integral enclosure. -/
 def cellInt (e : MExpr n) (c r : Fin n → ℚ) : ℚ × ℚ :=
-  let R := e.rem2 c r
-  let v := e.evalQ c
+  let s := e.second c r
+  let v := s.1.1
+  let R := s.2
   (cellVol r * (v - R), cellVol r * (v + R))
 
 theorem cellInt_sound (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i) :
@@ -310,6 +311,7 @@ theorem cellInt_sound (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i
   have hpt : ∀ x ∈ cell c r,
       |e.denote x - ((e.evalQ c : ℚ) : ℝ) - e.linPart c x| ≤ ((e.rem2 c r : ℚ) : ℝ) :=
     fun x hx => e.second_sound (mem_cell.mp hx)
+  have hv : (e.second c r).1.1 = e.evalQ c := by rw [MExpr.second_fst, MExpr.range_center]
   constructor
   · have h := setIntegral_mono_on ((hconst (((e.evalQ c : ℚ) : ℝ) - (e.rem2 c r : ℚ))).add hL)
       (integrableOn_cell e c r) measurableSet_Icc fun x hx => by
@@ -319,7 +321,7 @@ theorem cellInt_sound (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i
     have h' : ∫ x in cell c r, (((e.evalQ c : ℚ) : ℝ) - (e.rem2 c r : ℚ) + e.linPart c x) ≤
         ∫ x in cell c r, e.denote x := h
     rw [hint] at h'
-    simpa [cellInt] using h'
+    simpa [cellInt, MExpr.rem2, hv] using h'
   · have h := setIntegral_mono_on (integrableOn_cell e c r)
       ((hconst (((e.evalQ c : ℚ) : ℝ) + (e.rem2 c r : ℚ))).add hL) measurableSet_Icc
       fun x hx => by
@@ -329,7 +331,7 @@ theorem cellInt_sound (e : MExpr n) {c r : Fin n → ℚ} (hr : ∀ i, 0 ≤ r i
     have h' : ∫ x in cell c r, e.denote x ≤
         ∫ x in cell c r, (((e.evalQ c : ℚ) : ℝ) + (e.rem2 c r : ℚ) + e.linPart c x) := h
     rw [hint] at h'
-    simpa [cellInt] using h'
+    simpa [cellInt, MExpr.rem2, hv] using h'
 
 /-- The axis whose bisection leaves the smallest total remainder. -/
 def splitAxis (e : MExpr n) (c r : Fin n → ℚ) : Option (Fin n) :=
@@ -346,7 +348,8 @@ def splitAxis (e : MExpr n) (c r : Fin n → ℚ) : Option (Fin n) :=
 /-- Certified second-order enclosure of `∫ x in cell c r, e x`. A cell stops splitting once its
 pointwise remainder interval has width at most `tol`. -/
 def integrate (e : MExpr n) (tol : ℚ) : ℕ → (Fin n → ℚ) → (Fin n → ℚ) → Option (ℚ × ℚ) :=
-  integrateCells (fun c r => some (cellInt e c r)) (fun c r _ => decide (2 * e.rem2 c r ≤ tol))
+  integrateCells (fun c r => some (cellInt e c r))
+    (fun _ r C => match C with | some (a, b) => decide (b - a ≤ cellVol r * tol) | none => false)
     (splitAxis e)
 
 theorem integrate_sound (e : MExpr n) (tol : ℚ) (k : ℕ) {c r : Fin n → ℚ}

@@ -32,21 +32,8 @@ open MeasureTheory
 /-! ### Measure & Interval Helpers -/
 
 private theorem nonneg_of_isNonneg {p : Nat} {x : ℝ} {I : SInterval}
-    (hnn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x := by
-  cases hlo : I.lo with
-  | negInf => simp [EBound.isNonneg, hlo] at hnn
-  | posInf =>
-      have := hx.1
-      rw [hlo] at this
-      simp at this
-  | finite z =>
-      simp only [EBound.isNonneg, hlo, decide_eq_true_eq] at hnn
-      have hle := hx.1
-      rw [hlo, EBound.toEReal_finite, EReal.coe_le_coe_iff] at hle
-      have hz0 : 0 ≤ BinaryGrid.value p z := by
-        rw [← BinaryGrid.value_zero p]
-        exact (BinaryGrid.value_le_value_iff p 0 z).2 hnn
-      linarith
+    (hnn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x :=
+  SInterval.nonneg_of_isNonneg hnn hx
 
 private theorem mem_midpointInterval (p : Nat) (a b : Int) :
     SInterval.mem p ((BinaryGrid.value p a + BinaryGrid.value p b) / 2)

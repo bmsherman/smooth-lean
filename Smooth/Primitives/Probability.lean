@@ -817,10 +817,14 @@ private theorem hasSmoothImp_mul_right {p : Nat} {s : Shape} {x a b : Carrier s}
   induction s with
   | nil => trivial
   | cons d ds ih =>
-      refine ⟨fun h => hb.1 ?_, ?_⟩
-      · simp [Carrier.mul, Bool.and_eq_true] at h; exact h.2
-      · simp only [Carrier.mul, Jet.get_ofFn, Carrier.sumRange, Nat.sub_zero]
-        exact hasSmoothImp_add_zero (ih hb.2)
+      unfold Carrier.mul
+      dsimp only
+      by_cases hsm : (a.smooth && b.smooth) = true
+      · simp only [hsm, ↓reduceIte]
+        have ⟨_, hsb⟩ : a.smooth = true ∧ b.smooth = true := by simpa [Bool.and_eq_true] using hsm
+        exact ⟨fun _ => hb.1 hsb, by simpa [Jet.get_ofFn, Carrier.sumRange] using ih hb.2⟩
+      · simp only [hsm, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨fun h => by simp [Jet.smooth_ofFn] at h, by simpa [Jet.get_ofFn] using ih hb.2⟩
 
 private theorem hasSmoothImp_exp {p terms : Nat} {s : Shape} {x u : Carrier s}
     (hu : HasSmoothImp s x u) : HasSmoothImp s x (Carrier.exp p terms s u) := by
@@ -1507,7 +1511,7 @@ theorem soundAt_erf {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint
                   (Carrier.soundAt_pow (Carrier.soundAt_trunc ha) 2)))
             have hweight_sm : weight.smooth = true := by
               have hnsq_sm : negSq.smooth = true := by
-                cases m <;> simp [negSq, Carrier.neg, Carrier.pow, Carrier.mul, aTrunc,
+                cases m <;> simp [negSq, Carrier.neg, Carrier.pow, Carrier.square, aTrunc,
                   Carrier.trunc, hsa]
               have hgauss_sm : gauss.smooth = true := by
                 simp [gauss, Carrier.exp, hnsq_sm]
@@ -1529,19 +1533,17 @@ theorem soundAt_erf {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint
                       (fun y => ∑ i ∈ Finset.range (j + 1),
                         taylorCoeff i (fun τ => (2 / Real.sqrt Real.pi) * Real.exp (-(f (τ, y)) ^ 2)) t₀ *
                           (((j - i + 1 : Nat) : ℝ) * taylorCoeff (j - i + 1) (fun τ => f (τ, y)) t₀)) := by
-                    simp only [rhs, Carrier.mul, Jet.get_ofFn]
+                    simp only [rhs, Carrier.mul, hweight_sm, Carrier.derivJet, Jet.smooth_ofFn, hsa,
+                      Bool.and_self, ↓reduceIte, Jet.get_ofFn]
                     apply Carrier.soundAt_sumRange
                     intro i hi
                     have hi_le : i < m + 1 := by omega
                     have hji_le : j - i < m + 1 := by omega
-                    have hd : SoundAt p ds ((Carrier.derivJet p a).get ⟨j - i, hji_le⟩) y₀
-                        (fun y => ((j - i + 1 : Nat) : ℝ) *
-                          taylorCoeff (j - i + 1) (fun τ => f (τ, y)) t₀) := by
-                      simp only [Carrier.derivJet, Jet.get_ofFn]
-                      exact Carrier.soundAt_scaleInterval
-                        (by simpa using SInterval.mem_ofInt p ((j - i + 1 : Nat) : Int))
-                        (hca ⟨j - i + 1, by omega⟩)
-                    exact Carrier.soundAt_mul (hcw ⟨i, hi_le⟩) hd
+                    have hmem : SInterval.mem p (((j - i + 1 : Nat) : ℝ))
+                        (SInterval.ofInt p ((j - i + 1 : Nat) : Int)) := by
+                      simpa using SInterval.mem_ofInt p ((j - i + 1 : Nat) : Int)
+                    exact Carrier.soundAt_mul (hcw ⟨i, hi_le⟩)
+                      (Carrier.soundAt_scaleInterval hmem (hca ⟨j - i + 1, by omega⟩))
                   have hsc := Carrier.soundAt_scaleRat (p := p) (1 / ((j + 1 : Nat) : ℚ)) hrhs_j
                   refine soundAt_congr ?_ hsc
                   filter_upwards [hcda] with y hya
@@ -2121,6 +2123,8 @@ theorem mem_gammaOn12Cell {p terms : Nat} {x : ℝ} {I : SInterval}
   rw [← hsplit] at htot
   have h01_gam : SInterval.mem pWork (Real.Gamma x) (SInterval.unitInterval pWork) :=
     SInterval.mem_unitInterval (Real.Gamma_pos_of_pos hxpos).le (Gamma_le_one_on_Icc_one_two hx12)
+  unfold gammaOn12Cell
+  dsimp only
   exact mem_coarsen (SInterval.mem_join htot h01_gam)
 
 /-- Verified `Real.Gamma` enclosure on `[1, 2]` with 3-level adaptive bisection for wide intervals. -/
@@ -4201,21 +4205,8 @@ def poissonExpectationWith (p N : Nat) (lamI cI : SInterval) (m : Nat)
       coarsen 32 (SInterval.add pref.1 (SInterval.union tailRad tailRad.neg))
 
 private theorem nonneg_of_isNonneg {p : Nat} {x : ℝ} {I : SInterval}
-    (hnn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x := by
-  cases hlo : I.lo with
-  | negInf => simp [EBound.isNonneg, hlo] at hnn
-  | posInf =>
-      have := hx.1
-      rw [hlo] at this
-      simp at this
-  | finite z =>
-      simp only [EBound.isNonneg, hlo, decide_eq_true_eq] at hnn
-      have hle := hx.1
-      rw [hlo, EBound.toEReal_finite, EReal.coe_le_coe_iff] at hle
-      have hz0 : 0 ≤ BinaryGrid.value p z := by
-        rw [← BinaryGrid.value_zero p]
-        exact (BinaryGrid.value_le_value_iff p 0 z).2 hnn
-      linarith
+    (hnn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x :=
+  SInterval.nonneg_of_isNonneg hnn hx
 
 theorem mem_poissonExpectationWith {p N : Nat} {lam C : ℝ} {lamI cI : SInterval}
     {m : Nat} {f : ℕ → ℝ} {fI : Nat → SInterval}

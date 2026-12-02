@@ -62,11 +62,11 @@ theorem lift_ode {F : Fin n → MExpr n} {atoms : List (Atom n)} {h : ℚ}
 
 /-- A validated hinted-zonotope run of a lifted system, with the lifted identities at every time. -/
 theorem lift_ode_zono {F : Fin n → MExpr n} {atoms : List (Atom n)} {h : ℚ}
-    {order prec fuel maxGens K : ℕ} {c r lo hi tlo thi : Fin n → ℚ}
+    {order prec K : ℕ} {c r lo hi tlo thi : Fin n → ℚ}
     {hint : Zonotope.StepHint} {rest : List Zonotope.StepHint}
     (x₀ : Fin n → ℝ) (hok : liftOk F atoms = true) (hh : 0 ≤ h) (hK : rest.length + 1 = K)
     (hx : ∀ i, |x₀ i - (c i : ℝ)| ≤ (r i : ℝ))
-    (hc : Zonotope.zodeCheckHints F h order prec fuel maxGens lo hi tlo thi hint rest
+    (hc : Zonotope.zodeCheckHints F h order prec lo hi tlo thi hint rest
       (Zonotope.boxZ prec c r) = true)
     (hinit : ∀ a ∈ atoms, Holds a x₀) :
     ∃ z : ℝ → Fin n → ℝ, z 0 = x₀ ∧

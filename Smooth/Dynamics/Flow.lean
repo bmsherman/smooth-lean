@@ -470,11 +470,27 @@ theorem le_maxAbs (f : Fin n → MExpr n) (c r : Fin n → ℚ) (i : Fin n) :
         · exact (ih hl).trans (le_max_right _ _)
   exact key _ (List.mem_finRange i)
 
-/-- Doubling search for an a priori widening. The result is validated by `step`. -/
-def findA (f : Fin n → MExpr n) (h : ℚ) (c r : Fin n → ℚ) : ℕ → ℚ → ℚ
-  | 0, a => a
+/-- Doubling search for an a priori widening, returning `(a, maxAbs f c (r + a))`. -/
+def findAM (f : Fin n → MExpr n) (h : ℚ) (c r : Fin n → ℚ) : ℕ → ℚ → ℚ × ℚ
+  | 0, a => (a, maxAbs f c (fun i => r i + a))
   | k + 1, a =>
-      if h * maxAbs f c (fun i => r i + a) ≤ a then a else findA f h c r k (2 * a)
+      let M := maxAbs f c (fun i => r i + a)
+      if h * M ≤ a then (a, M) else findAM f h c r k (2 * a)
+
+theorem findAM_snd (f : Fin n → MExpr n) (h : ℚ) (c r : Fin n → ℚ) (k : ℕ) (a : ℚ) :
+    (findAM f h c r k a).2 = maxAbs f c (fun i => r i + (findAM f h c r k a).1) := by
+  induction k generalizing a with
+  | zero => rfl
+  | succ k ih =>
+      unfold findAM
+      dsimp only
+      split_ifs
+      · rfl
+      · exact ih (2 * a)
+
+/-- Doubling search for an a priori widening. The result is validated by `step`. -/
+def findA (f : Fin n → MExpr n) (h : ℚ) (c r : Fin n → ℚ) (k : ℕ) (a : ℚ) : ℚ :=
+  (findAM f h c r k a).1
 
 /-- Rounds a ball to dyadic precision, widening it to keep every member. -/
 def roundBall (prec : ℕ) (b : Ball) : Ball :=
@@ -539,14 +555,15 @@ def Scheme.ofField (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) : Schem
 def step (σ : Scheme n) (lo hi : Fin n → ℚ) (S : St) : Option St :=
   let c : Fin n → ℚ := cOf S
   let r : Fin n → ℚ := rOf S
-  let a := findA σ.f σ.h c r σ.fuel (σ.h * maxAbs σ.f c r)
+  let am := findAM σ.f σ.h c r σ.fuel (σ.h * maxAbs σ.f c r)
+  let a := am.1
+  let M := am.2
   let r' : Fin n → ℚ := fun i => r i + a
-  let M := maxAbs σ.f c r'
   if 0 ≤ a ∧ 0 ≤ M ∧ σ.h * M ≤ a ∧ inBounds lo hi c r' = true then
-    some (List.ofFn fun i : Fin n => roundBall σ.prec
-      ((σ.P i).center c r |>.1,
-        ((σ.P i).center c r).2 +
-          σ.h ^ σ.order / (σ.order ! : ℚ) * ((σ.R i).range c r').absUB))
+    some (List.ofFn fun i : Fin n =>
+      let b := (σ.P i).center c r
+      roundBall σ.prec
+        (b.1, b.2 + σ.h ^ σ.order / (σ.order ! : ℚ) * ((σ.R i).range c r').absUB))
   else none
 
 theorem getD_ofFn (g : Fin n → Ball) (i : Fin n) :
@@ -565,11 +582,11 @@ theorem step_sound {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi 
     {x₀ : Fin n → ℝ} (hx₀ : InBox (cOf S) (rOf S) x₀) :
     ∃ z : ℝ → Fin n → ℝ, z 0 = x₀ ∧ IsSolOn (field f) z 0 h ∧
       (∀ t ∈ Icc (0 : ℝ) h, Within lo hi (z t)) ∧ InBox (cOf S') (rOf S') (z h) := by
-  simp only [step, Scheme.ofField] at hs
+  simp only [step, Scheme.ofField, findAM_snd] at hs
   obtain ⟨⟨ha, hM, hMh, hin⟩, hS⟩ := ite_some hs
   set c : Fin n → ℚ := cOf S
   set r : Fin n → ℚ := rOf S
-  set a := findA f h c r fuel (h * maxAbs f c r)
+  set a := (findAM f h c r fuel (h * maxAbs f c r)).1
   have hbound : ∀ x, InBox c (fun i => r i + a) x → ∀ i,
       |(f i).denote x| ≤ ((maxAbs f c fun i => r i + a : ℚ) : ℝ) := by
     intro x hx i

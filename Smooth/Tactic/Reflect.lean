@@ -519,17 +519,8 @@ private theorem coverSmooth_of_coverSign {p : Nat} {cells : List (Int × Int)}
   exact (Bool.and_eq_true_iff.1 (List.all_eq_true.1 hall c hc)).1
 
 private theorem nonneg_of_lo_isNonneg' {p : Nat} {x : ℝ} {I : SInterval}
-    (hn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x := by
-  rcases hx with ⟨hlo, _⟩
-  cases h : I.lo with
-  | negInf => simp [h, EBound.isNonneg] at hn
-  | posInf => simp [h] at hlo
-  | finite a =>
-      simp [h, EBound.isNonneg] at hn
-      simp [h] at hlo
-      have h0 : 0 ≤ BinaryGrid.value p a := by
-        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 a).2 hn
-      exact h0.trans hlo
+    (hn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x :=
+  SInterval.nonneg_of_isNonneg hn hx
 
 theorem monotoneOr_of_coverMonotone {p : Nat} {cells : List (Int × Int)}
     {f : Term [] (.fn .real .real)} (hpure : IsPureTerm f = true)
@@ -1390,13 +1381,8 @@ private theorem allUpTo_eq_true' (p : Nat → Bool) (n : Nat) :
 private theorem isFullySmooth_iff' {d : Nat} {ds : Shape} (j : Carrier (d :: ds)) :
     Carrier.isFullySmooth (d :: ds) j = true ↔
       j.smooth = true ∧
-      ∀ k : Fin (d + 1), Carrier.isFullySmooth ds (j.get k) = true := by
-  simp only [Carrier.isFullySmooth, Bool.and_eq_true, allUpTo_eq_true']
-  constructor
-  · rintro ⟨hsm, hsub⟩
-    exact ⟨hsm, fun k => by simpa [k.2] using hsub k.1 k.2⟩
-  · rintro ⟨hsm, hsub⟩
-    exact ⟨hsm, fun k hk => by simpa [hk] using hsub ⟨k, hk⟩⟩
+      ∀ k : Fin (d + 1), Carrier.isFullySmooth ds (j.get k) = true :=
+  Carrier.isFullySmooth_iff j
 
 private theorem isFullySmooth_liftPrefix' (ext s : Shape) (c : Carrier s)
     (h : Carrier.isFullySmooth (ext ++ s) (Carrier.liftPrefix ext s c) = true) :
@@ -1479,7 +1465,7 @@ def isNonVarStrict : {Γ : List STy} → Term Γ .real → Bool
 
 private theorem nonsmoothValue_isFullySmooth_false (d : Nat) (ds : Shape) (I : SInterval) :
     Carrier.isFullySmooth (d :: ds) (Smooth.Optimize.nonsmoothValue (d :: ds) I) = false := by
-  simp [Carrier.isFullySmooth, Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn]
+  cases ds <;> simp [Carrier.isFullySmooth, Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn]
 
 private theorem nonsmoothValue_smooth_false (d : Nat) (ds : Shape) (I : SInterval) :
     (Smooth.Optimize.nonsmoothValue (d :: ds) I).smooth = false := by
@@ -1506,8 +1492,8 @@ theorem eval_isFullySmooth_false_of_usesVarStrictly {cfg : EvalConfig} :
   | _, d, ds, m, .unaryOp op e, env, hm, huse => by
       simp only [usesVarStrictly] at huse
       have he := eval_isFullySmooth_false_of_usesVarStrictly m e env hm huse
-      simp only [eval, evalUnaryOp, he, Bool.false_eq_true, ↓reduceIte,
-        nonsmoothValue_isFullySmooth_false]
+      simp only [eval, evalUnaryOp, he, Bool.false_eq_true, ↓reduceIte]
+      exact nonsmoothValue_isFullySmooth_false d ds _
   | _, d, ds, m, .binaryOp op a b, env, hm, huse => by
       cases op with
       | max => simp [usesVarStrictly] at huse
@@ -1519,8 +1505,8 @@ theorem eval_isFullySmooth_false_of_usesVarStrictly {cfg : EvalConfig} :
             rcases Bool.or_eq_true_iff.1 huse with ha | hb
             · simp [eval_isFullySmooth_false_of_usesVarStrictly m a env hm ha]
             · simp [eval_isFullySmooth_false_of_usesVarStrictly m b env hm hb]
-          simp only [eval, evalBinaryOp, hab, Bool.false_eq_true, ↓reduceIte,
-            nonsmoothValue_isFullySmooth_false]
+          simp only [eval, evalBinaryOp, hab, Bool.false_eq_true, ↓reduceIte]
+          exact nonsmoothValue_isFullySmooth_false d ds _
   | _, d, ds, m, .powNat n e, env, hm, huse => by
       cases n with
       | zero => simp [usesVarStrictly] at huse

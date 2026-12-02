@@ -65,16 +65,7 @@ theorem neg_of_isStrictNeg {p : Nat} {x : ℝ} {I : SInterval}
 theorem nonpos_of_isNonposInterval {p : Nat} {x : ℝ} {I : SInterval}
     (h : isNonposInterval I = true) (hx : SInterval.mem p x I) : x ≤ 0 := by
   simp only [isNonposInterval, Bool.and_eq_true] at h
-  rcases hx with ⟨_, hhi⟩
-  cases hhi' : I.hi with
-  | posInf => simp [hhi', EBound.isNonpos] at h
-  | negInf => simp [hhi'] at hhi
-  | finite b =>
-      simp only [hhi', EBound.isNonpos, decide_eq_true_eq] at h
-      simp only [hhi', EBound.toEReal_finite, EReal.coe_le_coe_iff] at hhi
-      have hb : BinaryGrid.value p b ≤ 0 := by
-        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p b 0).2 h.2
-      exact hhi.trans hb
+  exact SInterval.nonpos_of_isNonpos h.2 hx
 
 /-- Check whether `I` is nonempty and bounded below by `0` (`0 ≤ lo`). -/
 def isNonnegInterval (I : SInterval) : Bool :=
@@ -181,31 +172,31 @@ private theorem newtonStep_finite_bounds_of_mem {p : Nat} {a b : Int} {fm dfI : 
                 exact (BinaryGrid.value_le_value_iff p a b).1 (hmem.1.trans hmem.2)
           | finite d =>
               have hmem := mem_finite_iff.1 (⟨by simpa [SInterval.join, hlo, EBound.max] using hx.1,
-                by simpa [SInterval.join, hhi, EBound.min] using hx.2⟩ :
+                by simpa [SInterval.join, hhi, EBound.min, FloatLib.Numerics.Kernel.Z.min_eq] using hx.2⟩ :
                 SInterval.mem p x ⟨.finite a, .finite (Min.min d b)⟩)
               have hle := (BinaryGrid.value_le_value_iff p a (Min.min d b)).1 (hmem.1.trans hmem.2)
               refine ⟨a, Min.min d b, ?_, le_rfl, hle, min_le_right d b⟩
-              simp [SInterval.join, hlo, hhi, EBound.max, EBound.min]
+              simp [SInterval.join, hlo, hhi, EBound.max, EBound.min, FloatLib.Numerics.Kernel.Z.min_eq]
       | finite c =>
           cases hhi : step.hi with
           | negInf =>
               have := hx.2
               simp [SInterval.join, hhi, EBound.min] at this
           | posInf =>
-              have hmem := mem_finite_iff.1 (⟨by simpa [SInterval.join, hlo, EBound.max] using hx.1,
+              have hmem := mem_finite_iff.1 (⟨by simpa [SInterval.join, hlo, EBound.max, FloatLib.Numerics.Kernel.Z.max_eq] using hx.1,
                 by simpa [SInterval.join, hhi, EBound.min] using hx.2⟩ :
                 SInterval.mem p x ⟨.finite (Max.max c a), .finite b⟩)
               have hle := (BinaryGrid.value_le_value_iff p (Max.max c a) b).1 (hmem.1.trans hmem.2)
               refine ⟨Max.max c a, b, ?_, le_max_right c a, hle, le_rfl⟩
-              simp [SInterval.join, hlo, hhi, EBound.max, EBound.min]
+              simp [SInterval.join, hlo, hhi, EBound.max, EBound.min, FloatLib.Numerics.Kernel.Z.max_eq]
           | finite d =>
-              have hmem := mem_finite_iff.1 (⟨by simpa [SInterval.join, hlo, EBound.max] using hx.1,
-                by simpa [SInterval.join, hhi, EBound.min] using hx.2⟩ :
+              have hmem := mem_finite_iff.1 (⟨by simpa [SInterval.join, hlo, EBound.max, FloatLib.Numerics.Kernel.Z.max_eq] using hx.1,
+                by simpa [SInterval.join, hhi, EBound.min, FloatLib.Numerics.Kernel.Z.min_eq] using hx.2⟩ :
                 SInterval.mem p x ⟨.finite (Max.max c a), .finite (Min.min d b)⟩)
               have hle := (BinaryGrid.value_le_value_iff p (Max.max c a) (Min.min d b)).1
                 (hmem.1.trans hmem.2)
               refine ⟨Max.max c a, Min.min d b, ?_, le_max_right c a, hle, min_le_right d b⟩
-              simp [SInterval.join, hlo, hhi, EBound.max, EBound.min]
+              simp [SInterval.join, hlo, hhi, EBound.max, EBound.min, FloatLib.Numerics.Kernel.Z.max_eq, FloatLib.Numerics.Kernel.Z.min_eq]
     · rename_i hnot hsign
       simp only [hnot, Bool.false_eq_true, ↓reduceIte, hsign] at hx
       have hmem := mem_finite_iff.1 hx
@@ -226,7 +217,7 @@ theorem mem_newtonStep_Ioo {p : Nat} {a b : Int} {r : ℝ} {f : ℝ → ℝ} {fm
     SInterval.mem p r (newtonStep p a b fm dfI) := by
   have hfm_ne : fm.isEmpty = false := mem_of_not_isEmpty_finite hfm
   have hbox_ne : ({ lo := EBound.finite a, hi := EBound.finite b } : SInterval).isEmpty = false := by
-    simp [SInterval.isEmpty, EBound.blt, hab]
+    simp [SInterval.isEmpty, hab]
   have hne_cond : (({ lo := EBound.finite a, hi := EBound.finite b } : SInterval).isEmpty ||
       fm.isEmpty || dfI.isEmpty) = false := by
     rw [hbox_ne, hfm_ne, hdf_ne]; rfl
@@ -253,12 +244,7 @@ theorem mem_newtonStep_Ioo {p : Nat} {a b : Int} {r : ℝ} {f : ℝ → ℝ} {fm
         cases lo with
         | negInf =>
             cases hi with
-            | negInf =>
-                have h1 : ({ lo := EBound.negInf, hi := EBound.negInf } : SInterval).isEmpty = false := rfl
-                unfold SInterval.div SInterval.recip
-                simp only [hfm_ne, h1, Bool.or_false, Bool.false_eq_true, ↓reduceIte]
-                have hmul := SInterval.mem_mul hfm0 (SInterval.mem_realLine p 0)
-                rwa [mul_zero] at hmul
+            | negInf => simp [SInterval.isEmpty] at hdf_ne
             | finite d =>
                 have hd : SInterval.mem p (BinaryGrid.value p d) ⟨.negInf, .finite d⟩ :=
                   ⟨by simp, by simp⟩
@@ -270,10 +256,10 @@ theorem mem_newtonStep_Ioo {p : Nat} {a b : Int} {r : ℝ} {f : ℝ → ℝ} {fm
                 exact hdiv
         | finite c =>
             cases hi with
-            | negInf => simp [SInterval.isEmpty, EBound.blt] at hdf_ne
+            | negInf => simp [SInterval.isEmpty] at hdf_ne
             | finite d =>
                 have hcd : c ≤ d := by
-                  simpa [SInterval.isEmpty, EBound.blt] using hdf_ne
+                  simpa [SInterval.isEmpty, Int.blt'_eq_true] using hdf_ne
                 have hc : SInterval.mem p (BinaryGrid.value p c) ⟨.finite c, .finite d⟩ :=
                   ⟨by simp, by
                     simpa [EBound.toEReal_finite, EReal.coe_le_coe_iff] using
@@ -286,14 +272,7 @@ theorem mem_newtonStep_Ioo {p : Nat} {a b : Int} {r : ℝ} {f : ℝ → ℝ} {fm
                 have hdiv := SInterval.mem_div hfm0 hc
                 rwa [zero_div] at hdiv
         | posInf =>
-            cases hi with
-            | negInf | finite _ => simp [SInterval.isEmpty, EBound.blt] at hdf_ne
-            | posInf =>
-                have h1 : ({ lo := EBound.posInf, hi := EBound.posInf } : SInterval).isEmpty = false := rfl
-                unfold SInterval.div SInterval.recip
-                simp only [hfm_ne, h1, Bool.or_false, Bool.false_eq_true, ↓reduceIte]
-                have hmul := SInterval.mem_mul hfm0 (SInterval.mem_realLine p 0)
-                rwa [mul_zero] at hmul
+            simp [SInterval.isEmpty] at hdf_ne
       have hsub := SInterval.mem_sub hvm_pt hdiv0
       simpa [sub_zero, ← hrm] using hsub
     · -- When `r ≠ vm`, apply MVT on `[r, vm]` or `[vm, r]`.
@@ -683,7 +662,7 @@ private theorem cutRootLoop_finite_bounds_of_sign {p steps : Nat} {a b : Int}
           ⟨(BinaryGrid.value_le_value_iff p a m).2 (midpoint_between hab).1,
            (BinaryGrid.value_le_value_iff p m b).2 (midpoint_between hab).2⟩)
         have hbox_ne : ({ lo := EBound.finite a, hi := EBound.finite b } : SInterval).isEmpty = false := by
-          simp [SInterval.isEmpty, EBound.blt, hab]
+          simp [SInterval.isEmpty, hab]
         have hfm_ne : (fI (SInterval.point m)).isEmpty = false := mem_of_not_isEmpty_finite hfm
         have hdf_ne : (dfI ⟨.finite a, .finite b⟩).isEmpty = false := mem_of_not_isEmpty_finite hdf_box
         have hne_cond : (({ lo := EBound.finite a, hi := EBound.finite b } : SInterval).isEmpty ||

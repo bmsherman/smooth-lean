@@ -57,9 +57,18 @@ def mul : Poly → Poly → Poly
   | [], _ => []
   | a :: p, q => add (scale a q) (0 :: mul p q)
 
-def pow (p : Poly) : Nat → Poly
-  | 0 => [1]
-  | n + 1 => mul p (pow p n)
+def powGo : Nat → Poly → Nat → Poly → Poly
+  | 0, _, _, acc => acc
+  | fuel + 1, base, n, acc =>
+      if n == 0 then acc
+      else
+        let acc' := if n % 2 == 1 then mul acc base else acc
+        let n' := n / 2
+        if n' == 0 then acc'
+        else powGo fuel (mul base base) n' acc'
+
+def pow (p : Poly) (n : Nat) : Poly :=
+  powGo n p n [1]
 
 def comp : Poly → Poly → Poly
   | [], _ => []
@@ -114,12 +123,42 @@ def eqv (p q : Poly) : Bool := isZero (add p (scale (-1) q))
       simp only [mul, eval_add, eval_scale, eval_cons, ih, Rat.cast_zero]
       ring
 
+private theorem eval_powGo (fuel : Nat) (base : Poly) (n : Nat) (acc : Poly) (x : ℝ)
+    (hn : n ≤ fuel) : eval (powGo fuel base n acc) x = eval acc x * eval base x ^ n := by
+  induction fuel generalizing base n acc with
+  | zero =>
+      have h0 : n = 0 := by omega
+      subst h0
+      simp [powGo]
+  | succ fuel ih =>
+      unfold powGo
+      by_cases h0 : n = 0
+      · subst h0; simp
+      · have hne : (n == 0) = false := beq_false_of_ne h0
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]
+        have hdiv : n = 2 * (n / 2) + n % 2 := (Nat.div_add_mod n 2).symm
+        by_cases hq : n / 2 = 0
+        · have hn1 : n = 1 := by omega
+          subst hn1
+          simp [eval_mul]
+        · have hqne : (n / 2 == 0) = false := beq_false_of_ne hq
+          simp only [hqne, Bool.false_eq_true, ↓reduceIte]
+          rw [ih (mul base base) (n / 2) _ (by omega)]
+          by_cases hodd : n % 2 = 1
+          · simp only [hodd, beq_self_eq_true, ↓reduceIte, eval_mul]
+            have hpow : eval base x ^ n = eval base x * (eval base x * eval base x) ^ (n / 2) := by
+              conv_lhs => rw [hdiv, hodd, pow_add, pow_one, pow_mul, sq]
+              ring
+            rw [hpow]; ring
+          · have hmod0 : n % 2 = 0 := by omega
+            have hmodne : (n % 2 == 1) = false := beq_false_of_ne hodd
+            simp only [hmodne, Bool.false_eq_true, ↓reduceIte, eval_mul]
+            have hpow : eval base x ^ n = (eval base x * eval base x) ^ (n / 2) := by
+              conv_lhs => rw [hdiv, hmod0, add_zero, pow_mul, sq]
+            rw [hpow]
+
 @[simp] theorem eval_pow (p : Poly) (n : Nat) (x : ℝ) : eval (pow p n) x = eval p x ^ n := by
-  induction n with
-  | zero => simp [pow]
-  | succ n ih =>
-      simp only [pow, eval_mul, ih]
-      ring
+  simpa [pow] using eval_powGo n p n [1] x (le_refl n)
 
 @[simp] theorem eval_comp (p q : Poly) (x : ℝ) : eval (comp p q) x = eval p (eval q x) := by
   induction p with
@@ -188,10 +227,12 @@ theorem eval_eq_of_eqv {p q : Poly} (h : eqv p q = true) (x : ℝ) : eval p x = 
   push_cast at this
   linarith
 
-/-- Binomial row `C(n, 0), ..., C(n, n)`. -/
-def pascal : Nat → Poly
-  | 0 => [1]
-  | n + 1 => add (pascal n) (0 :: pascal n)
+def pascalRowAux (n : Nat) : Nat → Nat → Nat → Poly
+  | 0, _, c => [(c : ℚ)]
+  | rem + 1, k, c => (c : ℚ) :: pascalRowAux n rem (k + 1) (c * (n - k) / (k + 1))
+
+/-- Binomial row `C(n, 0), ..., C(n, n)` computed in `O(n)` `Nat` arithmetic. -/
+def pascal (n : Nat) : Poly := pascalRowAux n n 0 1
 
 /-- Scaled Bernstein coefficients `s` with `p = ∑ sₖ xᵏ (1 - x)ⁿ⁻ᵏ`. Untrusted. -/
 def bernsteinAux (n : Nat) : Nat → Poly → Poly
@@ -325,25 +366,49 @@ theorem reify_sound {Γ : List STy} (v : Option (Member .real Γ)) (t : Term Γ 
 /-- Horner form of `p` in the variable `v`. -/
 def hornerTerm {Γ : List STy} (v : Member .real Γ) : Poly → Term Γ .real
   | [] => .ratLit 0
+  | [c] => .ratLit c
   | c :: p => .binaryOp .add (.ratLit c) (.binaryOp .mul (.var v) (hornerTerm v p))
 
 theorem denote_hornerTerm {Γ : List STy} (v : Member .real Γ) (p : Poly) (env : DenoteEnv Γ) :
     (hornerTerm v p).denote env = p.eval (env.lookup v) := by
   induction p with
   | nil => simp [hornerTerm, Term.denote]
-  | cons c p ih => simp [hornerTerm, Term.denote, BinaryOp.denote, ih]
+  | cons c p ih =>
+      cases p with
+      | nil => simp [hornerTerm, Term.denote]
+      | cons c' p' => simp [hornerTerm, Term.denote, BinaryOp.denote, ih]
 
-/-- Emit `∑ sₖ xᵏ (1 - x)ⁿ⁻ᵏ`, dropping zero coefficients. Untrusted. -/
+def powVarTerm {Γ : List STy} (e : Term Γ .real) : Nat → Term Γ .real
+  | 0 => .ratLit 1
+  | 1 => e
+  | m => .powNat m e
+
+def bernsteinMonomial {Γ : List STy} (v : Member .real Γ) (n k : Nat) (s : ℚ) :
+    Term Γ .real :=
+  let x := Term.var v
+  let oneSubX : Term Γ .real := .binaryOp .sub (.ratLit 1) x
+  let basis : Option (Term Γ .real) :=
+    if k == 0 then
+      if n == 0 then none else some (powVarTerm oneSubX n)
+    else if n - k == 0 then
+      some (powVarTerm x k)
+    else
+      some (.binaryOp .mul (powVarTerm x k) (powVarTerm oneSubX (n - k)))
+  match basis with
+  | none => .ratLit s
+  | some b => if s == 1 then b else .binaryOp .mul (.ratLit s) b
+
+/-- Emit `∑ sₖ xᵏ (1 - x)ⁿ⁻ᵏ`, dropping zero coefficients and trivial exponents. Untrusted. -/
 def bernsteinEmit {Γ : List STy} (v : Member .real Γ) (n : Nat) : Nat → Poly → Term Γ .real
   | _, [] => .ratLit 0
   | k, s :: rest =>
-      if s = 0 then bernsteinEmit v n (k + 1) rest
+      if s == 0 then bernsteinEmit v n (k + 1) rest
       else
-        .binaryOp .add
-          (.binaryOp .mul (.ratLit s)
-            (.binaryOp .mul (.powNat k (.var v))
-              (.powNat (n - k) (.binaryOp .sub (.ratLit 1) (.var v)))))
-          (bernsteinEmit v n (k + 1) rest)
+        let term := bernsteinMonomial v n k s
+        let tail := bernsteinEmit v n (k + 1) rest
+        match tail with
+        | .ratLit 0 => term
+        | _ => .binaryOp .add term tail
 
 /-- Candidate Bernstein form of `p`. Untrusted. -/
 def bernsteinTerm {Γ : List STy} (v : Member .real Γ) (p : Poly) : Term Γ .real :=
@@ -729,8 +794,9 @@ theorem termRegular_of_polyRegular {cfg : EvalConfig} {t : Term [] .real}
 
 /-- One-shot check: the optimized term is certifiably regular and passes the bound. -/
 def checkOptimizedBound (cfg : EvalConfig) (t : Term [] .real) (lo hi : ℚ) : Bool :=
-  (IsPureTerm (optimize t) || polyRegular (optimize t)) &&
-    checkClosedBound cfg (optimize t) lo hi
+  let t' := optimize t
+  (IsPureTerm t' || Typed.checkReg t' || polyRegular t') &&
+    checkClosedBound cfg t' lo hi
 
 /-- **Transfer theorem.** A passing `checkOptimizedBound` proves the bound on the original
     term, with no remaining hypotheses. -/
@@ -740,15 +806,17 @@ theorem mem_Icc_of_checkOptimizedBound {cfg : EvalConfig} {t : Term [] .real} {l
   simp only [checkOptimizedBound, Bool.and_eq_true, Bool.or_eq_true] at h
   obtain ⟨hreg, hchk⟩ := h
   refine mem_Icc_of_check_optimize ?_ hchk
-  rcases hreg with hpure | hpoly
+  rcases hreg with (hpure | htyped) | hpoly
   · exact termRegular_of_isPureTerm _ hpure _
+  · exact Typed.termRegular_of_checkReg _ htyped
   · exact termRegular_of_polyRegular hpoly
 
 /-- Accept a bound if either the original or the optimized term proves it. Rewriting can widen
     an enclosure, so this check never loses a proof that the original term could give. -/
 def checkBestBound (cfg : EvalConfig) (t : Term [] .real) (lo hi : ℚ) : Bool :=
   (Typed.checkReg t && checkClosedBound cfg t lo hi) ||
-    (Typed.checkReg (optimize t) && checkClosedBound cfg (optimize t) lo hi)
+    let t' := optimize t
+    Typed.checkReg t' && checkClosedBound cfg t' lo hi
 
 theorem mem_Icc_of_checkBestBound {cfg : EvalConfig} {t : Term [] .real} {lo hi : ℚ}
     (h : checkBestBound cfg t lo hi = true) :

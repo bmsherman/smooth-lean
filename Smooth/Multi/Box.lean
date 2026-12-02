@@ -325,11 +325,13 @@ theorem abs_sub_center_le (e : MExpr n) {c r : Fin n → ℚ} {x : Fin n → ℝ
 
 /-- Best lower bound on a cell. -/
 def lowerB (e : MExpr n) (c r : Fin n → ℚ) : ℚ :=
-  max ((e.range c r).1 - (e.range c r).2) (e.evalQ c - e.smearSum c r)
+  let b := e.range c r
+  max (b.1 - b.2) (e.evalQ c - e.smearSum c r)
 
 /-- Best upper bound on a cell. -/
 def upperB (e : MExpr n) (c r : Fin n → ℚ) : ℚ :=
-  min ((e.range c r).1 + (e.range c r).2) (e.evalQ c + e.smearSum c r)
+  let b := e.range c r
+  min (b.1 + b.2) (e.evalQ c + e.smearSum c r)
 
 theorem lowerB_le (e : MExpr n) {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx : InBox c r x) :
     ((e.lowerB c r : ℚ) : ℝ) ≤ e.denote x := by
@@ -347,12 +349,13 @@ theorem le_upperB (e : MExpr n) {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx : 
 
 /-- The axis contributing the largest first-order uncertainty. -/
 def bestAxis (e : MExpr n) (c r : Fin n → ℚ) : Option (Fin n) :=
-  (List.finRange n).foldl
-    (fun best i =>
+  ((List.finRange n).foldl
+    (fun (best : Option (Fin n × ℚ)) i =>
+      let s := e.smear c r i
       match best with
-      | none => some i
-      | some j => if e.smear c r j < e.smear c r i then some i else some j)
-    none
+      | none => some (i, s)
+      | some (j, t) => if t < s then some (i, s) else some (j, t))
+    none).map Prod.fst
 
 end MExpr
 

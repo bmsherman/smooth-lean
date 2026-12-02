@@ -58,17 +58,17 @@ def ofFn (smooth : Bool) (f : Fin (d + 1) → α) : Jet α d :=
     (ofFn smooth f).smooth = smooth := rfl
 
 /-- Build a jet iteratively from order `0` up to `d`, letting step `k` read already-computed
-    lower-order coefficients in `O(1)` time (avoiding exponential recomputation in ODEs). -/
+    lower-order coefficients in `O(1)` time (avoiding exponential recomputation in ODEs).
+    Uses structural countdown recursion on `rem` for fast kernel reduction. -/
 def build (smooth : Bool) (step : (k : Nat) → (hk : k ≤ d) →
     (prev : Array α) → prev.size = k → α) : Jet α d :=
-  let rec go (k : Nat) (hk : k ≤ d + 1) (acc : Array α) (hsz : acc.size = k) :
-      { a : Array α // a.size = d + 1 } :=
-    if hlt : k < d + 1 then
-      let val := step k (Nat.lt_succ_iff.mp hlt) acc hsz
-      go (k + 1) hlt (acc.push val) (by simp [hsz])
-    else
-      ⟨acc, by omega⟩
-  let res := go 0 (Nat.zero_le _) (Array.mkEmpty (d + 1)) (by simp)
+  let rec go : (rem k : Nat) → (hsum : k + rem = d + 1) →
+      (acc : Array α) → acc.size = k → { a : Array α // a.size = d + 1 }
+    | 0, k, hsum, acc, hsz => ⟨acc, by omega⟩
+    | rem + 1, k, hsum, acc, hsz =>
+        let val := step k (by omega) acc hsz
+        go rem (k + 1) (by omega) (acc.push val) (by simp [hsz])
+  let res := go (d + 1) 0 (by omega) (Array.mkEmpty (d + 1)) (by simp)
   ⟨res.1, res.2, smooth⟩
 
 @[simp] theorem smooth_build (smooth : Bool)
@@ -76,64 +76,52 @@ def build (smooth : Bool) (step : (k : Nat) → (hk : k ≤ d) →
     (build smooth step).smooth = smooth := rfl
 
 private theorem build_go_get (step : (k : Nat) → (hk : k ≤ d) →
-    (prev : Array α) → prev.size = k → α)
-    (k : Nat) (hk : k ≤ d + 1) (acc : Array α) (hsz : acc.size = k)
-    (i : Nat) (hi : i < k) :
-    (build.go step k hk acc hsz).1[i]'(by rw [(build.go step k hk acc hsz).2]; omega) =
-      acc[i]'(by omega) := by
-  unfold build.go
-  split
-  · rename_i hlt
-    have ih := build_go_get step (k + 1) hlt (acc.push (step k (Nat.lt_succ_iff.mp hlt) acc hsz))
-      (by simp [hsz]) i (by omega)
-    rw [ih, Array.getElem_push_lt (by omega)]
-  · rfl
-termination_by d + 1 - k
+    (prev : Array α) → prev.size = k → α) :
+    ∀ (rem k : Nat) (hsum : k + rem = d + 1) (acc : Array α) (hsz : acc.size = k)
+      (i : Nat) (hi : i < k),
+      (build.go step rem k hsum acc hsz).1[i]'(by rw [(build.go step rem k hsum acc hsz).2]; omega) =
+        acc[i]'(by omega)
+  | 0, _, _, _, _, _, _ => rfl
+  | rem + 1, k, hsum, acc, hsz, i, hi => by
+      have ih := build_go_get step rem (k + 1) (by omega)
+        (acc.push (step k (by omega) acc hsz)) (by simp [hsz]) i (by omega)
+      exact ih.trans (Array.getElem_push_lt (by omega))
 
 private theorem build_go_step (step : (k : Nat) → (hk : k ≤ d) →
     (prev : Array α) → prev.size = k → α)
-    (k : Nat) (hk : k ≤ d) (acc : Array α) (hsz : acc.size = k) :
+    (rem k : Nat) (hsum : k + (rem + 1) = d + 1) (acc : Array α) (hsz : acc.size = k) :
     ∃ (prev : Array α) (hp : prev.size = k),
       (∀ (j : Nat) (hj : j < k),
-        prev[j]'(by omega) = (build.go step k (by omega) acc hsz).1[j]'(by rw [(build.go step k (by omega) acc hsz).2]; omega)) ∧
-      (build.go step k (by omega) acc hsz).1[k]'(by rw [(build.go step k (by omega) acc hsz).2]; omega) =
-        step k hk prev hp := by
+        prev[j]'(by omega) =
+          (build.go step (rem + 1) k hsum acc hsz).1[j]'(by rw [(build.go step (rem + 1) k hsum acc hsz).2]; omega)) ∧
+      (build.go step (rem + 1) k hsum acc hsz).1[k]'(by rw [(build.go step (rem + 1) k hsum acc hsz).2]; omega) =
+        step k (by omega) prev hp := by
   refine ⟨acc, hsz, ?_, ?_⟩
   · intro j hj
-    exact (build_go_get step k (by omega) acc hsz j hj).symm
-  · unfold build.go
-    have hlt : k < d + 1 := Nat.lt_succ_of_le hk
-    simp only [hlt, ↓reduceDIte]
-    have hget := build_go_get step (k + 1) hlt (acc.push (step k hk acc hsz)) (by simp [hsz]) k (Nat.lt_succ_self k)
-    rw [hget]
+    exact (build_go_get step (rem + 1) k hsum acc hsz j hj).symm
+  · have hget := build_go_get step rem (k + 1) (by omega)
+      (acc.push (step k (by omega) acc hsz)) (by simp [hsz]) k (Nat.lt_succ_self k)
+    refine hget.trans ?_
     subst hsz
     exact Array.getElem_push_eq
 
 private theorem get_build_aux
     (step : (k : Nat) → (hk : k ≤ d) → (prev : Array α) → prev.size = k → α)
-    (k : Fin (d + 1)) (m : Nat) (hm : m ≤ k.1) (acc : Array α) (hsz : acc.size = m) :
-    ∃ (prev : Array α) (hp : prev.size = k.1),
-      (∀ (j : Nat) (hj : j < k.1),
-        prev[j]'(by omega) =
-          (build.go step m (by omega) acc hsz).1[j]'(by rw [(build.go step m (by omega) acc hsz).2]; omega)) ∧
-      (build.go step m (by omega) acc hsz).1[k.1]'(by rw [(build.go step m (by omega) acc hsz).2]; omega) =
-        step k.1 (Nat.lt_succ_iff.mp k.2) prev hp := by
-  by_cases heq : m = k.1
-  · subst heq
-    exact build_go_step step k.1 (Nat.lt_succ_iff.mp k.2) acc hsz
-  · have hlt : m < d + 1 := by omega
-    have hle : m + 1 ≤ k.1 := by omega
-    obtain ⟨prev, hp, hprev, hval⟩ :=
-      get_build_aux step k (m + 1) hle (acc.push (step m (Nat.lt_succ_iff.mp hlt) acc hsz)) (by simp [hsz])
-    have hgo : build.go step m (by omega) acc hsz =
-        build.go step (m + 1) hlt (acc.push (step m (Nat.lt_succ_iff.mp hlt) acc hsz)) (by simp [hsz]) := by
-      conv_lhs => unfold build.go
-      simp only [hlt, ↓reduceDIte]
-    refine ⟨prev, hp, ?_, ?_⟩
-    · intro j hj
-      simpa only [hgo] using hprev j hj
-    · simpa only [hgo] using hval
-termination_by k.1 - m
+    (k : Fin (d + 1)) :
+    ∀ (rem m : Nat) (hsum : m + rem = d + 1) (_hm : m ≤ k.1) (acc : Array α) (hsz : acc.size = m),
+      ∃ (prev : Array α) (hp : prev.size = k.1),
+        (∀ (j : Nat) (hj : j < k.1),
+          prev[j]'(by omega) =
+            (build.go step rem m hsum acc hsz).1[j]'(by rw [(build.go step rem m hsum acc hsz).2]; omega)) ∧
+        (build.go step rem m hsum acc hsz).1[k.1]'(by rw [(build.go step rem m hsum acc hsz).2]; omega) =
+          step k.1 (Nat.lt_succ_iff.mp k.2) prev hp
+  | 0, m, hsum, hm, _, _ => by omega
+  | rem + 1, m, hsum, hm, acc, hsz => by
+      by_cases heq : m = k.1
+      · subst heq
+        exact build_go_step step rem k.1 hsum acc hsz
+      · exact get_build_aux step k rem (m + 1) (by omega) (by omega)
+          (acc.push (step m (by omega) acc hsz)) (by simp [hsz])
 
 /-- Induction principle for `Jet.build`: at every index `k`, `(build smooth step).get k`
     equals `step k _ prev _` where `prev` agrees with all earlier entries of the built jet. -/
@@ -144,7 +132,7 @@ theorem get_build (smooth : Bool)
       (∀ (j : Fin (d + 1)) (hj : j.1 < k.1), prev[j.1]'(by omega) = (build smooth step).get j) ∧
       (build smooth step).get k = step k.1 (Nat.lt_succ_iff.mp k.2) prev hp := by
   obtain ⟨prev, hp, hprev, hval⟩ :=
-    get_build_aux step k 0 (Nat.zero_le _) (Array.mkEmpty (d + 1)) (by simp)
+    get_build_aux step k (d + 1) 0 (by omega) (Nat.zero_le _) (Array.mkEmpty (d + 1)) (by simp)
   exact ⟨prev, hp, fun j hj => hprev j.1 hj, hval⟩
 
 end Jet
@@ -367,8 +355,9 @@ theorem mem_valInterval {p : Nat} {s : Shape} {c : Carrier s} {x₀ : DomPoint s
 def ofSInterval : (s : Shape) → SInterval → Carrier s
   | [], I => I
   | _d :: ds, I =>
-      Jet.ofFn true fun k =>
-        if k.1 = 0 then ofSInterval ds I else ofSInterval ds SInterval.zero
+      let v0 := ofSInterval ds I
+      let z := ofSInterval ds SInterval.zero
+      Jet.ofFn true fun k => if k.1 = 0 then v0 else z
 
 /-- Exact zero carrier of shape `s`. -/
 def zero (s : Shape) : Carrier s := ofSInterval s SInterval.zero
@@ -382,25 +371,33 @@ def ofRat (p : Nat) (s : Shape) (q : ℚ) : Carrier s := ofSInterval s (SInterva
 /-- Unbounded real-line carrier (non-smooth). -/
 def realLine : (s : Shape) → Carrier s
   | [] => SInterval.realLine
-  | _d :: ds => Jet.ofFn false fun _ => realLine ds
+  | d :: ds =>
+      let r := realLine ds
+      ⟨Array.replicate (d + 1) r, Array.size_replicate, false⟩
 
 /-- Lift a `Carrier ds` to a constant jet in `Carrier (d :: ds)`. -/
 def lift {ds : Shape} (d : Nat) (x : Carrier ds) : Carrier (d :: ds) :=
-  Jet.ofFn true fun k => if k.1 = 0 then x else zero ds
+  let z := zero ds
+  Jet.ofFn true fun k => if k.1 = 0 then x else z
 
 /-- Variable jet `x(y) + t` at `t = 0` (for differentiating `f` at `x(y)`). -/
 def varAt {ds : Shape} (p : Nat) (d : Nat) (x : Carrier ds) : Carrier (d :: ds) :=
+  let o := one p ds
+  let z := zero ds
   Jet.ofFn true fun k =>
     if k.1 = 0 then x
-    else if k.1 = 1 then one p ds
-    else zero ds
+    else if k.1 = 1 then o
+    else z
 
 /-- Variable jet `t` on an interval `I` (for evaluating `f` over a box `I`, e.g., Taylor quadrature). -/
 def varBox {ds : Shape} (p : Nat) (d : Nat) (I : SInterval) : Carrier (d :: ds) :=
+  let v0 := ofSInterval ds I
+  let o := one p ds
+  let z := zero ds
   Jet.ofFn true fun k =>
-    if k.1 = 0 then ofSInterval ds I
-    else if k.1 = 1 then one p ds
-    else zero ds
+    if k.1 = 0 then v0
+    else if k.1 = 1 then o
+    else z
 
 /-- Negation on `Carrier s`. -/
 def neg : (s : Shape) → Carrier s → Carrier s
@@ -429,15 +426,47 @@ def scaleRat (p : Nat) (s : Shape) (q : ℚ) (a : Carrier s) : Carrier s :=
 /-- Sum of `n` carriers given by `f : (i : Nat) → i < n → Carrier s`. -/
 def sumRange (s : Shape) : (n : Nat) → ((i : Nat) → i < n → Carrier s) → Carrier s
   | 0, _ => zero s
-  | n + 1, f => add s (sumRange s n (fun i hi => f i (Nat.lt_succ_of_lt hi))) (f n (Nat.lt_succ_self n))
+  | 1, f => f 0 Nat.zero_lt_one
+  | n + 2, f =>
+      add s (sumRange s (n + 1) (fun i hi => f i (Nat.lt_succ_of_lt hi))) (f (n + 1) (Nat.lt_succ_self (n + 1)))
 
-/-- Multiplication on `Carrier s` via Cauchy product of Taylor jets. -/
+/-- Multiplication on `Carrier s` via Cauchy product of Taylor jets.
+    Short-circuits when either input is non-smooth. -/
 def mul (p : Nat) : (s : Shape) → Carrier s → Carrier s → Carrier s
   | [], I, J => SInterval.mul p I J
   | d :: ds, a, b =>
-      Jet.ofFn (a.smooth && b.smooth) fun k =>
-        sumRange ds (k.1 + 1) fun i hi =>
-          mul p ds (a.get ⟨i, by omega⟩) (b.get ⟨k.1 - i, by omega⟩)
+      if a.smooth && b.smooth then
+        Jet.ofFn true fun k =>
+          sumRange ds (k.1 + 1) fun i hi =>
+            mul p ds (a.get ⟨i, by omega⟩) (b.get ⟨k.1 - i, by omega⟩)
+      else
+        let v0 := mul p ds (a.get ⟨0, Nat.zero_lt_succ d⟩) (b.get ⟨0, Nat.zero_lt_succ d⟩)
+        let rl := realLine ds
+        Jet.ofFn false fun k => if k.1 = 0 then v0 else rl
+
+/-- Exact squaring `a ^ 2` on `Carrier s`: uses `SInterval.pow _ 2` (`BinaryGrid.square`) at
+    the scalar base (so `a ^ 2 ≥ 0` even when `0 ∈ a`) and symmetry for higher Taylor orders. -/
+def square (p : Nat) : (s : Shape) → Carrier s → Carrier s
+  | [], I => SInterval.pow p I 2
+  | d :: ds, a =>
+      let v0 := square p ds (a.get ⟨0, Nat.zero_lt_succ d⟩)
+      if a.smooth then
+        Jet.ofFn true fun k =>
+          if k.1 = 0 then v0
+          else if k.1 % 2 = 0 then
+            let half := k.1 / 2
+            let cross := scaleInterval p ds (SInterval.ofInt p 2)
+              (sumRange ds half fun i hi =>
+                mul p ds (a.get ⟨i, by omega⟩) (a.get ⟨k.1 - i, by omega⟩))
+            add ds cross (square p ds (a.get ⟨half, by omega⟩))
+          else
+            let pairs := (k.1 + 1) / 2
+            scaleInterval p ds (SInterval.ofInt p 2)
+              (sumRange ds pairs fun i hi =>
+                mul p ds (a.get ⟨i, by omega⟩) (a.get ⟨k.1 - i, by omega⟩))
+      else
+        let rl := realLine ds
+        Jet.ofFn false fun k => if k.1 = 0 then v0 else rl
 
 /-- Reciprocal `1 / a` on `Carrier s` via the exact jet recurrence
     `r[0] = 1 / a[0]`, `r[k] = -r[0] * ∑_{j=0}^{k-1} a[j+1] * r[k-(j+1)]`. -/
@@ -467,41 +496,62 @@ def div (p : Nat) : (s : Shape) → Carrier s → Carrier s → Carrier s
   | [], I, J => SInterval.div p I J
   | d :: ds, a, b => mul p (d :: ds) a (recip p (d :: ds) b)
 
-/-- Natural power `a ^ n` on `Carrier s`. -/
+def powGo (p : Nat) (s : Shape) : Nat → Carrier s → Nat → Carrier s → Carrier s
+  | 0, _, _, acc => acc
+  | fuel + 1, base, n, acc =>
+      if n == 0 then acc
+      else
+        let acc' := if n % 2 == 1 then mul p s acc base else acc
+        let n' := n / 2
+        if n' == 0 then acc'
+        else powGo p s fuel (square p s base) n' acc'
+
+/-- Natural power `a ^ n` on `Carrier s` via binary exponentiation using `square`. -/
 def pow (p : Nat) : (s : Shape) → Carrier s → Nat → Carrier s
   | [], I, n => SInterval.pow p I n
   | d :: ds, _a, 0 => one p (d :: ds)
   | _d :: _ds, a, 1 => a
-  | d :: ds, a, n + 2 => mul p (d :: ds) a (pow p (d :: ds) a (n + 1))
+  | d :: ds, a, 2 => square p (d :: ds) a
+  | d :: ds, a, n + 3 => powGo p (d :: ds) (n + 3) a (n + 3) (one p (d :: ds))
 
 /-- Maximum of two carriers:
-    - Both smooth and strictly separated (`va > vb` or `vb > va`): returns the winning jet with full smoothness!
+    - Both smooth and strictly separated (`vb.hi < va.lo` or `va.hi < vb.lo`): returns the winning jet with full smoothness!
     - Otherwise (kink straddled or non-smooth input): sound value enclosure with `smooth = false`
       and `realLine` for higher derivatives. -/
 def max : (s : Shape) → Carrier s → Carrier s → Carrier s
   | [], I, J => SInterval.max I J
   | d :: ds, a, b =>
-      let va := valInterval (d :: ds) a
-      let vb := valInterval (d :: ds) b
-      if a.smooth && b.smooth && (SInterval.sub va vb).isPos then a
-      else if a.smooth && b.smooth && (SInterval.sub vb va).isPos then b
+      if a.smooth && b.smooth then
+        let va := valInterval (d :: ds) a
+        let vb := valInterval (d :: ds) b
+        if vb.hi.blt va.lo then a
+        else if va.hi.blt vb.lo then b
+        else
+          let v0 := max ds (a.get ⟨0, Nat.zero_lt_succ d⟩) (b.get ⟨0, Nat.zero_lt_succ d⟩)
+          let rl := realLine ds
+          Jet.ofFn false fun k => if k.1 = 0 then v0 else rl
       else
-        Jet.ofFn false fun k =>
-          if k.1 = 0 then max ds (a.get ⟨0, Nat.zero_lt_succ d⟩) (b.get ⟨0, Nat.zero_lt_succ d⟩)
-          else realLine ds
+        let v0 := max ds (a.get ⟨0, Nat.zero_lt_succ d⟩) (b.get ⟨0, Nat.zero_lt_succ d⟩)
+        let rl := realLine ds
+        Jet.ofFn false fun k => if k.1 = 0 then v0 else rl
 
 /-- Minimum of two carriers. -/
 def min : (s : Shape) → Carrier s → Carrier s → Carrier s
   | [], I, J => SInterval.min I J
   | d :: ds, a, b =>
-      let va := valInterval (d :: ds) a
-      let vb := valInterval (d :: ds) b
-      if a.smooth && b.smooth && (SInterval.sub vb va).isPos then a
-      else if a.smooth && b.smooth && (SInterval.sub va vb).isPos then b
+      if a.smooth && b.smooth then
+        let va := valInterval (d :: ds) a
+        let vb := valInterval (d :: ds) b
+        if va.hi.blt vb.lo then a
+        else if vb.hi.blt va.lo then b
+        else
+          let v0 := min ds (a.get ⟨0, Nat.zero_lt_succ d⟩) (b.get ⟨0, Nat.zero_lt_succ d⟩)
+          let rl := realLine ds
+          Jet.ofFn false fun k => if k.1 = 0 then v0 else rl
       else
-        Jet.ofFn false fun k =>
-          if k.1 = 0 then min ds (a.get ⟨0, Nat.zero_lt_succ d⟩) (b.get ⟨0, Nat.zero_lt_succ d⟩)
-          else realLine ds
+        let v0 := min ds (a.get ⟨0, Nat.zero_lt_succ d⟩) (b.get ⟨0, Nat.zero_lt_succ d⟩)
+        let rl := realLine ds
+        Jet.ofFn false fun k => if k.1 = 0 then v0 else rl
 
 /-- Absolute value on `Carrier s`. -/
 def abs : (s : Shape) → Carrier s → Carrier s
@@ -556,7 +606,7 @@ theorem soundAt_realLine (p : Nat) (s : Shape) (x₀ : DomPoint s) (f : DomPoint
   | nil => exact SInterval.mem_realLine p (f ())
   | cons d ds ih =>
       rcases x₀ with ⟨t₀, y₀⟩
-      refine ⟨by simpa [realLine] using ih y₀ (fun y => f (t₀, y)),
+      refine ⟨by simpa [realLine, Jet.get] using ih y₀ (fun y => f (t₀, y)),
               fun h => by simp [realLine] at h⟩
 
 theorem soundAt_lift {p : Nat} {ds : Shape} (d : Nat) {x : Carrier ds}
@@ -695,10 +745,14 @@ theorem soundAt_sumRange {p : Nat} {s : Shape} {n : Nat} {x₀ : DomPoint s}
   induction n with
   | zero => simpa [sumRange] using soundAt_zero p s x₀
   | succ n ih =>
-      simp only [sumRange, Finset.sum_range_succ]
-      exact soundAt_add
-        (ih (fun i hi => terms i (Nat.lt_succ_of_lt hi)) (fun i hi => h i (Nat.lt_succ_of_lt hi)))
-        (h n (Nat.lt_succ_self n))
+      cases n with
+      | zero => simpa [sumRange] using h 0 Nat.zero_lt_one
+      | succ m =>
+          simp only [sumRange]
+          have hadd := soundAt_add
+            (ih (fun i hi => terms i (Nat.lt_succ_of_lt hi)) (fun i hi => h i (Nat.lt_succ_of_lt hi)))
+            (h (m + 1) (Nat.lt_succ_self (m + 1)))
+          exact soundAt_congr (Filter.Eventually.of_forall fun x => (Finset.sum_range_succ _ (m + 1)).symm) hadd
 
 theorem soundAt_mul {p : Nat} {s : Shape} {a b : Carrier s} {x₀ : DomPoint s}
     {f g : DomPoint s → ℝ} (ha : SoundAt p s a x₀ f) (hb : SoundAt p s b x₀ g) :
@@ -707,18 +761,18 @@ theorem soundAt_mul {p : Nat} {s : Shape} {a b : Carrier s} {x₀ : DomPoint s}
   | nil => exact SInterval.mem_mul ha hb
   | cons d ds ih =>
       rcases x₀ with ⟨t₀, y₀⟩
-      refine ⟨?_, fun hsm => ?_⟩
-      · simp only [mul, Jet.get_ofFn, sumRange, Nat.sub_zero]
-        have h0 := soundAt_add (soundAt_zero p ds y₀) (ih ha.1 hb.1)
-        simpa using h0
-      · have ⟨hsa, hsb⟩ : a.smooth = true ∧ b.smooth = true := by
-          simpa [mul, Bool.and_eq_true] using hsm
+      unfold mul
+      dsimp only
+      by_cases hsm : (a.smooth && b.smooth) = true
+      · simp only [hsm, ↓reduceIte]
+        have ⟨hsa, hsb⟩ : a.smooth = true ∧ b.smooth = true := by simpa [Bool.and_eq_true] using hsm
         obtain ⟨hconta, hcda, hca⟩ := ha.2 hsa
         obtain ⟨hcontb, hcdb, hcb⟩ := hb.2 hsb
+        refine ⟨by simpa [Jet.get_ofFn, sumRange] using ih ha.1 hb.1, fun _ => ?_⟩
         refine ⟨hconta.mul hcontb, ?_, fun k => ?_⟩
         · filter_upwards [hcda, hcdb] with y hya hyb
           exact hya.mul hyb
-        · simp only [mul, Jet.get_ofFn]
+        · simp only [Jet.get_ofFn]
           have hsum := soundAt_sumRange (p := p) (s := ds) (n := k.1 + 1) (x₀ := y₀)
             (fun i hi => mul p ds (a.get ⟨i, by omega⟩) (b.get ⟨k.1 - i, by omega⟩))
             (fun i y => taylorCoeff i (fun τ => f (τ, y)) t₀ * taylorCoeff (k.1 - i) (fun τ => g (τ, y)) t₀)
@@ -728,6 +782,168 @@ theorem soundAt_mul {p : Nat} {s : Shape} {a b : Carrier s} {x₀ : DomPoint s}
           have hle : (k.1 : WithTop ℕ∞) ≤ (d : WithTop ℕ∞) := by
             exact_mod_cast Nat.lt_succ_iff.mp k.2
           exact (taylorCoeff_mul (hya.of_le hle) (hyb.of_le hle)).symm
+      · simp only [hsm, Bool.false_eq_true, ↓reduceIte]
+        refine ⟨by simpa [Jet.get_ofFn] using ih ha.1 hb.1, fun h => by simp at h⟩
+
+private theorem sum_cauchy_sq_even (c : Nat → ℝ) (m : Nat) :
+    ∑ i ∈ Finset.range (2 * m + 1), c i * c (2 * m - i) =
+      2 * (∑ i ∈ Finset.range m, c i * c (2 * m - i)) + (c m) ^ 2 := by
+  have hsplit : ∑ i ∈ Finset.range (2 * m + 1), c i * c (2 * m - i) =
+      (∑ i ∈ Finset.range m, c i * c (2 * m - i)) +
+      (∑ i ∈ Finset.range (m + 1), c (m + i) * c (2 * m - (m + i))) := by
+    have h1 : 2 * m + 1 = m + (m + 1) := by omega
+    rw [h1, Finset.sum_range_add]
+  rw [hsplit]
+  have hmid : ∑ i ∈ Finset.range (m + 1), c (m + i) * c (2 * m - (m + i)) =
+      (c m) ^ 2 + ∑ i ∈ Finset.range m, c (m + (i + 1)) * c (2 * m - (m + (i + 1))) := by
+    rw [Finset.sum_range_succ', add_zero]
+    have hm0 : 2 * m - m = m := by omega
+    rw [hm0, ← sq, add_comm]
+  rw [hmid]
+  have hsym : ∑ i ∈ Finset.range m, c (m + (i + 1)) * c (2 * m - (m + (i + 1))) =
+      ∑ i ∈ Finset.range m, c i * c (2 * m - i) := by
+    rw [← Finset.sum_range_reflect (fun i => c i * c (2 * m - i)) m]
+    refine Finset.sum_congr rfl fun i hi => ?_
+    rw [Finset.mem_range] at hi
+    have h1 : 2 * m - (m + (i + 1)) = m - 1 - i := by omega
+    have h2 : 2 * m - (m - 1 - i) = m + (i + 1) := by omega
+    rw [h1, h2, mul_comm]
+  rw [hsym]
+  ring
+
+private theorem sum_cauchy_sq_odd (c : Nat → ℝ) (m : Nat) :
+    ∑ i ∈ Finset.range (2 * m + 2), c i * c (2 * m + 1 - i) =
+      2 * (∑ i ∈ Finset.range (m + 1), c i * c (2 * m + 1 - i)) := by
+  have hsplit : ∑ i ∈ Finset.range (2 * m + 2), c i * c (2 * m + 1 - i) =
+      (∑ i ∈ Finset.range (m + 1), c i * c (2 * m + 1 - i)) +
+      (∑ i ∈ Finset.range (m + 1), c (m + 1 + i) * c (2 * m + 1 - (m + 1 + i))) := by
+    have h1 : 2 * m + 2 = (m + 1) + (m + 1) := by omega
+    rw [h1, Finset.sum_range_add]
+  rw [hsplit]
+  have hsym : ∑ i ∈ Finset.range (m + 1), c (m + 1 + i) * c (2 * m + 1 - (m + 1 + i)) =
+      ∑ i ∈ Finset.range (m + 1), c i * c (2 * m + 1 - i) := by
+    rw [← Finset.sum_range_reflect (fun i => c i * c (2 * m + 1 - i)) (m + 1)]
+    refine Finset.sum_congr rfl fun i hi => ?_
+    rw [Finset.mem_range] at hi
+    have h1 : 2 * m + 1 - (m + 1 + i) = m - i := by omega
+    have h2 : 2 * m + 1 - (m - i) = m + 1 + i := by omega
+    have h3 : m + 1 - 1 - i = m - i := by omega
+    rw [h1, h3, h2, mul_comm]
+  rw [hsym]
+  ring
+
+theorem soundAt_square {p : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint s}
+    {f : DomPoint s → ℝ} (ha : SoundAt p s a x₀ f) :
+    SoundAt p s (square p s a) x₀ (fun x => (f x) ^ 2) := by
+  induction s with
+  | nil =>
+      cases x₀
+      simpa [SoundAt, square] using SInterval.mem_pow ha 2
+  | cons d ds ih =>
+      rcases x₀ with ⟨t₀, y₀⟩
+      unfold square
+      dsimp only
+      by_cases hsa : a.smooth = true
+      · simp only [hsa, ↓reduceIte]
+        obtain ⟨hconta, hcda, hca⟩ := ha.2 hsa
+        refine ⟨by simpa [Jet.get_ofFn] using ih ha.1, fun _ => ?_⟩
+        refine ⟨hconta.pow 2, ?_, fun k => ?_⟩
+        · filter_upwards [hcda] with y hya
+          exact hya.pow 2
+        · simp only [Jet.get_ofFn]
+          by_cases hk0 : k.1 = 0
+          · simp only [hk0, ↓reduceIte, taylorCoeff_zero]
+            exact ih ha.1
+          · simp only [hk0, ↓reduceIte]
+            by_cases heven : k.1 % 2 = 0
+            · simp only [heven, ↓reduceIte]
+              have hsum := soundAt_sumRange (p := p) (s := ds) (n := k.1 / 2) (x₀ := y₀)
+                (fun i hi => mul p ds (a.get ⟨i, by omega⟩) (a.get ⟨k.1 - i, by omega⟩))
+                (fun i y => taylorCoeff i (fun τ => f (τ, y)) t₀ *
+                  taylorCoeff (k.1 - i) (fun τ => f (τ, y)) t₀)
+                (fun i hi => soundAt_mul (hca ⟨i, by omega⟩) (hca ⟨k.1 - i, by omega⟩))
+              have h2 : SInterval.mem p (2 : ℝ) (SInterval.ofInt p 2) := by
+                simpa using SInterval.mem_ofInt p 2
+              have hcross := soundAt_scaleInterval h2 hsum
+              have hdiag := ih (hca ⟨k.1 / 2, by omega⟩)
+              have htot := soundAt_add hcross hdiag
+              refine soundAt_congr ?_ htot
+              filter_upwards [hcda] with y hya
+              have hle : (k.1 : WithTop ℕ∞) ≤ (d : WithTop ℕ∞) := by
+                exact_mod_cast Nat.lt_succ_iff.mp k.2
+              have hsq : (fun τ => (f (τ, y)) ^ 2) = (fun τ => f (τ, y) * f (τ, y)) := by
+                funext τ; ring
+              rw [hsq, taylorCoeff_mul (hya.of_le hle) (hya.of_le hle)]
+              set m := k.1 / 2
+              have hk2 : k.1 = 2 * m := by omega
+              have heq := (sum_cauchy_sq_even (fun i => taylorCoeff i (fun τ => f (τ, y)) t₀) m).symm
+              simpa [hk2] using heq
+            · simp only [heven, ↓reduceIte]
+              have hsum := soundAt_sumRange (p := p) (s := ds) (n := (k.1 + 1) / 2) (x₀ := y₀)
+                (fun i hi => mul p ds (a.get ⟨i, by omega⟩) (a.get ⟨k.1 - i, by omega⟩))
+                (fun i y => taylorCoeff i (fun τ => f (τ, y)) t₀ *
+                  taylorCoeff (k.1 - i) (fun τ => f (τ, y)) t₀)
+                (fun i hi => soundAt_mul (hca ⟨i, by omega⟩) (hca ⟨k.1 - i, by omega⟩))
+              have h2 : SInterval.mem p (2 : ℝ) (SInterval.ofInt p 2) := by
+                simpa using SInterval.mem_ofInt p 2
+              have hcross := soundAt_scaleInterval h2 hsum
+              refine soundAt_congr ?_ hcross
+              filter_upwards [hcda] with y hya
+              have hle : (k.1 : WithTop ℕ∞) ≤ (d : WithTop ℕ∞) := by
+                exact_mod_cast Nat.lt_succ_iff.mp k.2
+              have hsq : (fun τ => (f (τ, y)) ^ 2) = (fun τ => f (τ, y) * f (τ, y)) := by
+                funext τ; ring
+              rw [hsq, taylorCoeff_mul (hya.of_le hle) (hya.of_le hle)]
+              set m := k.1 / 2
+              have hk2 : k.1 = 2 * m + 1 := by omega
+              have hp2 : (k.1 + 1) / 2 = m + 1 := by omega
+              have heq := (sum_cauchy_sq_odd (fun i => taylorCoeff i (fun τ => f (τ, y)) t₀) m).symm
+              rw [hp2, hk2]
+              simpa [Nat.add_assoc] using heq
+      · simp only [hsa, Bool.false_eq_true, ↓reduceIte]
+        refine ⟨by simpa [Jet.get_ofFn] using ih ha.1, fun h => by simp at h⟩
+
+private theorem soundAt_powGo {p : Nat} {s : Shape} :
+    ∀ (fuel : Nat) {base acc : Carrier s} {n : Nat} {x₀ : DomPoint s}
+      {fb fa : DomPoint s → ℝ},
+      n ≤ fuel → SoundAt p s base x₀ fb → SoundAt p s acc x₀ fa →
+      SoundAt p s (powGo p s fuel base n acc) x₀ (fun x => fa x * (fb x) ^ n)
+  | 0, _, _, n, _, _, _, hn, _, hacc => by
+      have h0 : n = 0 := by omega
+      subst h0
+      simpa [powGo] using hacc
+  | fuel + 1, base, acc, n, x₀, fb, fa, hn, hbase, hacc => by
+      unfold powGo
+      by_cases h0 : n = 0
+      · subst h0; simpa using hacc
+      · have hne : (n == 0) = false := beq_false_of_ne h0
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]
+        have hdiv : n = 2 * (n / 2) + n % 2 := (Nat.div_add_mod n 2).symm
+        by_cases hq : n / 2 = 0
+        · have hn1 : n = 1 := by omega
+          subst hn1
+          simpa using soundAt_mul hacc hbase
+        · have hqne : (n / 2 == 0) = false := beq_false_of_ne hq
+          simp only [hqne, Bool.false_eq_true, ↓reduceIte]
+          by_cases hodd : n % 2 = 1
+          · simp only [hodd, beq_self_eq_true, ↓reduceIte]
+            have hrec := soundAt_powGo fuel (n := n / 2) (by omega)
+              (soundAt_square hbase) (soundAt_mul hacc hbase)
+            refine soundAt_congr (Filter.Eventually.of_forall fun x => ?_) hrec
+            dsimp only
+            have hpow : fb x ^ n = fb x * ((fb x) ^ 2) ^ (n / 2) := by
+              conv_lhs => rw [hdiv, hodd, pow_add, pow_one, pow_mul, mul_comm]
+            rw [hpow]; ring
+          · have hmod0 : n % 2 = 0 := by omega
+            have hmodne : (n % 2 == 1) = false := beq_false_of_ne hodd
+            simp only [hmodne, Bool.false_eq_true, ↓reduceIte]
+            have hrec := soundAt_powGo fuel (n := n / 2) (by omega)
+              (soundAt_square hbase) hacc
+            refine soundAt_congr (Filter.Eventually.of_forall fun x => ?_) hrec
+            dsimp only
+            have hpow : fb x ^ n = ((fb x) ^ 2) ^ (n / 2) := by
+              conv_lhs => rw [hdiv, hmod0, add_zero, pow_mul]
+            rw [hpow]
 
 theorem soundAt_pow {p : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint s}
     {f : DomPoint s → ℝ} (ha : SoundAt p s a x₀ f) (n : Nat) :
@@ -737,17 +953,13 @@ theorem soundAt_pow {p : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint s}
       cases x₀
       simpa [SoundAt, pow] using SInterval.mem_pow ha n
   | cons d ds =>
-      induction n with
-      | zero => simpa [pow] using soundAt_one p (d :: ds) x₀
-      | succ n ih =>
-          cases n with
-          | zero => simpa [pow] using ha
-          | succ n =>
-              simp only [pow]
-              have hmul := soundAt_mul ha ih
-              have heq : (fun x => f x * f x ^ (n + 1)) = (fun x => f x ^ (n + 2)) := by
-                funext x; ring
-              rwa [heq] at hmul
+      match n with
+      | 0 => simpa [pow] using soundAt_one p (d :: ds) x₀
+      | 1 => simpa [pow] using ha
+      | 2 => simpa [pow] using soundAt_square ha
+      | n + 3 =>
+          have h := soundAt_powGo (n + 3) (n := n + 3) (le_refl _) ha (soundAt_one p (d :: ds) x₀)
+          simpa [pow] using h
 
 theorem soundAt_recip {p : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint s}
     {f : DomPoint s → ℝ} (ha : SoundAt p s a x₀ f) :
@@ -841,6 +1053,13 @@ theorem soundAt_div {p : Nat} {s : Shape} {a b : Carrier s} {x₀ : DomPoint s}
       simp only [div, div_eq_mul_inv]
       exact soundAt_mul ha (soundAt_recip hb)
 
+private theorem lt_of_hi_blt_lo {p : Nat} {x y : ℝ} {I J : SInterval}
+    (hlt : I.hi.blt J.lo = true) (hx : SInterval.mem p x I) (hy : SInterval.mem p y J) :
+    x < y := by
+  have h1 : (x : EReal) < (y : EReal) :=
+    lt_of_le_of_lt hx.2 (lt_of_lt_of_le ((EBound.blt_iff p I.hi J.lo).1 hlt) hy.1)
+  exact EReal.coe_lt_coe_iff.1 h1
+
 theorem soundAt_max {p : Nat} {s : Shape} {a b : Carrier s} {x₀ : DomPoint s}
     {f g : DomPoint s → ℝ} (ha : SoundAt p s a x₀ f) (hb : SoundAt p s b x₀ g) :
     SoundAt p s (max s a b) x₀ (fun x => Max.max (f x) (g x)) := by
@@ -850,33 +1069,30 @@ theorem soundAt_max {p : Nat} {s : Shape} {a b : Carrier s} {x₀ : DomPoint s}
       rcases x₀ with ⟨t₀, y₀⟩
       unfold max
       dsimp only
-      by_cases hab : (a.smooth && b.smooth && (SInterval.sub (valInterval (d :: ds) a) (valInterval (d :: ds) b)).isPos) = true
-      · simp only [hab, ↓reduceIte]
-        have ⟨⟨hsa, hsb⟩, hpos⟩ : (a.smooth = true ∧ b.smooth = true) ∧
-            (SInterval.sub (valInterval (d :: ds) a) (valInterval (d :: ds) b)).isPos = true := by
-          simpa [Bool.and_eq_true] using hab
-        have hlt : g (t₀, y₀) < f (t₀, y₀) := by
-          have hsub := SInterval.mem_sub (mem_valInterval ha) (mem_valInterval hb)
-          linarith [SInterval.pos_of_isPos hpos hsub]
-        have hev : f =ᶠ[nhds (t₀, y₀)] (fun x => Max.max (f x) (g x)) := by
-          filter_upwards [(hb.2 hsb).1.eventually_lt (ha.2 hsa).1 hlt] with x hx
-          exact (max_eq_left hx.le).symm
-        exact soundAt_congr hev ha
-      · simp only [hab, Bool.false_eq_true, ↓reduceIte]
-        by_cases hba : (a.smooth && b.smooth && (SInterval.sub (valInterval (d :: ds) b) (valInterval (d :: ds) a)).isPos) = true
-        · simp only [hba, ↓reduceIte]
-          have ⟨⟨hsa, hsb⟩, hpos⟩ : (a.smooth = true ∧ b.smooth = true) ∧
-              (SInterval.sub (valInterval (d :: ds) b) (valInterval (d :: ds) a)).isPos = true := by
-            simpa [Bool.and_eq_true] using hba
-          have hlt : f (t₀, y₀) < g (t₀, y₀) := by
-            have hsub := SInterval.mem_sub (mem_valInterval hb) (mem_valInterval ha)
-            linarith [SInterval.pos_of_isPos hpos hsub]
-          have hev : g =ᶠ[nhds (t₀, y₀)] (fun x => Max.max (f x) (g x)) := by
-            filter_upwards [(ha.2 hsa).1.eventually_lt (hb.2 hsb).1 hlt] with x hx
-            exact (max_eq_right hx.le).symm
-          exact soundAt_congr hev hb
-        · simp only [hba, Bool.false_eq_true, ↓reduceIte]
-          refine ⟨by simpa using ih ha.1 hb.1, fun h => by simp at h⟩
+      by_cases hsm : (a.smooth && b.smooth) = true
+      · simp only [hsm, ↓reduceIte]
+        have ⟨hsa, hsb⟩ : a.smooth = true ∧ b.smooth = true := by simpa [Bool.and_eq_true] using hsm
+        by_cases hab : (valInterval (d :: ds) b).hi.blt (valInterval (d :: ds) a).lo = true
+        · simp only [hab, ↓reduceIte]
+          have hlt : g (t₀, y₀) < f (t₀, y₀) :=
+            lt_of_hi_blt_lo hab (mem_valInterval hb) (mem_valInterval ha)
+          have hev : f =ᶠ[nhds (t₀, y₀)] (fun x => Max.max (f x) (g x)) := by
+            filter_upwards [(hb.2 hsb).1.eventually_lt (ha.2 hsa).1 hlt] with x hx
+            exact (max_eq_left hx.le).symm
+          exact soundAt_congr hev ha
+        · simp only [hab, Bool.false_eq_true, ↓reduceIte]
+          by_cases hba : (valInterval (d :: ds) a).hi.blt (valInterval (d :: ds) b).lo = true
+          · simp only [hba, ↓reduceIte]
+            have hlt : f (t₀, y₀) < g (t₀, y₀) :=
+              lt_of_hi_blt_lo hba (mem_valInterval ha) (mem_valInterval hb)
+            have hev : g =ᶠ[nhds (t₀, y₀)] (fun x => Max.max (f x) (g x)) := by
+              filter_upwards [(ha.2 hsa).1.eventually_lt (hb.2 hsb).1 hlt] with x hx
+              exact (max_eq_right hx.le).symm
+            exact soundAt_congr hev hb
+          · simp only [hba, Bool.false_eq_true, ↓reduceIte]
+            refine ⟨by simpa using ih ha.1 hb.1, fun h => by simp at h⟩
+      · simp only [hsm, Bool.false_eq_true, ↓reduceIte]
+        refine ⟨by simpa using ih ha.1 hb.1, fun h => by simp at h⟩
 
 theorem soundAt_min {p : Nat} {s : Shape} {a b : Carrier s} {x₀ : DomPoint s}
     {f g : DomPoint s → ℝ} (ha : SoundAt p s a x₀ f) (hb : SoundAt p s b x₀ g) :
@@ -887,33 +1103,30 @@ theorem soundAt_min {p : Nat} {s : Shape} {a b : Carrier s} {x₀ : DomPoint s}
       rcases x₀ with ⟨t₀, y₀⟩
       unfold min
       dsimp only
-      by_cases hba : (a.smooth && b.smooth && (SInterval.sub (valInterval (d :: ds) b) (valInterval (d :: ds) a)).isPos) = true
-      · simp only [hba, ↓reduceIte]
-        have ⟨⟨hsa, hsb⟩, hpos⟩ : (a.smooth = true ∧ b.smooth = true) ∧
-            (SInterval.sub (valInterval (d :: ds) b) (valInterval (d :: ds) a)).isPos = true := by
-          simpa [Bool.and_eq_true] using hba
-        have hlt : f (t₀, y₀) < g (t₀, y₀) := by
-          have hsub := SInterval.mem_sub (mem_valInterval hb) (mem_valInterval ha)
-          linarith [SInterval.pos_of_isPos hpos hsub]
-        have hev : f =ᶠ[nhds (t₀, y₀)] (fun x => Min.min (f x) (g x)) := by
-          filter_upwards [(ha.2 hsa).1.eventually_lt (hb.2 hsb).1 hlt] with x hx
-          exact (min_eq_left hx.le).symm
-        exact soundAt_congr hev ha
-      · simp only [hba, Bool.false_eq_true, ↓reduceIte]
-        by_cases hab : (a.smooth && b.smooth && (SInterval.sub (valInterval (d :: ds) a) (valInterval (d :: ds) b)).isPos) = true
-        · simp only [hab, ↓reduceIte]
-          have ⟨⟨hsa, hsb⟩, hpos⟩ : (a.smooth = true ∧ b.smooth = true) ∧
-              (SInterval.sub (valInterval (d :: ds) a) (valInterval (d :: ds) b)).isPos = true := by
-            simpa [Bool.and_eq_true] using hab
-          have hlt : g (t₀, y₀) < f (t₀, y₀) := by
-            have hsub := SInterval.mem_sub (mem_valInterval ha) (mem_valInterval hb)
-            linarith [SInterval.pos_of_isPos hpos hsub]
-          have hev : g =ᶠ[nhds (t₀, y₀)] (fun x => Min.min (f x) (g x)) := by
-            filter_upwards [(hb.2 hsb).1.eventually_lt (ha.2 hsa).1 hlt] with x hx
-            exact (min_eq_right hx.le).symm
-          exact soundAt_congr hev hb
-        · simp only [hab, Bool.false_eq_true, ↓reduceIte]
-          refine ⟨by simpa using ih ha.1 hb.1, fun h => by simp at h⟩
+      by_cases hsm : (a.smooth && b.smooth) = true
+      · simp only [hsm, ↓reduceIte]
+        have ⟨hsa, hsb⟩ : a.smooth = true ∧ b.smooth = true := by simpa [Bool.and_eq_true] using hsm
+        by_cases hba : (valInterval (d :: ds) a).hi.blt (valInterval (d :: ds) b).lo = true
+        · simp only [hba, ↓reduceIte]
+          have hlt : f (t₀, y₀) < g (t₀, y₀) :=
+            lt_of_hi_blt_lo hba (mem_valInterval ha) (mem_valInterval hb)
+          have hev : f =ᶠ[nhds (t₀, y₀)] (fun x => Min.min (f x) (g x)) := by
+            filter_upwards [(ha.2 hsa).1.eventually_lt (hb.2 hsb).1 hlt] with x hx
+            exact (min_eq_left hx.le).symm
+          exact soundAt_congr hev ha
+        · simp only [hba, Bool.false_eq_true, ↓reduceIte]
+          by_cases hab : (valInterval (d :: ds) b).hi.blt (valInterval (d :: ds) a).lo = true
+          · simp only [hab, ↓reduceIte]
+            have hlt : g (t₀, y₀) < f (t₀, y₀) :=
+              lt_of_hi_blt_lo hab (mem_valInterval hb) (mem_valInterval ha)
+            have hev : g =ᶠ[nhds (t₀, y₀)] (fun x => Min.min (f x) (g x)) := by
+              filter_upwards [(hb.2 hsb).1.eventually_lt (ha.2 hsa).1 hlt] with x hx
+              exact (min_eq_right hx.le).symm
+            exact soundAt_congr hev hb
+          · simp only [hab, Bool.false_eq_true, ↓reduceIte]
+            refine ⟨by simpa using ih ha.1 hb.1, fun h => by simp at h⟩
+      · simp only [hsm, Bool.false_eq_true, ↓reduceIte]
+        refine ⟨by simpa using ih ha.1 hb.1, fun h => by simp at h⟩
 
 theorem soundAt_abs {p : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint s}
     {f : DomPoint s → ℝ} (ha : SoundAt p s a x₀ f) :

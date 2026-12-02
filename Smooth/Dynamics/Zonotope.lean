@@ -2288,25 +2288,26 @@ def mergeCost (p a b : ℕ) (α : Int) (S : ZSt) : ℕ :=
 
 /-- Structural scan over all pairs `(a, b)` with `a < b < m` to pick the lowest-cost parallel merge. -/
 def scanMergePair (p m : ℕ) (S : ZSt) : Option (ℕ × ℕ × Int × ℕ) :=
-  let rec scanB (a b rem : ℕ) (best : Option (ℕ × ℕ × Int × ℕ)) : Option (ℕ × ℕ × Int × ℕ) :=
+  let rec scanB (a : ℕ) (daa : Int) (b rem : ℕ) (best : Option (ℕ × ℕ × Int × ℕ)) :
+      Option (ℕ × ℕ × Int × ℕ) :=
+    match rem with
+    | 0 => best
+    | r + 1 =>
+        let dab := colDot a b S
+        let α := Z.fdiv (Z.shiftLeft dab p) daa
+        let cost := mergeCost p a b α S
+        let best' :=
+          match best with
+          | none => some (a, b, α, cost)
+          | some (_, _, _, bc) => if Nat.ble cost bc then some (a, b, α, cost) else best
+        scanB a daa (b + 1) r best'
+  let rec scanA (a rem : ℕ) (best : Option (ℕ × ℕ × Int × ℕ)) : Option (ℕ × ℕ × Int × ℕ) :=
     match rem with
     | 0 => best
     | r + 1 =>
         let daa := colDot a a S
-        let dab := colDot a b S
-        let best' :=
-          if Int.blt' 0 daa then
-            let α := Z.fdiv (Z.shiftLeft dab p) daa
-            let cost := mergeCost p a b α S
-            match best with
-            | none => some (a, b, α, cost)
-            | some (_, _, _, bc) => if Nat.ble cost bc then some (a, b, α, cost) else best
-          else best
-        scanB a (b + 1) r best'
-  let rec scanA (a rem : ℕ) (best : Option (ℕ × ℕ × Int × ℕ)) : Option (ℕ × ℕ × Int × ℕ) :=
-    match rem with
-    | 0 => best
-    | r + 1 => scanA (a + 1) r (scanB a (a + 1) r best)
+        let best' := if Int.blt' 0 daa then scanB a daa (a + 1) r best else best
+        scanA (a + 1) r best'
   scanA 0 m none
 
 /-- Find the generator column `< m` with smallest `ℓ₁` norm. -/
@@ -2405,7 +2406,6 @@ structure ZScheme (n : ℕ) where
   order : ℕ
   fuel : ℕ
   maxGens : ℕ
-  hRat : ℚ
   hBall : BallZ
   hShift : Option ℕ
   hPowNum : ℕ
@@ -2421,7 +2421,6 @@ def ZScheme.ofField {n : ℕ} (f : Fin n → MExpr n) (h : ℚ) (order prec fuel
   order := order
   fuel := fuel
   maxGens := maxGens
-  hRat := h
   hBall := BallZ.ofRat prec h
   hShift := dyadicShift? h
   hPowNum := (h ^ order).num.natAbs
@@ -2599,16 +2598,12 @@ private theorem hornerRev_sound {p : ℕ} {ε : ℕ → ℝ} (hε : ∀ j, |ε j
         fun ha => Aff.mem_mulBall hε (BallZ.mem_ofRat p h) ha
       simpa using hornerRev_foldl_sound hscale rowRev vals Aff.zero 0 (Aff.mem_zero p ε) hrow
 
-/-- Core validated fixed-point dyadic zonotope step for an explicit a priori widening `a`.
-Evaluates the reverse-order AD Taylor jet directly on `S`, adds the remainder bound, and promotes
-nonzero radii into generator columns ready for reduction. Shared by `zstep`, `zstepHint`, and
-`zplanHints`. -/
-def zstepCore {n : ℕ} (σ : ZScheme n) (a : ℕ) (S : ZSt) : Option ZSt :=
+/-- Core validated step given a precomputed outer box `X0` and a priori widening `a`. -/
+def zstepCoreWithBox {n : ℕ} (σ : ZScheme n) (X0 : List BallZ) (a : ℕ) (S : ZSt) : Option ZSt :=
   if σ.order = 0 then none
   else if S.length ≠ n then none
   else
     let p := σ.prec
-    let X0 : List BallZ := S.map Aff.toBallZ
     let hUB := σ.hBall.absUB
     let Y0 := widenBox X0 a
     let M := maxAbsZList p σ.fList Y0
@@ -2622,10 +2617,18 @@ def zstepCore {n : ℕ} (σ : ZScheme n) (a : ℕ) (S : ZSt) : Option ZSt :=
       let Snext : ZSt := List.zipWith (fun aRow rRow =>
           let polyAff := hornerRev p σ.hBall σ.hShift aRow
           let remCoeff := rRow.headD BallZ.zero
-          let remRad := ceilDiv (Nat.mul σ.hPowNum remCoeff.absUB) σ.hPowDen
+          let remRad := match σ.hShift with
+            | some k => ceilShift remCoeff.absUB (Nat.mul k σ.order)
+            | none => ceilDiv (Nat.mul σ.hPowNum remCoeff.absUB) σ.hPowDen
           ⟨polyAff.c, polyAff.g, Nat.add polyAff.r remRad⟩) affJet remJet
       some (promoteRadii Snext)
     else none
+
+/-- Core validated step given an explicit a priori widening `a`, without generator reduction.
+Shared by the unhinted `zstep`, the hinted kernel verifier `zstepHint`, and the untrusted planner
+`zplanHints`. -/
+def zstepCore {n : ℕ} (σ : ZScheme n) (a : ℕ) (S : ZSt) : Option ZSt :=
+  zstepCoreWithBox σ (S.map Aff.toBallZ) a S
 
 theorem zstepCore_sound {n : ℕ} {f : Fin n → MExpr n} {h : ℚ}
     {order prec fuel maxGens a : ℕ} {lo hi : Fin n → ℚ} {S S' : ZSt}
@@ -2635,7 +2638,7 @@ theorem zstepCore_sound {n : ℕ} {f : Fin n → MExpr n} {h : ℚ}
     ∃ z : ℝ → Fin n → ℝ, z 0 = x₀ ∧ IsSolOn (field f) z 0 h ∧
       (∀ t ∈ Icc (0 : ℝ) h, Within lo hi (z t)) ∧ InZ prec S' (z h) := by
   set σ := ZScheme.ofField f h order prec fuel maxGens lo hi with hσ
-  unfold zstepCore at hs
+  unfold zstepCore zstepCoreWithBox at hs
   dsimp only [σ, ZScheme.ofField] at hs
   by_cases hord : order = 0
   · simp [hord] at hs
@@ -2800,42 +2803,58 @@ theorem zstepCore_sound {n : ℕ} {f : Fin n → MExpr n} {h : ℚ}
   rw [hz0] at htb
   have hfac_ne : (order ! : ℝ) ≠ 0 := by exact_mod_cast order.factorial_ne_zero
   have hrem_le : |z h i - taylorVal f h order (.var i) x₀| ≤
-      nval prec (ceilDiv (Nat.mul σ.hPowNum remCoeff.absUB) σ.hPowDen) := by
+      nval prec (match σ.hShift with
+        | some k => ceilShift remCoeff.absUB (Nat.mul k order)
+        | none => ceilDiv (Nat.mul σ.hPowNum remCoeff.absUB) σ.hPowDen) := by
     have h1 : |z h i - taylorVal f h order (.var i) x₀| ≤
         (h : ℝ) ^ order * nval prec remCoeff.absUB := by
       have htb' := htb
       simp only [MExpr.denote] at htb'
       calc _ ≤ (order ! : ℝ) * nval prec remCoeff.absUB * (h : ℝ) ^ order / (order ! : ℝ) := htb'
         _ = (h : ℝ) ^ order * nval prec remCoeff.absUB := by field_simp [hfac_ne]
-    have hpow_eq : (h : ℝ) ^ order = (σ.hPowNum : ℝ) / (σ.hPowDen : ℝ) := by
-      have hnn : (0 : ℚ) ≤ h ^ order := pow_nonneg hh order
-      have hnum_nn : (0 : ℤ) ≤ (h ^ order).num := Rat.num_nonneg.mpr hnn
-      have hnum_eq : ((σ.hPowNum : ℕ) : ℝ) = ((h ^ order).num : ℝ) := by
-        have h1 : (((h ^ order).num.natAbs : ℕ) : ℤ) = (h ^ order).num :=
-          Int.natAbs_of_nonneg hnum_nn
-        change (((h ^ order).num.natAbs : ℕ) : ℝ) = ((h ^ order).num : ℝ)
-        rw [← Int.cast_natCast, h1]
-      have hcast : ((h ^ order : ℚ) : ℝ) = (h : ℝ) ^ order := by push_cast; rfl
-      rw [← hcast, Rat.cast_def, hnum_eq]
-      rfl
-    have hden_pos : 0 < σ.hPowDen := Nat.pos_of_ne_zero (h ^ order).den_nz
-    have hmul_val : (σ.hPowNum : ℝ) / (σ.hPowDen : ℝ) * nval prec remCoeff.absUB =
-        nval prec (Nat.mul σ.hPowNum remCoeff.absUB) / (σ.hPowDen : ℝ) := by
-      unfold nval value
-      simp only [Nat.mul_eq, Int.ofNat_eq_natCast, Int.cast_natCast, Nat.cast_mul]
-      push_cast
-      ring
-    calc _ ≤ (h : ℝ) ^ order * nval prec remCoeff.absUB := h1
-      _ = (σ.hPowNum : ℝ) / (σ.hPowDen : ℝ) * nval prec remCoeff.absUB := by rw [hpow_eq]
-      _ = nval prec (Nat.mul σ.hPowNum remCoeff.absUB) / (σ.hPowDen : ℝ) := hmul_val
-      _ ≤ nval prec (ceilDiv (Nat.mul σ.hPowNum remCoeff.absUB) σ.hPowDen) :=
-          nval_div_le_ceilDiv prec _ hden_pos
+    cases hsft : σ.hShift with
+    | some k =>
+        have hh_eq := dyadicShift_sound (show dyadicShift? h = some k from hsft)
+        have hpow_eq : (h : ℝ) ^ order * nval prec remCoeff.absUB =
+            value (prec + Nat.mul k order) (Int.ofNat remCoeff.absUB) := by
+          rw [hh_eq, one_div_pow]
+          simp only [nval, value, scale_eq_pow, pow_add, pow_mul, Nat.mul_eq,
+            Int.ofNat_eq_natCast, Int.cast_natCast]
+          push_cast
+          field_simp
+        exact (h1.trans_eq hpow_eq).trans (value_le_nval_ceilShift_gen prec (Nat.mul k order) remCoeff.absUB)
+    | none =>
+        have hpow_eq : (h : ℝ) ^ order = (σ.hPowNum : ℝ) / (σ.hPowDen : ℝ) := by
+          have hnn : (0 : ℚ) ≤ h ^ order := pow_nonneg hh order
+          have hnum_nn : (0 : ℤ) ≤ (h ^ order).num := Rat.num_nonneg.mpr hnn
+          have hnum_eq : ((σ.hPowNum : ℕ) : ℝ) = ((h ^ order).num : ℝ) := by
+            have h1 : (((h ^ order).num.natAbs : ℕ) : ℤ) = (h ^ order).num :=
+              Int.natAbs_of_nonneg hnum_nn
+            change (((h ^ order).num.natAbs : ℕ) : ℝ) = ((h ^ order).num : ℝ)
+            rw [← Int.cast_natCast, h1]
+          have hcast : ((h ^ order : ℚ) : ℝ) = (h : ℝ) ^ order := by push_cast; rfl
+          rw [← hcast, Rat.cast_def, hnum_eq]
+          rfl
+        have hden_pos : 0 < σ.hPowDen := Nat.pos_of_ne_zero (h ^ order).den_nz
+        have hmul_val : (σ.hPowNum : ℝ) / (σ.hPowDen : ℝ) * nval prec remCoeff.absUB =
+            nval prec (Nat.mul σ.hPowNum remCoeff.absUB) / (σ.hPowDen : ℝ) := by
+          unfold nval value
+          simp only [Nat.mul_eq, Int.ofNat_eq_natCast, Int.cast_natCast, Nat.cast_mul]
+          push_cast
+          ring
+        calc _ ≤ (h : ℝ) ^ order * nval prec remCoeff.absUB := h1
+          _ = (σ.hPowNum : ℝ) / (σ.hPowDen : ℝ) * nval prec remCoeff.absUB := by rw [hpow_eq]
+          _ = nval prec (Nat.mul σ.hPowNum remCoeff.absUB) / (σ.hPowDen : ℝ) := hmul_val
+          _ ≤ nval prec (ceilDiv (Nat.mul σ.hPowNum remCoeff.absUB) σ.hPowDen) :=
+              nval_div_le_ceilDiv prec _ hden_pos
   -- Combine polynomial Aff enclosure and remainder bound
   simp only [Aff.Mem, nval_natAdd]
   change |z (↑h) i - (value prec (hornerRev prec σ.hBall σ.hShift rowRev).c +
       Aff.evalG prec ε 0 (hornerRev prec σ.hBall σ.hShift rowRev).g)| ≤
       nval prec (hornerRev prec σ.hBall σ.hShift rowRev).r +
-        nval prec (ceilDiv (Nat.mul σ.hPowNum remCoeff.absUB) σ.hPowDen)
+        nval prec (match σ.hShift with
+          | some k => ceilShift remCoeff.absUB (Nat.mul k order)
+          | none => ceilDiv (Nat.mul σ.hPowNum remCoeff.absUB) σ.hPowDen)
   have e : z h i - (value prec (hornerRev prec σ.hBall σ.hShift rowRev).c +
       Aff.evalG prec ε 0 (hornerRev prec σ.hBall σ.hShift rowRev).g) =
       (taylorVal f h order (.var i) x₀ -
@@ -2852,7 +2871,7 @@ def zstep {n : ℕ} (σ : ZScheme n) (S : ZSt) : Option ZSt :=
   let hUB := σ.hBall.absUB
   let a0 := ceilShift (Nat.mul hUB (maxAbsZList p σ.fList X0)) p
   let a := findAZ p σ.fList hUB X0 σ.fuel a0
-  match zstepCore σ a S with
+  match zstepCoreWithBox σ X0 a S with
   | some Snext => some (reduceZ p σ.maxGens Snext)
   | none => none
 
@@ -3107,7 +3126,7 @@ def zplanTrace {n : ℕ} (σ : ZScheme n) : ℕ → ℕ → List StepHint → ZS
       let hUB := σ.hBall.absUB
       let a0 := ceilShift (Nat.mul hUB (maxAbsZList p σ.fList X0)) p
       let a := findAZ p σ.fList hUB X0 σ.fuel a0
-      match zstepCore σ a S with
+      match zstepCoreWithBox σ X0 a S with
       | none => (acc.reverse, done, S)
       | some Snext =>
           let (ops, Sred) := planReduceOps p σ.maxGens Snext
@@ -3152,35 +3171,35 @@ def zfindExit {n : ℕ} (σ : ZScheme n) (tlo thi : Fin n → ℚ) : ℕ → ℕ
           else zfindExit σ tlo thi k (done + 1) S'
 
 /-- Check a hinted run (`hint :: rest`) staying in `[lo, hi]` and ending in `[tlo, thi]`. -/
-def zodeCheckHints {n : ℕ} (f : Fin n → MExpr n) (h : ℚ) (order prec fuel maxGens : ℕ)
+def zodeCheckHints {n : ℕ} (f : Fin n → MExpr n) (h : ℚ) (order prec : ℕ)
     (lo hi tlo thi : Fin n → ℚ) (hint : StepHint) (rest : List StepHint) (S : ZSt) : Bool :=
-  match zrunHints (ZScheme.ofField f h order prec fuel maxGens lo hi) hint rest S with
+  match zrunHints (ZScheme.ofField f h order prec 0 0 lo hi) hint rest S with
   | some R => (R.length == n) && zInBounds prec tlo thi R
   | none => false
 
 theorem zode_certified_hints {n : ℕ} {f : Fin n → MExpr n} {h : ℚ}
-    {order prec fuel maxGens : ℕ} {lo hi tlo thi : Fin n → ℚ}
+    {order prec : ℕ} {lo hi tlo thi : Fin n → ℚ}
     {hint : StepHint} {rest : List StepHint} {S : ZSt} (hh : 0 ≤ h)
-    (hc : zodeCheckHints f h order prec fuel maxGens lo hi tlo thi hint rest S = true)
+    (hc : zodeCheckHints f h order prec lo hi tlo thi hint rest S = true)
     {x₀ : Fin n → ℝ} (hx : InZ prec S x₀) :
     ∃ y : ℝ → Fin n → ℝ, y 0 = x₀ ∧
       IsSolOn (field f) y 0 (((rest.length + 1 : ℕ) : ℝ) * h) ∧
       (∀ t ∈ Icc (0 : ℝ) (((rest.length + 1 : ℕ) : ℝ) * h), Within lo hi (y t)) ∧
       Within tlo thi (y (((rest.length + 1 : ℕ) : ℝ) * h)) := by
   unfold zodeCheckHints at hc
-  cases hr : zrunHints (ZScheme.ofField f h order prec fuel maxGens lo hi) hint rest S with
+  cases hr : zrunHints (ZScheme.ofField f h order prec 0 0 lo hi) hint rest S with
   | none => simp [hr] at hc
   | some R =>
       simp only [hr, Bool.and_eq_true, beq_iff_eq] at hc
       obtain ⟨y, hy0, hy, hB, hE⟩ := zrunHints_reach hh hint rest hr x₀ hx
       exact ⟨y, hy0, hy, hB, within_of_zInBounds hc.1 hc.2 hE⟩
 
-/-- Box-start specialization of `zode_certified_hints`, matching `Lohner.lode_box` for `smooth_ode`. -/
+/-- Box-start specialization of `zode_certified_hints`, for `smooth_ode`. -/
 theorem zode_box {n : ℕ} {f : Fin n → MExpr n} {h : ℚ}
-    {order prec fuel maxGens K : ℕ} {c r lo hi tlo thi : Fin n → ℚ}
+    {order prec K : ℕ} {c r lo hi tlo thi : Fin n → ℚ}
     {hint : StepHint} {rest : List StepHint} (x₀ : Fin n → ℝ) (hh : 0 ≤ h)
     (hK : rest.length + 1 = K) (hx : ∀ i, |x₀ i - (c i : ℝ)| ≤ (r i : ℝ))
-    (hc : zodeCheckHints f h order prec fuel maxGens lo hi tlo thi hint rest (boxZ prec c r) = true) :
+    (hc : zodeCheckHints f h order prec lo hi tlo thi hint rest (boxZ prec c r) = true) :
     ∃ y : ℝ → Fin n → ℝ, y 0 = x₀ ∧
       IsSolOn (field f) y 0 ((K : ℝ) * h) ∧
       (∀ t ∈ Icc (0 : ℝ) ((K : ℝ) * h), Within lo hi (y t)) ∧
@@ -3189,19 +3208,19 @@ theorem zode_box {n : ℕ} {f : Fin n → MExpr n} {h : ℚ}
   exact zode_certified_hints hh hc (mem_boxZ prec hx)
 
 /-- Check a single hinted segment from `S` to `T`. -/
-def zsegCheckHints {n : ℕ} (f : Fin n → MExpr n) (h : ℚ) (order prec fuel maxGens : ℕ)
+def zsegCheckHints {n : ℕ} (f : Fin n → MExpr n) (h : ℚ) (order prec : ℕ)
     (lo hi : Fin n → ℚ) (hint : StepHint) (rest : List StepHint) (S T : ZSt) : Bool :=
-  match zrunHints (ZScheme.ofField f h order prec fuel maxGens lo hi) hint rest S with
+  match zrunHints (ZScheme.ofField f h order prec 0 0 lo hi) hint rest S with
   | some R => zstEq R T
   | none => false
 
 theorem reach_of_zsegCheckHints {n : ℕ} {f : Fin n → MExpr n} {h : ℚ}
-    {order prec fuel maxGens : ℕ} {lo hi : Fin n → ℚ}
+    {order prec : ℕ} {lo hi : Fin n → ℚ}
     {hint : StepHint} {rest : List StepHint} {S T : ZSt} (hh : 0 ≤ h)
-    (hc : zsegCheckHints f h order prec fuel maxGens lo hi hint rest S T = true) :
+    (hc : zsegCheckHints f h order prec lo hi hint rest S T = true) :
     Reach f (((rest.length + 1 : ℕ) : ℝ) * h) lo hi (InZ prec S) (InZ prec T) := by
   unfold zsegCheckHints at hc
-  cases hr : zrunHints (ZScheme.ofField f h order prec fuel maxGens lo hi) hint rest S with
+  cases hr : zrunHints (ZScheme.ofField f h order prec 0 0 lo hi) hint rest S with
   | none => simp [hr] at hc
   | some R =>
       simp only [hr] at hc

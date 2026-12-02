@@ -21,6 +21,7 @@ with `±∞` endpoints (`EBound`), supporting:
 namespace Smooth
 
 open FloatLib.Numerics.Interval
+open FloatLib.Numerics.Kernel
 
 /-- An extended integer coordinate on the binary grid `2^(-p)`. -/
 inductive EBound where
@@ -41,18 +42,16 @@ noncomputable def toEReal (p : Nat) : EBound → EReal
 def ble : EBound → EBound → Bool
   | .negInf, _ => true
   | _, .posInf => true
-  | .finite a, .finite b => decide (a ≤ b)
+  | .finite a, .finite b => Int.ble' a b
   | _, _ => false
 
 /-- Boolean `<` order on extended bounds. -/
 def blt : EBound → EBound → Bool
   | .negInf, .negInf => false
   | .negInf, _ => true
-  | _, .posInf =>
-      match ‹EBound› with
-      | .posInf => false
-      | _ => true
-  | .finite a, .finite b => decide (a < b)
+  | .posInf, .posInf => false
+  | _, .posInf => true
+  | .finite a, .finite b => Int.blt' a b
   | _, _ => false
 
 /-- Minimum of two extended bounds. -/
@@ -61,7 +60,7 @@ def min : EBound → EBound → EBound
   | _, .negInf => .negInf
   | .posInf, b => b
   | a, .posInf => a
-  | .finite a, .finite b => .finite (Min.min a b)
+  | .finite a, .finite b => .finite (Z.min a b)
 
 /-- Maximum of two extended bounds. -/
 def max : EBound → EBound → EBound
@@ -69,12 +68,12 @@ def max : EBound → EBound → EBound
   | _, .posInf => .posInf
   | .negInf, b => b
   | a, .negInf => a
-  | .finite a, .finite b => .finite (Max.max a b)
+  | .finite a, .finite b => .finite (Z.max a b)
 
 /-- Exact negation on extended bounds. -/
 def neg : EBound → EBound
   | .negInf => .posInf
-  | .finite z => .finite (-z)
+  | .finite z => .finite (Z.neg z)
   | .posInf => .negInf
 
 /-- Lower-conservative addition (`negInf + posInf = negInf`). -/
@@ -83,7 +82,7 @@ def addLo : EBound → EBound → EBound
   | _, .negInf => .negInf
   | .posInf, _ => .posInf
   | _, .posInf => .posInf
-  | .finite a, .finite b => .finite (a + b)
+  | .finite a, .finite b => .finite (Z.add a b)
 
 /-- Upper-conservative addition (`negInf + posInf = posInf`). -/
 def addHi : EBound → EBound → EBound
@@ -91,33 +90,49 @@ def addHi : EBound → EBound → EBound
   | _, .posInf => .posInf
   | .negInf, _ => .negInf
   | _, .negInf => .negInf
-  | .finite a, .finite b => .finite (a + b)
+  | .finite a, .finite b => .finite (Z.add a b)
+
+/-- Lower-conservative subtraction `a - b`. -/
+def subLo : EBound → EBound → EBound
+  | .negInf, _ => .negInf
+  | _, .posInf => .negInf
+  | .posInf, _ => .posInf
+  | _, .negInf => .posInf
+  | .finite a, .finite b => .finite (Z.sub a b)
+
+/-- Upper-conservative subtraction `a - b`. -/
+def subHi : EBound → EBound → EBound
+  | .posInf, _ => .posInf
+  | _, .negInf => .posInf
+  | .negInf, _ => .negInf
+  | _, .posInf => .negInf
+  | .finite a, .finite b => .finite (Z.sub a b)
 
 /-- Exact left shift (promotes precision from `p` to `p + k`). -/
 def shiftLeft (k : Nat) : EBound → EBound
   | .negInf => .negInf
-  | .finite z => .finite (z <<< k)
+  | .finite z => .finite (Z.shiftLeft z k)
   | .posInf => .posInf
 
 /-- Sign classification for interval multiplication. -/
 def isPos : EBound → Bool
   | .posInf => true
-  | .finite z => decide (0 < z)
+  | .finite z => Int.blt' 0 z
   | .negInf => false
 
 def isNeg : EBound → Bool
   | .negInf => true
-  | .finite z => decide (z < 0)
+  | .finite z => Int.blt' z 0
   | .posInf => false
 
 def isNonneg : EBound → Bool
   | .posInf => true
-  | .finite z => decide (0 ≤ z)
+  | .finite z => Int.ble' 0 z
   | .negInf => false
 
 def isNonpos : EBound → Bool
   | .negInf => true
-  | .finite z => decide (z ≤ 0)
+  | .finite z => Int.ble' z 0
   | .posInf => false
 
 @[simp] theorem toEReal_negInf (p : Nat) : toEReal p .negInf = ⊥ := rfl
@@ -127,41 +142,47 @@ def isNonpos : EBound → Bool
 
 theorem ble_iff (p : Nat) (a b : EBound) :
     a.ble b = true ↔ a.toEReal p ≤ b.toEReal p := by
-  cases a <;> cases b <;> simp [ble, toEReal]
+  cases a <;> cases b <;> simp [ble, toEReal, Int.ble'_eq_true]
 
 theorem blt_iff (p : Nat) (a b : EBound) :
     a.blt b = true ↔ a.toEReal p < b.toEReal p := by
-  cases a <;> cases b <;> simp [blt, toEReal]
+  cases a <;> cases b <;> simp [blt, toEReal, Int.blt'_eq_true]
 
 theorem toEReal_min (p : Nat) (a b : EBound) :
     (a.min b).toEReal p = Min.min (a.toEReal p) (b.toEReal p) := by
-  cases a <;> cases b <;> simp [min, toEReal]
+  cases a <;> cases b <;> simp [min, toEReal, Z.min_eq]
   norm_cast
 
 theorem toEReal_max (p : Nat) (a b : EBound) :
     (a.max b).toEReal p = Max.max (a.toEReal p) (b.toEReal p) := by
-  cases a <;> cases b <;> simp [max, toEReal]
+  cases a <;> cases b <;> simp [max, toEReal, Z.max_eq]
   norm_cast
 
 theorem toEReal_neg (p : Nat) (a : EBound) :
     a.neg.toEReal p = -(a.toEReal p) := by
-  cases a <;> simp [neg, toEReal]
+  cases a <;> simp [neg, toEReal, Z.neg_eq]
 
 theorem toEReal_shiftLeft (p k : Nat) (a : EBound) :
     (a.shiftLeft k).toEReal (p + k) = a.toEReal p := by
-  cases a <;> simp [shiftLeft, toEReal, BinaryGrid.value_shiftLeft]
+  cases a <;> simp [shiftLeft, toEReal, Z.shiftLeft_eq, BinaryGrid.value_shiftLeft]
 
 theorem addLo_le (p : Nat) {a b : EBound} {x y : ℝ}
     (hx : a.toEReal p ≤ (x : EReal)) (hy : b.toEReal p ≤ (y : EReal)) :
     (a.addLo b).toEReal p ≤ ((x + y : ℝ) : EReal) := by
-  cases a <;> cases b <;> simp [addLo, toEReal] at hx hy ⊢
+  cases a <;> cases b <;> simp [addLo, toEReal, Z.add_eq] at hx hy ⊢
   exact_mod_cast add_le_add hx hy
 
 theorem le_addHi (p : Nat) {a b : EBound} {x y : ℝ}
     (hx : (x : EReal) ≤ a.toEReal p) (hy : (y : EReal) ≤ b.toEReal p) :
     ((x + y : ℝ) : EReal) ≤ (a.addHi b).toEReal p := by
-  cases a <;> cases b <;> simp [addHi, toEReal] at hx hy ⊢
+  cases a <;> cases b <;> simp [addHi, toEReal, Z.add_eq] at hx hy ⊢
   exact_mod_cast add_le_add hx hy
+
+theorem subLo_eq_addLo_neg (a b : EBound) : a.subLo b = a.addLo b.neg := by
+  cases a <;> cases b <;> simp [subLo, addLo, neg, Z.sub_eq, Z.add_eq, Z.neg_eq, Int.sub_eq_add_neg]
+
+theorem subHi_eq_addHi_neg (a b : EBound) : a.subHi b = a.addHi b.neg := by
+  cases a <;> cases b <;> simp [subHi, addHi, neg, Z.sub_eq, Z.add_eq, Z.neg_eq, Int.sub_eq_add_neg]
 
 end EBound
 
@@ -202,7 +223,7 @@ def zero : SInterval := point 0
 def unitInterval (p : Nat) : SInterval := ⟨.finite 0, .finite (BinaryGrid.scale p)⟩
 
 /-- Exact integer interval `[n, n]` at precision `p`. -/
-def ofInt (p : Nat) (n : Int) : SInterval := point (n <<< p)
+def ofInt (p : Nat) (n : Int) : SInterval := point (Z.shiftLeft n p)
 
 /-- Convert a bounded `FloatLib` binary-grid interval to `SInterval`. -/
 def ofGrid (b : FloatLib.Numerics.Interval Int) : SInterval :=
@@ -212,8 +233,16 @@ def ofGrid (b : FloatLib.Numerics.Interval Int) : SInterval :=
 def ofRat (p : Nat) (q : ℚ) : SInterval :=
   ofGrid (BinaryGrid.enclose p q)
 
-/-- Check whether `I` is definitely empty (`hi < lo`). -/
-def isEmpty (I : SInterval) : Bool := I.hi.blt I.lo
+/-- Check whether `I` is empty (no finite real `x` belongs to `I`). -/
+def isEmpty : SInterval → Bool
+  | ⟨.finite a, .finite b⟩ => Int.blt' b a
+  | ⟨.posInf, _⟩ | ⟨_, .negInf⟩ => true
+  | _ => false
+
+/-- Extract finite non-empty bounds `(a, b)` with `a ≤ b`, or `none` if unbounded or empty. -/
+def toFiniteBounds? : SInterval → Option (Int × Int)
+  | ⟨.finite a, .finite b⟩ => if Int.ble' a b then some (a, b) else none
+  | _ => none
 
 /-- Check whether `I` is bounded (both endpoints finite). -/
 def isBounded : SInterval → Bool
@@ -231,6 +260,12 @@ def isPos (I : SInterval) : Bool := I.lo.isPos
 /-- Check whether every element of `I` is strictly negative (`hi < 0`). -/
 def isNeg (I : SInterval) : Bool := I.hi.isNeg
 
+/-- Check whether every element of `I` is nonnegative (`0 ≤ lo`). -/
+def isNonneg (I : SInterval) : Bool := I.lo.isNonneg
+
+/-- Check whether every element of `I` is nonpositive (`hi ≤ 0`). -/
+def isNonpos (I : SInterval) : Bool := I.hi.isNonpos
+
 /-- Promote precision from `p` to `p + k` losslessly. -/
 def shiftLeft (k : Nat) (I : SInterval) : SInterval :=
   ⟨I.lo.shiftLeft k, I.hi.shiftLeft k⟩
@@ -244,7 +279,9 @@ def add (I J : SInterval) : SInterval :=
   else ⟨I.lo.addLo J.lo, I.hi.addHi J.hi⟩
 
 /-- Conservative interval subtraction. -/
-def sub (I J : SInterval) : SInterval := add I (neg J)
+def sub (I J : SInterval) : SInterval :=
+  if I.isEmpty || J.isEmpty then empty
+  else ⟨I.lo.subLo J.hi, I.hi.subHi J.lo⟩
 
 /-- Interval hull (union) of two intervals. -/
 def union (I J : SInterval) : SInterval :=
@@ -287,46 +324,47 @@ def mul (p : Nat) (I J : SInterval) : SInterval :=
         if I.lo.isNonneg && J.lo.isNonneg then
           -- Both nonnegative, at least one unbounded above
           let lo := match I.lo, J.lo with
-            | .finite a, .finite c => .finite (BinaryGrid.roundDown p (a * c))
+            | .finite a, .finite c => .finite (BinaryGrid.roundDown p (Z.mul a c))
             | _, _ => .finite 0
           ⟨lo, .posInf⟩
         else if I.hi.isNonpos && J.hi.isNonpos then
           -- Both nonpositive, at least one unbounded below
           let lo := match I.hi, J.hi with
-            | .finite b, .finite d => .finite (BinaryGrid.roundDown p (b * d))
+            | .finite b, .finite d => .finite (BinaryGrid.roundDown p (Z.mul b d))
             | _, _ => .finite 0
           ⟨lo, .posInf⟩
         else if I.lo.isNonneg && J.hi.isNonpos then
           let hi := match I.lo, J.hi with
-            | .finite a, .finite d => .finite (BinaryGrid.roundUp p (a * d))
+            | .finite a, .finite d => .finite (BinaryGrid.roundUp p (Z.mul a d))
             | _, _ => .finite 0
           ⟨.negInf, hi⟩
         else if I.hi.isNonpos && J.lo.isNonneg then
           let hi := match I.hi, J.lo with
-            | .finite b, .finite c => .finite (BinaryGrid.roundUp p (b * c))
+            | .finite b, .finite c => .finite (BinaryGrid.roundUp p (Z.mul b c))
             | _, _ => .finite 0
           ⟨.negInf, hi⟩
         else
           realLine
 
 /-- Conservative interval reciprocal `1 / I` at precision `p`.
-    Handles half-infinite rays `[r, +∞)` (`r > 0`) and `(-∞, -r]` (`r > 0`) sharply! -/
+    Handles bounded sign-definite intervals in 2 divisions and half-infinite rays sharply. -/
 def recip (p : Nat) (I : SInterval) : SInterval :=
   if I.isEmpty then empty
   else
     match I with
     | ⟨.finite a, .finite b⟩ =>
-        match BinaryGrid.div? p (FloatLib.Numerics.Interval.point (BinaryGrid.scale p)) ⟨a, b⟩ with
-        | some res => ofGrid res
-        | none => realLine
+        if Int.blt' 0 a || Int.blt' b 0 then
+          let s2 := Z.shiftLeft (BinaryGrid.scale p) p
+          ⟨.finite (BinaryGrid.divBounds s2 b).lo, .finite (BinaryGrid.divBounds s2 a).hi⟩
+        else realLine
     | ⟨.finite a, .posInf⟩ =>
-        if 0 < a then
-          let hi := (BinaryGrid.divBounds ((BinaryGrid.scale p) <<< p) a).hi
+        if Int.blt' 0 a then
+          let hi := (BinaryGrid.divBounds (Z.shiftLeft (BinaryGrid.scale p) p) a).hi
           ⟨.finite 0, .finite hi⟩
         else realLine
     | ⟨.negInf, .finite b⟩ =>
-        if b < 0 then
-          let lo := (BinaryGrid.divBounds ((BinaryGrid.scale p) <<< p) b).lo
+        if Int.blt' b 0 then
+          let lo := (BinaryGrid.divBounds (Z.shiftLeft (BinaryGrid.scale p) p) b).lo
           ⟨.finite lo, .finite 0⟩
         else realLine
     | _ => realLine
@@ -385,7 +423,7 @@ def mulPow2 (k : Int) (I : SInterval) : SInterval :=
     | Int.ofNat m =>
         let scaleBound : EBound → EBound
           | .negInf => .negInf
-          | .finite z => .finite (z <<< m)
+          | .finite z => .finite (Z.shiftLeft z m)
           | .posInf => .posInf
         ⟨scaleBound I.lo, scaleBound I.hi⟩
     | Int.negSucc m =>
@@ -428,8 +466,18 @@ theorem not_mem_empty (p : Nat) (x : ℝ) : ¬ mem p x empty := by
 theorem not_mem_of_isEmpty {p : Nat} {x : ℝ} {I : SInterval} (h : I.isEmpty = true) :
     ¬ mem p x I := by
   intro ⟨hlo, hhi⟩
-  have hlt : I.hi.toEReal p < I.lo.toEReal p := (EBound.blt_iff p I.hi I.lo).1 h
-  exact not_lt_of_ge (hlo.trans hhi) hlt
+  rcases I with ⟨lo, hi⟩
+  cases lo <;> cases hi <;> simp [isEmpty, Int.blt'_eq_true] at h hlo hhi
+  have hle : BinaryGrid.value p _ ≤ BinaryGrid.value p _ := hlo.trans hhi
+  exact not_lt_of_ge ((BinaryGrid.value_le_value_iff p _ _).1 hle) h
+
+theorem toFiniteBounds?_eq_some {I : SInterval} {a b : Int} :
+    I.toFiniteBounds? = some (a, b) ↔ I = ⟨.finite a, .finite b⟩ ∧ a ≤ b := by
+  rcases I with ⟨lo, hi⟩
+  cases lo <;> cases hi <;> simp [toFiniteBounds?, Int.ble'_eq_true]
+  · constructor
+    · rintro ⟨hle, rfl, rfl⟩; exact ⟨⟨rfl, rfl⟩, hle⟩
+    · rintro ⟨⟨rfl, rfl⟩, hle⟩; exact ⟨hle, rfl, rfl⟩
 
 theorem mem_ofGrid_iff (p : Nat) (x : ℝ) (b : FloatLib.Numerics.Interval Int) :
     mem p x (ofGrid b) ↔ b.ContainsReal (BinaryGrid.decode p) x := by
@@ -455,7 +503,7 @@ theorem mem_unitInterval {p : Nat} {x : ℝ} (h0 : 0 ≤ x) (h1 : x ≤ 1) :
   exact ⟨by exact_mod_cast h0, by exact_mod_cast h1⟩
 
 theorem mem_ofInt (p : Nat) (n : Int) : mem p (n : ℝ) (ofInt p n) := by
-  rw [ofInt, mem_point_iff]
+  rw [ofInt, Z.shiftLeft_eq, mem_point_iff]
   have h := BinaryGrid.value_shiftLeft 0 p n
   simp only [Nat.zero_add] at h
   rw [h]
@@ -476,7 +524,7 @@ theorem pos_of_isPos {p : Nat} {x : ℝ} {I : SInterval}
   | negInf => simp [isPos, h, EBound.isPos] at hp
   | posInf => simp [h] at hlo
   | finite a =>
-      simp [isPos, h, EBound.isPos] at hp
+      simp [isPos, h, EBound.isPos, Int.blt'_eq_true] at hp
       simp [h] at hlo
       have h0 : (0 : ℝ) < BinaryGrid.value p a := by
         simpa [BinaryGrid.value_zero] using (BinaryGrid.value_lt_value_iff p 0 a).2 hp
@@ -489,11 +537,37 @@ theorem neg_of_isNeg {p : Nat} {x : ℝ} {I : SInterval}
   | posInf => simp [isNeg, h, EBound.isNeg] at hn
   | negInf => simp [h] at hhi
   | finite b =>
-      simp [isNeg, h, EBound.isNeg] at hn
+      simp [isNeg, h, EBound.isNeg, Int.blt'_eq_true] at hn
       simp [h] at hhi
       have h0 : BinaryGrid.value p b < 0 := by
         simpa [BinaryGrid.value_zero] using (BinaryGrid.value_lt_value_iff p b 0).2 hn
       exact lt_of_le_of_lt hhi h0
+
+theorem nonneg_of_isNonneg {p : Nat} {x : ℝ} {I : SInterval}
+    (h : I.lo.isNonneg = true) (hx : mem p x I) : 0 ≤ x := by
+  rcases hx with ⟨hlo, _⟩
+  cases hlo' : I.lo with
+  | negInf => simp [hlo', EBound.isNonneg] at h
+  | posInf => simp [hlo'] at hlo
+  | finite a =>
+      simp [hlo', EBound.isNonneg, Int.ble'_eq_true] at h
+      simp [hlo'] at hlo
+      have ha : (0 : ℝ) ≤ BinaryGrid.value p a := by
+        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 a).2 h
+      exact ha.trans hlo
+
+theorem nonpos_of_isNonpos {p : Nat} {x : ℝ} {I : SInterval}
+    (h : I.hi.isNonpos = true) (hx : mem p x I) : x ≤ 0 := by
+  rcases hx with ⟨_, hhi⟩
+  cases hhi' : I.hi with
+  | posInf => simp [hhi', EBound.isNonpos] at h
+  | negInf => simp [hhi'] at hhi
+  | finite b =>
+      simp [hhi', EBound.isNonpos, Int.ble'_eq_true] at h
+      simp [hhi'] at hhi
+      have hb : BinaryGrid.value p b ≤ 0 := by
+        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p b 0).2 h
+      exact hhi.trans hb
 
 theorem mem_neg {p : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
     mem p (-x) (I.neg) := by
@@ -516,8 +590,15 @@ theorem mem_add {p : Nat} {x y : ℝ} {I J : SInterval}
 
 theorem mem_sub {p : Nat} {x y : ℝ} {I J : SInterval}
     (hx : mem p x I) (hy : mem p y J) : mem p (x - y) (I.sub J) := by
-  rw [sub_eq_add_neg]
-  exact mem_add hx (mem_neg hy)
+  unfold sub
+  split
+  · rename_i h
+    rcases Bool.or_eq_true_iff.1 h with hI | hJ
+    · exact False.elim (not_mem_of_isEmpty hI hx)
+    · exact False.elim (not_mem_of_isEmpty hJ hy)
+  · rw [sub_eq_add_neg, EBound.subLo_eq_addLo_neg, EBound.subHi_eq_addHi_neg]
+    have hny := mem_neg hy
+    exact ⟨EBound.addLo_le p hx.1 hny.1, EBound.le_addHi p hx.2 hny.2⟩
 
 theorem mem_union_left {p : Nat} {x : ℝ} {I J : SInterval} (hx : mem p x I) :
     mem p x (I.union J) := by
@@ -585,31 +666,11 @@ theorem mem_abs {p : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
   · rename_i h; exact False.elim (not_mem_of_isEmpty h hx)
   · split
     · rename_i hnn
-      have hx0 : 0 ≤ x := by
-        rcases hx with ⟨hlo, _⟩
-        cases h : I.lo with
-        | negInf => simp [h, EBound.isNonneg] at hnn
-        | posInf => simp [h] at hlo
-        | finite a =>
-            simp [h, EBound.isNonneg] at hnn
-            simp [h] at hlo
-            have ha : (0 : ℝ) ≤ BinaryGrid.value p a := by
-              simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 a).2 hnn
-            exact ha.trans hlo
+      have hx0 : 0 ≤ x := nonneg_of_isNonneg hnn hx
       rwa [abs_of_nonneg hx0]
     · split
       · rename_i hnp
-        have hx0 : x ≤ 0 := by
-          rcases hx with ⟨_, hhi⟩
-          cases h : I.hi with
-          | posInf => simp [h, EBound.isNonpos] at hnp
-          | negInf => simp [h] at hhi
-          | finite b =>
-              simp [h, EBound.isNonpos] at hnp
-              simp [h] at hhi
-              have hb : BinaryGrid.value p b ≤ 0 := by
-                simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p b 0).2 hnp
-              exact hhi.trans hb
+        have hx0 : x ≤ 0 := nonpos_of_isNonpos hnp hx
         rw [abs_of_nonpos hx0]
         exact mem_neg hx
       · refine ⟨?_, ?_⟩
@@ -640,32 +701,6 @@ theorem mem_split {p : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
       rcases hx with ⟨hlo, hhi⟩
       simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff] at hlo hhi
       exact hnot ((BinaryGrid.value_le_value_iff p a b).1 (hlo.trans hhi))
-
-private theorem nonneg_of_isNonneg {p : Nat} {x : ℝ} {I : SInterval}
-    (h : I.lo.isNonneg = true) (hx : mem p x I) : 0 ≤ x := by
-  rcases hx with ⟨hlo, _⟩
-  cases hlo' : I.lo with
-  | negInf => simp [hlo', EBound.isNonneg] at h
-  | posInf => simp [hlo'] at hlo
-  | finite a =>
-      simp [hlo', EBound.isNonneg] at h
-      simp [hlo'] at hlo
-      have ha : (0 : ℝ) ≤ BinaryGrid.value p a := by
-        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 a).2 h
-      exact ha.trans hlo
-
-private theorem nonpos_of_isNonpos {p : Nat} {x : ℝ} {I : SInterval}
-    (h : I.hi.isNonpos = true) (hx : mem p x I) : x ≤ 0 := by
-  rcases hx with ⟨_, hhi⟩
-  cases hhi' : I.hi with
-  | posInf => simp [hhi', EBound.isNonpos] at h
-  | negInf => simp [hhi'] at hhi
-  | finite b =>
-      simp [hhi', EBound.isNonpos] at h
-      simp [hhi'] at hhi
-      have hb : BinaryGrid.value p b ≤ 0 := by
-        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p b 0).2 h
-      exact hhi.trans hb
 
 private theorem value_roundDown_mul_le (p : Nat) (a b : Int) :
     BinaryGrid.value p (BinaryGrid.roundDown p (a * b)) ≤
@@ -717,9 +752,9 @@ theorem mem_mul {p : Nat} {x y : ℝ} {I J : SInterval}
       refine ⟨?_, by simp⟩
       match hIlo : I.lo, hJlo : J.lo with
       | .finite a, .finite c =>
-          simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+          simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff, Z.mul_eq]
           have hc : 0 ≤ BinaryGrid.value p c := by
-            simp [hJlo, EBound.isNonneg] at hJy
+            simp [hJlo, EBound.isNonneg, Int.ble'_eq_true] at hJy
             simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 c).2 hJy
           have hax : BinaryGrid.value p a ≤ x := by
             have := hx.1; simp [hIlo] at this; exact this
@@ -738,9 +773,9 @@ theorem mem_mul {p : Nat} {x y : ℝ} {I J : SInterval}
         refine ⟨?_, by simp⟩
         match hIhi : I.hi, hJhi : J.hi with
         | .finite b, .finite d =>
-            simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+            simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff, Z.mul_eq]
             have hd : BinaryGrid.value p d ≤ 0 := by
-              simp [hJhi, EBound.isNonpos] at hJy
+              simp [hJhi, EBound.isNonpos, Int.ble'_eq_true] at hJy
               simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p d 0).2 hJy
             have hxb : x ≤ BinaryGrid.value p b := by
               have := hx.2; simp [hIhi] at this; exact this
@@ -762,9 +797,9 @@ theorem mem_mul {p : Nat} {x y : ℝ} {I J : SInterval}
           refine ⟨by simp, ?_⟩
           match hIlo : I.lo, hJhi : J.hi with
           | .finite a, .finite d =>
-              simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+              simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff, Z.mul_eq]
               have hd : BinaryGrid.value p d ≤ 0 := by
-                simp [hJhi, EBound.isNonpos] at hJy
+                simp [hJhi, EBound.isNonpos, Int.ble'_eq_true] at hJy
                 simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p d 0).2 hJy
               have hax : BinaryGrid.value p a ≤ x := by
                 have := hx.1; simp [hIlo] at this; exact this
@@ -786,9 +821,9 @@ theorem mem_mul {p : Nat} {x y : ℝ} {I J : SInterval}
             refine ⟨by simp, ?_⟩
             match hIhi : I.hi, hJlo : J.lo with
             | .finite b, .finite c =>
-                simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+                simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff, Z.mul_eq]
                 have hc : 0 ≤ BinaryGrid.value p c := by
-                  simp [hJlo, EBound.isNonneg] at hJy
+                  simp [hJlo, EBound.isNonneg, Int.ble'_eq_true] at hJy
                   simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 c).2 hJy
                 have hxb : x ≤ BinaryGrid.value p b := by
                   have := hx.2; simp [hIhi] at this; exact this
@@ -813,48 +848,89 @@ theorem mem_recip {p : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
   match I with
   | ⟨.finite a, .finite b⟩ =>
       dsimp only
-      match hdiv : BinaryGrid.div? p (FloatLib.Numerics.Interval.point (BinaryGrid.scale p)) ⟨a, b⟩ with
-      | some res =>
-          rw [mem_ofGrid_iff, ← one_div]
-          exact BinaryGrid.containsReal_div? p hdiv
-            (by simp [BinaryGrid.containsReal_iff, FloatLib.Numerics.Interval.point])
-            ((mem_ofGrid_iff p x ⟨a, b⟩).1 hx)
-      | none => exact mem_realLine p x⁻¹
+      by_cases hsign : (Int.blt' 0 a || Int.blt' b 0) = true
+      · simp only [hsign, ↓reduceIte, Z.shiftLeft_eq]
+        have hax : BinaryGrid.value p a ≤ x := by have := hx.1; simp at this; exact this
+        have hxb : x ≤ BinaryGrid.value p b := by have := hx.2; simp at this; exact this
+        have hinv_le : ∀ {z : Int}, z ≠ 0 →
+            BinaryGrid.value p (BinaryGrid.divBounds ((BinaryGrid.scale p) <<< p) z).lo ≤
+              (BinaryGrid.value p z)⁻¹ ∧
+            (BinaryGrid.value p z)⁻¹ ≤
+              BinaryGrid.value p (BinaryGrid.divBounds ((BinaryGrid.scale p) <<< p) z).hi := by
+          intro z hz
+          have hdb := BinaryGrid.divBounds_shiftLeft_bounds (α := ℝ) p (BinaryGrid.scale p) z hz
+          have hinv : (BinaryGrid.value p z)⁻¹ = (BinaryGrid.scale p : ℝ) / (z : ℝ) := by
+            simp [BinaryGrid.value]
+          rwa [hinv]
+        simp only [Bool.or_eq_true, Int.blt'_eq_true] at hsign
+        rcases hsign with ha | hb
+        · have ha0 : (0 : ℝ) < BinaryGrid.value p a := by
+            simpa [BinaryGrid.value_zero] using (BinaryGrid.value_lt_value_iff p 0 a).2 ha
+          have hx0 : 0 < x := lt_of_lt_of_le ha0 hax
+          have hb0 : (0 : ℝ) < BinaryGrid.value p b := lt_of_lt_of_le hx0 hxb
+          have hbnz : b ≠ 0 := by
+            intro h0; subst h0; simp [BinaryGrid.value_zero] at hb0
+          refine ⟨?_, ?_⟩
+          · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+            exact (hinv_le hbnz).1.trans (inv_anti₀ hx0 hxb)
+          · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+            exact (inv_anti₀ ha0 hax).trans (hinv_le (ne_of_gt ha)).2
+        · have hb0 : BinaryGrid.value p b < 0 := by
+            simpa [BinaryGrid.value_zero] using (BinaryGrid.value_lt_value_iff p b 0).2 hb
+          have hx0 : x < 0 := lt_of_le_of_lt hxb hb0
+          have ha0 : BinaryGrid.value p a < 0 := lt_of_le_of_lt hax hx0
+          have hanz : a ≠ 0 := by
+            intro h0; subst h0; simp [BinaryGrid.value_zero] at ha0
+          refine ⟨?_, ?_⟩
+          · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+            have hle : (BinaryGrid.value p b)⁻¹ ≤ x⁻¹ := by
+              have := inv_anti₀ (neg_pos.mpr hb0) (neg_le_neg hxb)
+              simpa using neg_le_neg this
+            exact (hinv_le (ne_of_lt hb)).1.trans hle
+          · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+            have hle : x⁻¹ ≤ (BinaryGrid.value p a)⁻¹ := by
+              have := inv_anti₀ (neg_pos.mpr hx0) (neg_le_neg hax)
+              simpa using neg_le_neg this
+            exact hle.trans (hinv_le hanz).2
+      · simp only [hsign, Bool.false_eq_true, ↓reduceIte]
+        exact mem_realLine p x⁻¹
   | ⟨.finite a, .posInf⟩ =>
       dsimp only
-      by_cases ha : 0 < a
-      · simp only [ha, ↓reduceIte]
+      by_cases ha : Int.blt' 0 a = true
+      · simp only [ha, ↓reduceIte, Z.shiftLeft_eq]
+        have ha' : 0 < a := by simpa [Int.blt'_eq_true] using ha
         have hax : BinaryGrid.value p a ≤ x := by
           have := hx.1; simp at this; exact this
         have ha0 : (0 : ℝ) < BinaryGrid.value p a := by
-          simpa [BinaryGrid.value_zero] using (BinaryGrid.value_lt_value_iff p 0 a).2 ha
+          simpa [BinaryGrid.value_zero] using (BinaryGrid.value_lt_value_iff p 0 a).2 ha'
         have hx0 : 0 < x := lt_of_lt_of_le ha0 hax
         refine ⟨?_, ?_⟩
         · simp only [EBound.toEReal_finite, BinaryGrid.value_zero]
           exact_mod_cast inv_nonneg.mpr hx0.le
         · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
           have hdb := BinaryGrid.divBounds_shiftLeft_bounds (α := ℝ) p (BinaryGrid.scale p) a
-            (ne_of_gt ha)
+            (ne_of_gt ha')
           have hinv : (BinaryGrid.value p a)⁻¹ = (BinaryGrid.scale p : ℝ) / (a : ℝ) := by
             simp [BinaryGrid.value]
           calc x⁻¹ ≤ (BinaryGrid.value p a)⁻¹ := inv_anti₀ ha0 hax
             _ = (BinaryGrid.scale p : ℝ) / (a : ℝ) := hinv
             _ ≤ BinaryGrid.value p (BinaryGrid.divBounds ((BinaryGrid.scale p) <<< p) a).hi := hdb.2
-      · simp only [ha, ↓reduceIte]
+      · simp only [ha, Bool.false_eq_true, ↓reduceIte]
         exact mem_realLine p x⁻¹
   | ⟨.negInf, .finite b⟩ =>
       dsimp only
-      by_cases hb : b < 0
-      · simp only [hb, ↓reduceIte]
+      by_cases hb : Int.blt' b 0 = true
+      · simp only [hb, ↓reduceIte, Z.shiftLeft_eq]
+        have hb' : b < 0 := by simpa [Int.blt'_eq_true] using hb
         have hxb : x ≤ BinaryGrid.value p b := by
           have := hx.2; simp at this; exact this
         have hb0 : BinaryGrid.value p b < 0 := by
-          simpa [BinaryGrid.value_zero] using (BinaryGrid.value_lt_value_iff p b 0).2 hb
+          simpa [BinaryGrid.value_zero] using (BinaryGrid.value_lt_value_iff p b 0).2 hb'
         have hx0 : x < 0 := lt_of_le_of_lt hxb hb0
         refine ⟨?_, ?_⟩
         · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
           have hdb := BinaryGrid.divBounds_shiftLeft_bounds (α := ℝ) p (BinaryGrid.scale p) b
-            (ne_of_lt hb)
+            (ne_of_lt hb')
           have hinv : (BinaryGrid.value p b)⁻¹ = (BinaryGrid.scale p : ℝ) / (b : ℝ) := by
             simp [BinaryGrid.value]
           calc BinaryGrid.value p (BinaryGrid.divBounds ((BinaryGrid.scale p) <<< p) b).lo
@@ -865,7 +941,7 @@ theorem mem_recip {p : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
                 simpa using neg_le_neg this
         · simp only [EBound.toEReal_finite, BinaryGrid.value_zero]
           exact_mod_cast inv_nonpos.mpr hx0.le
-      · simp only [hb, ↓reduceIte]
+      · simp only [hb, Bool.false_eq_true, ↓reduceIte]
         exact mem_realLine p x⁻¹
   | ⟨.negInf, .posInf⟩ | ⟨.negInf, .negInf⟩ | ⟨.posInf, _⟩ | ⟨.finite _, .negInf⟩ =>
       exact mem_realLine p x⁻¹
@@ -924,7 +1000,7 @@ theorem mem_pow {p : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) (n : Nat) :
                 refine ⟨?_, by simp⟩
                 simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
                 have ha : 0 ≤ BinaryGrid.value p a := by
-                  simp [hIlo, EBound.isNonneg] at hnn
+                  simp [hIlo, EBound.isNonneg, Int.ble'_eq_true] at hnn
                   simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 a).2 hnn
                 have hax : BinaryGrid.value p a ≤ x := by
                   have := hx.1; simp [hIlo] at this; exact this
@@ -946,7 +1022,7 @@ theorem mem_pow {p : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) (n : Nat) :
                   refine ⟨?_, by simp⟩
                   simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
                   have hb : BinaryGrid.value p b ≤ 0 := by
-                    simp [hIhi, EBound.isNonpos] at hnp
+                    simp [hIhi, EBound.isNonpos, Int.ble'_eq_true] at hnp
                     simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p b 0).2 hnp
                   have hxb : x ≤ BinaryGrid.value p b := by
                     have := hx.2; simp [hIhi] at this; exact this
@@ -1027,7 +1103,7 @@ theorem mem_mulPow2 {p : Nat} {x : ℝ} {I : SInterval} (k : Int) (hx : mem p x 
         | .negInf => simp
         | .posInf => have := hx.1; simp [hIlo] at this
         | .finite a =>
-            simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+            simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff, Z.shiftLeft_eq]
             have hax : BinaryGrid.value p a ≤ x := by
               have := hx.1; simp [hIlo] at this; exact this
             have hval : BinaryGrid.value p (a <<< m) = BinaryGrid.value p a * (2 : ℝ) ^ m := by
@@ -1038,7 +1114,7 @@ theorem mem_mulPow2 {p : Nat} {x : ℝ} {I : SInterval} (k : Int) (hx : mem p x 
         | .posInf => simp
         | .negInf => have := hx.2; simp [hIhi] at this
         | .finite b =>
-            simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+            simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff, Z.shiftLeft_eq]
             have hxb : x ≤ BinaryGrid.value p b := by
               have := hx.2; simp [hIhi] at this; exact this
             have hval : BinaryGrid.value p (b <<< m) = BinaryGrid.value p b * (2 : ℝ) ^ m := by

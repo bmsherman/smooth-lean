@@ -361,13 +361,8 @@ private theorem allUpTo_true {p : Nat → Bool} {n : Nat} :
 
 private theorem fs_iff {d : Nat} {ds : Shape} (j : Carrier (d :: ds)) :
     Carrier.isFullySmooth (d :: ds) j = true ↔
-      j.smooth = true ∧ ∀ k : Fin (d + 1), Carrier.isFullySmooth ds (j.get k) = true := by
-  simp only [Carrier.isFullySmooth, Bool.and_eq_true, allUpTo_true]
-  constructor
-  · rintro ⟨hsm, hsub⟩
-    exact ⟨hsm, fun k => by simpa [k.2] using hsub k.1 k.2⟩
-  · rintro ⟨hsm, hsub⟩
-    exact ⟨hsm, fun k hk => by simpa [hk] using hsub ⟨k, hk⟩⟩
+      j.smooth = true ∧ ∀ k : Fin (d + 1), Carrier.isFullySmooth ds (j.get k) = true :=
+  Carrier.isFullySmooth_iff j
 
 private theorem fs_head0 (pre s : Shape) (c : Carrier (pre ++ s))
     (h : Carrier.isFullySmooth (pre ++ s) c = true) :
@@ -401,7 +396,7 @@ private theorem head0_liftPrefix (ext s : Shape) (c : Carrier s) :
 
 private theorem nonsmoothValue_not_fs (d : Nat) (ds : Shape) (I : SInterval) :
     Carrier.isFullySmooth (d :: ds) (Smooth.Optimize.nonsmoothValue (d :: ds) I) = false := by
-  simp [Carrier.isFullySmooth, Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn]
+  cases ds <;> simp [Carrier.isFullySmooth, Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn]
 
 private theorem head0_nonsmoothValue (pre s : Shape) (I : SInterval) :
     head0 pre s (Smooth.Optimize.nonsmoothValue (pre ++ s) I) =
@@ -421,7 +416,7 @@ private theorem head0_nonsmoothCarrier (pre s : Shape) (I : SInterval) :
 
 private theorem nonsmoothCarrier_not_fs (d : Nat) (ds : Shape) (I : SInterval) :
     Carrier.isFullySmooth (d :: ds) (Smooth.Integral.nonsmoothCarrier (d :: ds) I) = false := by
-  simp [Carrier.isFullySmooth, Smooth.Integral.nonsmoothCarrier, Jet.smooth_ofFn]
+  cases ds <;> rfl
 
 private theorem head0_add (pre s : Shape) (a b : Carrier (pre ++ s)) :
     head0 pre s (Carrier.add (pre ++ s) a b) =
@@ -599,14 +594,15 @@ private theorem not_fs_of_head {pre : Shape} {d : Nat} {ds : Shape} {c : Carrier
 private theorem evalUnary_ns (cfg : EvalConfig) (op : UnaryOp) {D : Nat} {Ds : Shape}
     (a : Carrier (D :: Ds)) (ha : Carrier.isFullySmooth (D :: Ds) a = false) :
     evalUnaryOp cfg (D :: Ds) op a = Smooth.Optimize.nonsmoothValue (D :: Ds)
-      (Carrier.valInterval (D :: Ds) (evalUnaryOpRaw cfg (D :: Ds) op a)) := by
+      (evalUnaryOpRaw cfg [] op (Carrier.valInterval (D :: Ds) a)) := by
   simp [evalUnaryOp, ha]
 
 private theorem evalBinary_ns (cfg : EvalConfig) (op : BinaryOp)
     (hop : op ≠ .max ∧ op ≠ .min) {D : Nat} {Ds : Shape} (a b : Carrier (D :: Ds))
     (hab : (Carrier.isFullySmooth (D :: Ds) a && Carrier.isFullySmooth (D :: Ds) b) = false) :
     evalBinaryOp cfg (D :: Ds) op a b = Smooth.Optimize.nonsmoothValue (D :: Ds)
-      (Carrier.valInterval (D :: Ds) (evalBinaryOpRaw cfg (D :: Ds) op a b)) := by
+      (evalBinaryOpRaw cfg [] op (Carrier.valInterval (D :: Ds) a)
+        (Carrier.valInterval (D :: Ds) b)) := by
   cases op with
   | max => exact absurd rfl hop.1
   | min => exact absurd rfl hop.2
@@ -615,7 +611,7 @@ private theorem evalBinary_ns (cfg : EvalConfig) (op : BinaryOp)
 private theorem evalPow_ns (p : Nat) (n : Nat) {D : Nat} {Ds : Shape} (a : Carrier (D :: Ds))
     (ha : Carrier.isFullySmooth (D :: Ds) a = false) :
     evalPowNat p (D :: Ds) a (n + 1) = Smooth.Optimize.nonsmoothValue (D :: Ds)
-      (Carrier.valInterval (D :: Ds) (Carrier.pow p (D :: Ds) a (n + 1))) := by
+      (SInterval.pow p (Carrier.valInterval (D :: Ds) a) (n + 1)) := by
   simp [evalPowNat, ha]
 
 /-- The property `HasSort.flag` proves: nonsmoothness of a used variable is visible in the

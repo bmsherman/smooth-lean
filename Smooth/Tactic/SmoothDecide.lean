@@ -706,32 +706,31 @@ private partial def isPureTermFast? (tExpr : Expr) : MetaM Bool := do
     return false
   let fn := t.getAppFn
   let args := t.getAppArgs
+  let check1 (i : Nat) : MetaM Bool :=
+    match args[i]? with | some e => isPureTermFast? e | none => pure false
+  let check2 (i j : Nat) : MetaM Bool := do
+    match args[i]?, args[j]? with
+    | some a, some b => do
+        if ← isPureTermFast? a then isPureTermFast? b else pure false
+    | _, _ => pure false
+  let check3 (i j k : Nat) : MetaM Bool := do
+    match args[i]?, args[j]?, args[k]? with
+    | some a, some b, some c => do
+        if ← isPureTermFast? a then
+          if ← isPureTermFast? b then isPureTermFast? c else pure false
+        else pure false
+    | _, _, _ => pure false
   match fn.constName? with
-  | some ``Term.lam => isPureTermFast? args[3]!
-  | some ``Term.app => pure (← isPureTermFast? args[3]!) <&&> isPureTermFast? args[4]!
-  | some ``Term.letE => pure (← isPureTermFast? args[3]!) <&&> isPureTermFast? args[4]!
-  | some ``Term.pair => pure (← isPureTermFast? args[3]!) <&&> isPureTermFast? args[4]!
-  | some ``Term.fst => isPureTermFast? args[3]!
-  | some ``Term.snd => isPureTermFast? args[3]!
-  | some ``Term.intToReal => isPureTermFast? args[1]!
+  | some ``Term.lam | some ``Term.fst | some ``Term.snd => check1 3
+  | some ``Term.app | some ``Term.letE | some ``Term.pair | some ``Term.natRec => check2 3 4
+  | some ``Term.intToReal | some ``Term.sNot | some ``Term.gaussianIntegral => check1 1
   | some ``Term.intAdd | some ``Term.intSub | some ``Term.intMul
-  | some ``Term.intLe | some ``Term.intEq =>
-      pure (← isPureTermFast? args[1]!) <&&> isPureTermFast? args[2]!
-  | some ``Term.ifBool =>
-      pure (← isPureTermFast? args[2]!) <&&> pure (← isPureTermFast? args[3]!) <&&>
-        isPureTermFast? args[4]!
-  | some ``Term.natRec => pure (← isPureTermFast? args[3]!) <&&> isPureTermFast? args[4]!
-  | some ``Term.unaryOp => isPureTermFast? args[2]!
-  | some ``Term.binaryOp => pure (← isPureTermFast? args[2]!) <&&> isPureTermFast? args[3]!
-  | some ``Term.powNat => isPureTermFast? args[2]!
-  | some ``Term.ltReal | some ``Term.gtReal | some ``Term.sAnd | some ``Term.sOr =>
-      pure (← isPureTermFast? args[1]!) <&&> isPureTermFast? args[2]!
-  | some ``Term.sNot => isPureTermFast? args[1]!
-  | some ``Term.deriv => pure (← isPureTermFast? args[1]!) <&&> isPureTermFast? args[2]!
-  | some ``Term.nthDeriv => pure (← isPureTermFast? args[2]!) <&&> isPureTermFast? args[3]!
-  | some ``Term.gaussianIntegral => isPureTermFast? args[1]!
-  | some ``Term.gammaExpectation | some ``Term.poissonExpectation =>
-      pure (← isPureTermFast? args[1]!) <&&> isPureTermFast? args[2]!
+  | some ``Term.intLe | some ``Term.intEq
+  | some ``Term.ltReal | some ``Term.gtReal | some ``Term.sAnd | some ``Term.sOr
+  | some ``Term.deriv | some ``Term.gammaExpectation | some ``Term.poissonExpectation => check2 1 2
+  | some ``Term.ifBool => check3 2 3 4
+  | some ``Term.unaryOp | some ``Term.powNat => check1 2
+  | some ``Term.binaryOp | some ``Term.nthDeriv => check2 2 3
   | _ => return false
 
 private def runTacticSyntaxOnMVar (mvar : MVarId) (tac : Syntax) : MetaM (List MVarId) :=
@@ -1131,8 +1130,16 @@ private def assignIfDefEq (mvar : MVarId) (proof : Expr) : MetaM Bool := do
     return true
   return false
 
+private def mkBoolTrueProof (native : Bool) (chkExpr : Expr) : MetaM Expr := do
+  if native then
+    match ← nativeEqTrue `smooth_decide chkExpr (axiomDeclRange? := (← getRef)) with
+    | .success proof => return proof
+    | .notTrue => throwError "smooth_decide!: native evaluation returned false on {chkExpr}"
+  else
+    mkKernelBoolTrueProof chkExpr
+
 /-- Generate a jet cover, check it, and assign the theorem's conclusion to `mvar`. -/
-private def tryCoverProof (cfgExpr f pureExpr : Expr) (genName chkName thmName : Name)
+private def tryCoverProof (native : Bool) (cfgExpr f pureExpr : Expr) (genName chkName thmName : Name)
     (mvar : MVarId) : MetaM Bool := do
   let p := (← evalConfigExpr cfgExpr).prec
   let pLit := mkNatLit p
@@ -1140,8 +1147,8 @@ private def tryCoverProof (cfgExpr f pureExpr : Expr) (genName chkName thmName :
   let cellsExpr := toExpr cells
   let chkExpr := mkApp3 (mkConst chkName) pLit cellsExpr f
   unless ← evalBoolExpr chkExpr do return false
-  let hPure ← mkKernelBoolTrueProof pureExpr
-  let hChk ← mkKernelBoolTrueProof chkExpr
+  let hPure ← mkBoolTrueProof native pureExpr
+  let hChk ← mkBoolTrueProof native chkExpr
   assignIfDefEq mvar (mkAppN (mkConst thmName) #[pLit, cellsExpr, f, hPure, hChk])
 
 private def tryReflectiveRegularity (k : MetaM Bool) : MetaM Bool := do
@@ -1154,36 +1161,39 @@ private def tryReflectiveRegularity (k : MetaM Bool) : MetaM Bool := do
     restoreState saved
     return false
 
-private def dischargeContinuousOnReflective (cfgExpr f : Expr) (mvar : MVarId) : MetaM Unit := do
+private def dischargeContinuousOnReflective (native : Bool) (cfgExpr f : Expr) (mvar : MVarId) :
+    MetaM Unit := do
   let solved ← tryReflectiveRegularity do
     let some (pureExpr, isSBool) ← closedPureFn? f | return false
     if isSBool then
-      tryCoverProof cfgExpr f pureExpr ``genCoverSmoothSBool ``coverSmoothSBool
+      tryCoverProof native cfgExpr f pureExpr ``genCoverSmoothSBool ``coverSmoothSBool
         ``continuousOn_of_coverSmoothSBool mvar
     else
-      tryCoverProof cfgExpr f pureExpr ``genCoverSmooth ``coverSmooth
+      tryCoverProof native cfgExpr f pureExpr ``genCoverSmooth ``coverSmooth
         ``continuousOn_of_coverSmooth mvar
   unless solved do dischargeContinuousOnGoal mvar
 
-private def dischargeDifferentiableOnReflective (cfgExpr f : Expr) (mvar : MVarId) :
+private def dischargeDifferentiableOnReflective (native : Bool) (cfgExpr f : Expr) (mvar : MVarId) :
     MetaM Unit := do
   let solved ← tryReflectiveRegularity do
     let some (pureExpr, false) ← closedPureFn? f | return false
-    tryCoverProof cfgExpr f pureExpr ``genCoverSmooth ``coverSmooth
+    tryCoverProof native cfgExpr f pureExpr ``genCoverSmooth ``coverSmooth
       ``differentiableOn_of_coverSmooth mvar
   unless solved do dischargeDifferentiableOnGoal mvar
 
-private def dischargeMonoOrAntiReflective (cfgExpr f : Expr) (mvar : MVarId) : MetaM Unit := do
+private def dischargeMonoOrAntiReflective (native : Bool) (cfgExpr f : Expr) (mvar : MVarId) :
+    MetaM Unit := do
   let solved ← tryReflectiveRegularity do
     let some (pureExpr, false) ← closedPureFn? f | return false
-    if ← tryCoverProof cfgExpr f pureExpr ``genCoverMonotone ``coverMonotone
+    if ← tryCoverProof native cfgExpr f pureExpr ``genCoverMonotone ``coverMonotone
         ``monotoneOr_of_coverMonotone mvar then
       return true
-    tryCoverProof cfgExpr f pureExpr ``genCoverAntitone ``coverAntitone
+    tryCoverProof native cfgExpr f pureExpr ``genCoverAntitone ``coverAntitone
       ``antitoneOr_of_coverAntitone mvar
   unless solved do dischargeMonoOrAntiOnGoal mvar
 
-private def dischargeRootExistsReflective (cfgExpr f : Expr) (mvar : MVarId) : MetaM Unit := do
+private def dischargeRootExistsReflective (native : Bool) (cfgExpr f : Expr) (mvar : MVarId) :
+    MetaM Unit := do
   let solved ← tryReflectiveRegularity do
     let some (pureExpr, false) ← closedPureFn? f | return false
     let p := (← evalConfigExpr cfgExpr).prec
@@ -1192,13 +1202,13 @@ private def dischargeRootExistsReflective (cfgExpr f : Expr) (mvar : MVarId) : M
     let zExpr := toExpr z
     let chkExpr := mkApp3 (mkConst ``rootWitness) pLit zExpr f
     unless ← evalBoolExpr chkExpr do return false
-    let hPure ← mkKernelBoolTrueProof pureExpr
-    let hChk ← mkKernelBoolTrueProof chkExpr
+    let hPure ← mkBoolTrueProof native pureExpr
+    let hChk ← mkBoolTrueProof native chkExpr
     assignIfDefEq mvar (mkAppN (mkConst ``exists_nonpos_of_rootWitness) #[pLit, zExpr, f, hPure, hChk])
   unless solved do dischargeRootExistsGoal mvar
 
 /-- Prove regularity of `∫∫ body` from a jet cover of the square its two binders range over. -/
-private def tryNestedIntegralRegular (cfgExpr f : Expr) (mvar : MVarId) : MetaM Bool :=
+private def tryNestedIntegralRegular (native : Bool) (cfgExpr f : Expr) (mvar : MVarId) : MetaM Bool :=
   tryReflectiveRegularity do
     let f ← instantiateMVars f
     if f.hasFVar || f.hasMVar then return false
@@ -1215,11 +1225,12 @@ private def tryNestedIntegralRegular (cfgExpr f : Expr) (mvar : MVarId) : MetaM 
     let cellsExpr := toExpr cells
     let chkExpr := mkApp3 (mkConst ``checkNestedIntegral) pLit cellsExpr body
     unless ← evalBoolExpr chkExpr do return false
-    let hChk ← mkKernelBoolTrueProof chkExpr
+    let hChk ← mkBoolTrueProof native chkExpr
     assignIfDefEq mvar (mkAppN (mkConst ``termRegularWith_nested_of_check)
       #[cfgExpr, pLit, cellsExpr, body, hChk])
 
-private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mvar : MVarId) : MetaM Unit := do
+private partial def proveTermRegularWithMVar (native : Bool) (cfgExpr tExpr henvExpr : Expr)
+    (mvar : MVarId) : MetaM Unit := do
   let tExpr := (← instantiateMVars tExpr).consumeMData
   if ← isPureTermFast? tExpr then
     let tac ← `(tactic| exact Smooth.Lang.termRegularWith_of_isPureTerm _ (by decide) _ _ _ _)
@@ -1234,11 +1245,16 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mv
     if shouldUnfold then whnf tExpr else pure tExpr
   let fn := tReduced.getAppFn
   let args := tReduced.getAppArgs
+  let arg (i : Nat) : MetaM Expr :=
+    match args[i]? with
+    | some e => pure e
+    | none => throwError "proveTermRegularWithMVar: unexpected arity ({args.size}) for{indentExpr tReduced}"
   match fn.constName? with
   | some ``Term.var | some ``Term.unitLit | some ``Term.ratLit | some ``Term.pi
   | some ``Term.intLit | some ``Term.boolLit | some ``Term.sboolLit =>
       mvar.assign (mkConst ``True.intro)
   | some ``Term.lam =>
+      let body ← arg 3
       let (fvs, bodyMVar) ← mvar.introN 7
       let extFv := fvs[0]!
       let hdropFv := fvs[4]!
@@ -1248,78 +1264,89 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mv
           #[none, none, some (mkFVar extFv), none, none, none, none, some (mkFVar hdropFv),
             none, none, some henvExpr]
         mkAppM ``EnvSound.cons #[mkFVar hargFv, hlft]
-      proveTermRegularWithMVar cfgExpr args[3]! henvNext bodyMVar
+      proveTermRegularWithMVar native cfgExpr body henvNext bodyMVar
   | some ``Term.app =>
+      let a3 ← arg 3; let a4 ← arg 4
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for app"
-      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g1
-      proveTermRegularWithMVar cfgExpr args[4]! henvExpr g2
+      proveTermRegularWithMVar native cfgExpr a3 henvExpr g1
+      proveTermRegularWithMVar native cfgExpr a4 henvExpr g2
   | some ``Term.letE =>
+      let a3 ← arg 3; let a4 ← arg 4
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for letE"
-      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g1
+      proveTermRegularWithMVar native cfgExpr a3 henvExpr g1
       let hregE ← instantiateMVars (mkMVar g1)
       let henvNext ← g2.withContext do
         let hvE ← mkAppOptM ``eval_sound_with
-          #[some cfgExpr, none, none, none, some args[3]!, none, none, none, some henvExpr, some hregE]
+          #[some cfgExpr, none, none, none, some a3, none, none, none, some henvExpr, some hregE]
         mkAppM ``EnvSound.cons #[hvE, henvExpr]
-      proveTermRegularWithMVar cfgExpr args[4]! henvNext g2
+      proveTermRegularWithMVar native cfgExpr a4 henvNext g2
   | some ``Term.pair =>
+      let a3 ← arg 3; let a4 ← arg 4
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for pair"
-      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g1
-      proveTermRegularWithMVar cfgExpr args[4]! henvExpr g2
-  | some ``Term.fst => proveTermRegularWithMVar cfgExpr args[3]! henvExpr mvar
-  | some ``Term.snd => proveTermRegularWithMVar cfgExpr args[3]! henvExpr mvar
-  | some ``Term.intToReal => proveTermRegularWithMVar cfgExpr args[1]! henvExpr mvar
+      proveTermRegularWithMVar native cfgExpr a3 henvExpr g1
+      proveTermRegularWithMVar native cfgExpr a4 henvExpr g2
+  | some ``Term.fst | some ``Term.snd =>
+      proveTermRegularWithMVar native cfgExpr (← arg 3) henvExpr mvar
+  | some ``Term.intToReal | some ``Term.sNot | some ``Term.gaussianIntegral =>
+      proveTermRegularWithMVar native cfgExpr (← arg 1) henvExpr mvar
   | some ``Term.intAdd | some ``Term.intSub | some ``Term.intMul
   | some ``Term.intLe | some ``Term.intEq =>
+      let a1 ← arg 1; let a2 ← arg 2
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for int binop"
-      proveTermRegularWithMVar cfgExpr args[1]! henvExpr g1
-      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g2
+      proveTermRegularWithMVar native cfgExpr a1 henvExpr g1
+      proveTermRegularWithMVar native cfgExpr a2 henvExpr g2
   | some ``Term.ifBool =>
+      let a2 ← arg 2; let a3 ← arg 3; let a4 ← arg 4
       let [gc, gt, ge] ← mvar.apply (mkConst ``termRegularWith_ifBool_both)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for ifBool"
-      proveTermRegularWithMVar cfgExpr args[2]! henvExpr gc
-      proveTermRegularWithMVar cfgExpr args[3]! henvExpr gt
-      proveTermRegularWithMVar cfgExpr args[4]! henvExpr ge
+      proveTermRegularWithMVar native cfgExpr a2 henvExpr gc
+      proveTermRegularWithMVar native cfgExpr a3 henvExpr gt
+      proveTermRegularWithMVar native cfgExpr a4 henvExpr ge
   | some ``Term.natRec =>
+      let a3 ← arg 3; let a4 ← arg 4
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for natRec"
-      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g1
-      proveTermRegularWithMVar cfgExpr args[4]! henvExpr g2
-  | some ``Term.unaryOp => proveTermRegularWithMVar cfgExpr args[2]! henvExpr mvar
+      proveTermRegularWithMVar native cfgExpr a3 henvExpr g1
+      proveTermRegularWithMVar native cfgExpr a4 henvExpr g2
+  | some ``Term.unaryOp | some ``Term.powNat =>
+      proveTermRegularWithMVar native cfgExpr (← arg 2) henvExpr mvar
   | some ``Term.binaryOp =>
+      let a2 ← arg 2; let a3 ← arg 3
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for binaryOp"
-      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g1
-      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g2
-  | some ``Term.powNat => proveTermRegularWithMVar cfgExpr args[2]! henvExpr mvar
+      proveTermRegularWithMVar native cfgExpr a2 henvExpr g1
+      proveTermRegularWithMVar native cfgExpr a3 henvExpr g2
   | some ``Term.ltReal | some ``Term.gtReal | some ``Term.sAnd | some ``Term.sOr =>
+      let a1 ← arg 1; let a2 ← arg 2
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for sbool binop"
-      proveTermRegularWithMVar cfgExpr args[1]! henvExpr g1
-      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g2
-  | some ``Term.sNot => proveTermRegularWithMVar cfgExpr args[1]! henvExpr mvar
+      proveTermRegularWithMVar native cfgExpr a1 henvExpr g1
+      proveTermRegularWithMVar native cfgExpr a2 henvExpr g2
   | some ``Term.deriv =>
+      let a1 ← arg 1; let a2 ← arg 2
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for deriv"
-      proveTermRegularWithMVar cfgExpr args[1]! henvExpr g1
-      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g2
+      proveTermRegularWithMVar native cfgExpr a1 henvExpr g1
+      proveTermRegularWithMVar native cfgExpr a2 henvExpr g2
   | some ``Term.nthDeriv =>
+      let a2 ← arg 2; let a3 ← arg 3
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for nthDeriv"
-      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g1
-      proveTermRegularWithMVar cfgExpr args[3]! henvExpr g2
-  | some ``Term.gaussianIntegral => proveTermRegularWithMVar cfgExpr args[1]! henvExpr mvar
+      proveTermRegularWithMVar native cfgExpr a2 henvExpr g1
+      proveTermRegularWithMVar native cfgExpr a3 henvExpr g2
   | some ``Term.gammaExpectation | some ``Term.poissonExpectation =>
+      let a1 ← arg 1; let a2 ← arg 2
       let [g1, g2] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for expectation"
-      proveTermRegularWithMVar cfgExpr args[1]! henvExpr g1
-      proveTermRegularWithMVar cfgExpr args[2]! henvExpr g2
+      proveTermRegularWithMVar native cfgExpr a1 henvExpr g1
+      proveTermRegularWithMVar native cfgExpr a2 henvExpr g2
   | some ``Term.integral01 =>
-      if ← tryNestedIntegralRegular cfgExpr args[1]! mvar then
+      let a1 ← arg 1
+      if ← tryNestedIntegralRegular native cfgExpr a1 mvar then
         return
       let saved ← saveState
       let nilRes? ← try
@@ -1330,46 +1357,49 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mv
         pure none
       match nilRes? with
       | some [gf, gc] =>
-          proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
-          dischargeContinuousOnReflective cfgExpr args[1]! gc
+          proveTermRegularWithMVar native cfgExpr a1 henvExpr gf
+          dischargeContinuousOnReflective native cfgExpr a1 gc
       | _ =>
           let [gf, gc, gs, ghenv] ← mvar.apply (mkConst ``termRegularWith_integral01_of_smoothCond)
             | throwError "proveTermRegularWithMVar: unexpected subgoals for integral01"
           ghenv.assign henvExpr
-          proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
+          proveTermRegularWithMVar native cfgExpr a1 henvExpr gf
           dischargeContinuousOnGoal gc
-          dischargeIntegralSmoothCondGoal cfgExpr args[1]! gs
+          dischargeIntegralSmoothCondGoal cfgExpr a1 gs
   | some ``Term.max01 | some ``Term.min01 | some ``Term.argmax01
   | some ``Term.argmin01 | some ``Term.forall01 | some ``Term.exists01 =>
+      let a1 ← arg 1
       let [gf, gc] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for compact op"
-      proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
-      dischargeContinuousOnReflective cfgExpr args[1]! gc
+      proveTermRegularWithMVar native cfgExpr a1 henvExpr gf
+      dischargeContinuousOnReflective native cfgExpr a1 gc
   | some ``Term.cutRoot =>
+      let a1 ← arg 1
       let [gf, rest1] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for cutRoot"
-      proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
+      proveTermRegularWithMVar native cfgExpr a1 henvExpr gf
       let [gc, rest2] ← rest1.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for cutRoot (2)"
-      dischargeContinuousOnReflective cfgExpr args[1]! gc
+      dischargeContinuousOnReflective native cfgExpr a1 gc
       let [gd, rest3] ← rest2.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for cutRoot (3)"
-      dischargeDifferentiableOnReflective cfgExpr args[1]! gd
+      dischargeDifferentiableOnReflective native cfgExpr a1 gd
       let [gm, gr] ← rest3.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for cutRoot (4)"
-      dischargeMonoOrAntiReflective cfgExpr args[1]! gm
-      dischargeRootExistsReflective cfgExpr args[1]! gr
+      dischargeMonoOrAntiReflective native cfgExpr a1 gm
+      dischargeRootExistsReflective native cfgExpr a1 gr
   | some ``Term.firstRoot =>
+      let a1 ← arg 1
       let [gf, rest1] ← mvar.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for firstRoot"
-      proveTermRegularWithMVar cfgExpr args[1]! henvExpr gf
+      proveTermRegularWithMVar native cfgExpr a1 henvExpr gf
       let [gc, rest2] ← rest1.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for firstRoot (2)"
-      dischargeContinuousOnReflective cfgExpr args[1]! gc
+      dischargeContinuousOnReflective native cfgExpr a1 gc
       let [gd, gr] ← rest2.apply (mkConst ``And.intro)
         | throwError "proveTermRegularWithMVar: unexpected subgoals for firstRoot (3)"
-      dischargeDifferentiableOnReflective cfgExpr args[1]! gd
-      dischargeRootExistsReflective cfgExpr args[1]! gr
+      dischargeDifferentiableOnReflective native cfgExpr a1 gd
+      dischargeRootExistsReflective native cfgExpr a1 gr
   | _ =>
       throwError "proveTermRegular: unsupported term constructor{indentExpr tReduced}"
 
@@ -1377,7 +1407,7 @@ private partial def proveTermRegularWithMVar (cfgExpr tExpr henvExpr : Expr) (mv
     `t : Term [] τ`. Uses the instant `termRegular_of_isPureTerm` fast path when `IsPureTerm t = true`,
     then the typed `checkReg` path, and structural decomposition + `fun_prop` / `continuity`
     otherwise. -/
-def proveTermRegular (cfgExpr tExpr : Expr) : MetaM Expr := do
+def proveTermRegular (cfgExpr tExpr : Expr) (native : Bool := false) : MetaM Expr := do
   let tType ← whnf (← inferType tExpr)
   let some τExpr := tType.getAppArgs[1]?
     | throwError "proveTermRegular: expected Term [] τ, got {tType}"
@@ -1391,7 +1421,7 @@ def proveTermRegular (cfgExpr tExpr : Expr) : MetaM Expr := do
   -- Typed path: a single reflected check replaces per-constructor `fun_prop` obligations.
   let typedCheck := mkApp3 (mkConst ``Smooth.Lang.Typed.checkReg) mkNilSTy τExpr tExpr
   if ← (try evalBoolExpr typedCheck catch _ => pure false) then
-    let hTyped ← mkKernelBoolTrueProof typedCheck
+    let hTyped ← mkBoolTrueProof native typedCheck
     return mkAppN (mkConst ``Smooth.Lang.Typed.termRegular_of_checkReg)
       #[cfgExpr, τExpr, tExpr, hTyped]
   let goalTy := mkAppN (mkConst ``TermRegular) #[cfgExpr, mkNilShape, mkNilSTy, τExpr, tExpr, denNil]
@@ -1400,7 +1430,7 @@ def proveTermRegular (cfgExpr tExpr : Expr) : MetaM Expr := do
     | throwError "proveTermRegular: internal error applying termRegular_closed_of_with"
   let precExpr := mkApp (mkConst ``EvalConfig.prec) cfgExpr
   let henv0 := mkAppN (mkConst ``EnvSound.nil) #[cfgExpr, precExpr, mkNilShape, mkConst ``Unit.unit, denNil]
-  proveTermRegularWithMVar cfgExpr tExpr henv0 withMVar
+  proveTermRegularWithMVar native cfgExpr tExpr henv0 withMVar
   instantiateMVars mvar
 
 /-! ### Pretty Printing for `SInterval` -/
@@ -1506,19 +1536,15 @@ private def nestedIntegralConfigs : List EvalConfig :=
 private def boundedConfigsFor (term : Expr) (configs : List EvalConfig) : List EvalConfig :=
   if configs.length > 1 && hasNestedIntegral term then nestedIntegralConfigs else configs
 
-private def mkBoolTrueProof (native : Bool) (chkExpr : Expr) : MetaM Expr := do
-  if native then
-    match ← nativeEqTrue `smooth_decide chkExpr (axiomDeclRange? := (← getRef)) with
-    | .success proof => return proof
-    | .notTrue => throwError "smooth_decide!: native evaluation returned false on {chkExpr}"
-  else
-    mkKernelBoolTrueProof chkExpr
-
-private def diagnoseInterval (cfg : EvalConfig) (termExpr : Expr) (isSBool : Bool) : MetaM String := do
+private def diagnoseIntervalWith (cfg : EvalConfig) (termExpr : Expr) (isSBool : Bool) :
+    MetaM (SInterval × String) := do
   let cfgExpr := mkEvalConfigExpr cfg
   let evalApp := mkApp2 (mkConst (if isSBool then ``evalClosedSBool else ``evalClosed)) cfgExpr termExpr
   let iv ← evalSIntervalExpr evalApp
-  return formatSInterval cfg.prec iv
+  return (iv, formatSInterval cfg.prec iv)
+
+private def diagnoseInterval (cfg : EvalConfig) (termExpr : Expr) (isSBool : Bool) : MetaM String :=
+  return (← diagnoseIntervalWith cfg termExpr isSBool).2
 
 /-- Finite endpoints of an interval as rationals. -/
 private def intervalRats (p : Nat) (I : SInterval) : Option Rat × Option Rat :=
@@ -1654,7 +1680,7 @@ private def trySolveDynamicFirstRoot? (configs : List EvalConfig) (native : Bool
           let icc ← mkAppM ``Set.Icc #[r0, r1]
           mkAppM ``ContinuousOn #[fDen, icc]
         let contMVar ← mkFreshExprMVar contTy
-        dischargeContinuousOnReflective (mkEvalConfigExpr { prec := cert.p }) tf contMVar.mvarId!
+        dischargeContinuousOnReflective native (mkEvalConfigExpr { prec := cert.p }) tf contMVar.mvarId!
         let hcont ← instantiateMVars contMVar
         let hchk ← mkBoolTrueProof native chkExpr
         return some (mkAppN (mkConst ``mem_Icc_of_checkFirstRootInIcc)
@@ -1693,10 +1719,9 @@ private def solveClosedBound (configs : List EvalConfig) (native : Bool)
   let configs := boundedConfigsFor txWork configs
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
-      let ivStr ← diagnoseInterval lastCfg txWork false
-      let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosed) (mkEvalConfigExpr lastCfg) txWork)
+      let (iv, ivStr) ← diagnoseIntervalWith lastCfg txWork false
       throwError "smooth_decide failed to certify bound [{ratToDecimalString qLo}, {ratToDecimalString qHi}]; computed enclosure at prec {lastCfg.prec}: {ivStr}{boundDiagnosis lastCfg.prec iv (some qLo) (some qHi)}"
-  let hreg ← proveTermRegular cfgExpr txWork
+  let hreg ← proveTermRegular cfgExpr txWork native
   let hchk ← mkBoolTrueProof native chkExpr
   let hmem := mkAppN (mkConst ``mem_Icc_of_checkClosedBound) #[cfgExpr, txWork, qLoExpr, qHiExpr, hreg, hchk]
   wrapMem hmem
@@ -1712,10 +1737,9 @@ private def solveClosedLower (configs : List EvalConfig) (native : Bool)
   let configs := boundedConfigsFor txWork configs
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
-      let ivStr ← diagnoseInterval lastCfg txWork false
-      let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosed) (mkEvalConfigExpr lastCfg) txWork)
+      let (iv, ivStr) ← diagnoseIntervalWith lastCfg txWork false
       throwError "smooth_decide failed to certify lower bound {ratToDecimalString qLo} ≤ ...; computed enclosure at prec {lastCfg.prec}: {ivStr}{boundDiagnosis lastCfg.prec iv (some qLo) none}"
-  let hreg ← proveTermRegular cfgExpr txWork
+  let hreg ← proveTermRegular cfgExpr txWork native
   let hchk ← mkBoolTrueProof native chkExpr
   let hle := mkAppN (mkConst ``le_of_checkClosedLower) #[cfgExpr, txWork, qLoExpr, hreg, hchk]
   let hx' ← match hden? with
@@ -1735,10 +1759,9 @@ private def solveClosedUpper (configs : List EvalConfig) (native : Bool)
   let configs := boundedConfigsFor txWork configs
   let some (_, cfgExpr, chkExpr) ← findPassingConfig configs mkCheck
     | let lastCfg := configs.getLastD {}
-      let ivStr ← diagnoseInterval lastCfg txWork false
-      let iv ← evalSIntervalExpr (mkApp2 (mkConst ``evalClosed) (mkEvalConfigExpr lastCfg) txWork)
+      let (iv, ivStr) ← diagnoseIntervalWith lastCfg txWork false
       throwError "smooth_decide failed to certify upper bound ... ≤ {ratToDecimalString qHi}; computed enclosure at prec {lastCfg.prec}: {ivStr}{boundDiagnosis lastCfg.prec iv none (some qHi)}"
-  let hreg ← proveTermRegular cfgExpr txWork
+  let hreg ← proveTermRegular cfgExpr txWork native
   let hchk ← mkBoolTrueProof native chkExpr
   let hle := mkAppN (mkConst ``le_of_checkClosedUpper) #[cfgExpr, txWork, qHiExpr, hreg, hchk]
   let hx' ← match hden? with
@@ -1759,7 +1782,7 @@ private def solveClosedSBoolPos (configs : List EvalConfig) (native : Bool)
     | let lastCfg := configs.getLastD {}
       let ivStr ← diagnoseInterval lastCfg termWork true
       throwError "smooth_decide failed to certify positivity of smooth boolean; computed enclosure at prec {lastCfg.prec}: {ivStr}"
-  let hreg ← proveTermRegular cfgExpr termWork
+  let hreg ← proveTermRegular cfgExpr termWork native
   let hchk ← mkBoolTrueProof native chkExpr
   let hpos := mkAppN (mkConst ``pos_of_checkClosedSBoolPos) #[cfgExpr, termWork, hreg, hchk]
   let hpos' := match hden? with

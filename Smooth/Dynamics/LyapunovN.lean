@@ -613,7 +613,8 @@ theorem quad_nonneg_of_ldl {e : MExpr n} {c r : Fin n → ℚ} {x : Fin n → �
 /-- A cell passes by diagonal dominance or, failing that, by exact `LDLᵀ`. -/
 def cellQuad (e : MExpr n) (c r : Fin n → ℚ) : Bool :=
   (List.finRange n).all (fun i => decide (0 < rowMargin e c r i)) ||
-    ldlPos (shifted e c r) (List.finRange n)
+    let S := buildRows (shifted e c r)
+    ldlPos (readRows S) (List.finRange n)
 
 /-- Checks `0 ≤ e` on the box of radius `ρ` around `0`. -/
 def quadOn (e : MExpr n) (fuel : ℕ) (ρ : Fin n → ℚ) : Bool :=
@@ -638,7 +639,8 @@ theorem quadOn_sound {e : MExpr n} {fuel : ℕ} {ρ : Fin n → ℚ} (h : quadOn
       intro i j
       simp only [entry, MExpr.denote]
       ring
-    · exact quad_nonneg_of_ldl hy hl x
+    · simp only [readRows_buildRows, freeze_eq] at hl
+      exact quad_nonneg_of_ldl hy hl x
   have hexp : e.denote x = ∑ i, ∑ j, ((e.slopeE i).slopeE j).denote x * x i * x j := by
     rw [e.denote_eq_slopes x, h0]
     simp only [Rat.cast_zero, zero_add]

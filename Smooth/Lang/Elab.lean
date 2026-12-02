@@ -216,6 +216,16 @@ def isBareNumLit : TSyntax `smooth_term → Bool
   | `(smooth_term| $_:num) => true
   | _ => false
 
+def isBareSignedNumLit : TSyntax `smooth_term → Bool
+  | `(smooth_term| $_:num) => true
+  | `(smooth_term| -$_:num) => true
+  | _ => false
+
+def isBareBoolLit : TSyntax `smooth_term → Bool
+  | `(smooth_term| true) => true
+  | `(smooth_term| false) => true
+  | _ => false
+
 /-- Map a builtin unary function name to its `UnaryOp` constant `Expr`. -/
 def unaryOpExprOfName? : Name → Option Expr
   | `neg => some (mkConst ``UnaryOp.neg)
@@ -492,8 +502,12 @@ partial def elabSmoothTerm (ctx : List (Name × Expr)) (stx : TSyntax `smooth_te
         let ff := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.false)
         let tm := mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm bRes.tm ff
         finish ⟨mkConst ``STy.bool, tm⟩
-      else
-        let aRes ← elabSmoothTerm ctx a expectedTy?
+      else if ← isKnownConst expectedTy? ``STy.sbool then
+        let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.sbool))
+        let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.sbool))
+        finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sAnd) γ aRes.tm bRes.tm⟩
+      else if !isBareBoolLit a then
+        let aRes ← elabSmoothTerm ctx a none
         if ← isKnownConst (some aRes.ty) ``STy.bool then
           let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.bool))
           let ff := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.false)
@@ -503,6 +517,17 @@ partial def elabSmoothTerm (ctx : List (Name × Expr)) (stx : TSyntax `smooth_te
           unifySTy a aRes.ty (mkConst ``STy.sbool)
           let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.sbool))
           finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sAnd) γ aRes.tm bRes.tm⟩
+      else
+        let bRes ← elabSmoothTerm ctx b none
+        if ← isKnownConst (some bRes.ty) ``STy.bool then
+          let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.bool))
+          let ff := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.false)
+          let tm := mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm bRes.tm ff
+          finish ⟨mkConst ``STy.bool, tm⟩
+        else
+          unifySTy b bRes.ty (mkConst ``STy.sbool)
+          let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.sbool))
+          finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sAnd) γ aRes.tm bRes.tm⟩
 
   | `(smooth_term| $a:smooth_term || $b:smooth_term) =>
       if ← isKnownConst expectedTy? ``STy.bool then
@@ -511,8 +536,12 @@ partial def elabSmoothTerm (ctx : List (Name × Expr)) (stx : TSyntax `smooth_te
         let tt := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.true)
         let tm := mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm tt bRes.tm
         finish ⟨mkConst ``STy.bool, tm⟩
-      else
-        let aRes ← elabSmoothTerm ctx a expectedTy?
+      else if ← isKnownConst expectedTy? ``STy.sbool then
+        let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.sbool))
+        let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.sbool))
+        finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sOr) γ aRes.tm bRes.tm⟩
+      else if !isBareBoolLit a then
+        let aRes ← elabSmoothTerm ctx a none
         if ← isKnownConst (some aRes.ty) ``STy.bool then
           let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.bool))
           let tt := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.true)
@@ -521,6 +550,17 @@ partial def elabSmoothTerm (ctx : List (Name × Expr)) (stx : TSyntax `smooth_te
         else
           unifySTy a aRes.ty (mkConst ``STy.sbool)
           let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.sbool))
+          finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sOr) γ aRes.tm bRes.tm⟩
+      else
+        let bRes ← elabSmoothTerm ctx b none
+        if ← isKnownConst (some bRes.ty) ``STy.bool then
+          let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.bool))
+          let tt := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.true)
+          let tm := mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm tt bRes.tm
+          finish ⟨mkConst ``STy.bool, tm⟩
+        else
+          unifySTy b bRes.ty (mkConst ``STy.sbool)
+          let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.sbool))
           finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sOr) γ aRes.tm bRes.tm⟩
 
   | `(smooth_term| fun $bs:smooth_binder* => $body:smooth_term) =>
@@ -575,7 +615,7 @@ partial def elabOverloadedArith (ctx : List (Name × Expr)) (stx : Syntax)
     let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.real))
     let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.real))
     return mkReal aRes bRes
-  else if !isBareNumLit a then
+  else if !isBareSignedNumLit a then
     let aRes ← elabSmoothTerm ctx a none
     if ← isKnownConst (some aRes.ty) ``STy.int then
       let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.int))
