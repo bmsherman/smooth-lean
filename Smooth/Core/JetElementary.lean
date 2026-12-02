@@ -1267,23 +1267,22 @@ private theorem soundAt_rpow_of_hasSmoothImp {p : Nat} {s : Shape} {x c : Carrie
         exact soundAt_congr hev hc
       · refine ⟨ih hx.1 himp.2 hpos hc.1, fun h => by simp [hsm] at h⟩
 
-/-- Verified real power `x ^ a = exp (a * log x)` on `Carrier s` when `valInterval s x` is
-    strictly positive; falls back to `Carrier.realLine s` otherwise. -/
-def positivePow (p : Nat) (s : Shape) (x a : Carrier s) : Carrier s :=
+/-- Verified real power `x ^ a = exp (a * log x)` on `Carrier s` with explicit Taylor depth
+    `terms` when `valInterval s x` is strictly positive; falls back to `Carrier.realLine s`
+    otherwise. -/
+def positivePowWithTerms (p terms : Nat) (s : Shape) (x a : Carrier s) : Carrier s :=
   if (valInterval s x).isPos then
-    let terms := SInterval.defaultTerms p
     exp p terms s (mul p s a (log p terms s x))
   else
     realLine s
 
-theorem soundAt_positivePow {p : Nat} {s : Shape} {x a : Carrier s} {x₀ : DomPoint s}
+theorem soundAt_positivePowWithTerms {p terms : Nat} {s : Shape} {x a : Carrier s} {x₀ : DomPoint s}
     {f g : DomPoint s → ℝ}
     (hx : SoundAt p s x x₀ f) (ha : SoundAt p s a x₀ g) :
-    SoundAt p s (positivePow p s x a) x₀ (fun z => (f z) ^ (g z)) := by
-  unfold positivePow
+    SoundAt p s (positivePowWithTerms p terms s x a) x₀ (fun z => (f z) ^ (g z)) := by
+  unfold positivePowWithTerms
   by_cases hpos : (valInterval s x).isPos = true
   · simp only [hpos, ↓reduceIte]
-    set terms := SInterval.defaultTerms p
     have hfx : 0 < f x₀ := SInterval.pos_of_isPos hpos (mem_valInterval hx)
     have hexp := soundAt_exp (terms := terms)
       (soundAt_mul ha (soundAt_log (terms := terms) hx))
@@ -1293,5 +1292,16 @@ theorem soundAt_positivePow {p : Nat} {s : Shape} {x a : Carrier s} {x₀ : DomP
     exact soundAt_rpow_of_hasSmoothImp hx himp hfx hexp
   · simp only [hpos, Bool.false_eq_true, ↓reduceIte]
     exact soundAt_realLine p s x₀ _
+
+/-- Verified real power `x ^ a = exp (a * log x)` on `Carrier s` using `defaultTerms p`
+    when `valInterval s x` is strictly positive; falls back to `Carrier.realLine s` otherwise. -/
+def positivePow (p : Nat) (s : Shape) (x a : Carrier s) : Carrier s :=
+  positivePowWithTerms p (SInterval.defaultTerms p) s x a
+
+theorem soundAt_positivePow {p : Nat} {s : Shape} {x a : Carrier s} {x₀ : DomPoint s}
+    {f g : DomPoint s → ℝ}
+    (hx : SoundAt p s x x₀ f) (ha : SoundAt p s a x₀ g) :
+    SoundAt p s (positivePow p s x a) x₀ (fun z => (f z) ^ (g z)) :=
+  soundAt_positivePowWithTerms hx ha
 
 end Smooth.Carrier

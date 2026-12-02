@@ -2387,7 +2387,7 @@ private theorem valSound_evalBinaryOp {cfg : EvalConfig} {s : Shape} {op : Binar
                  (hcd₂'.mono Set.inter_subset_left) (fun y hy => hVne y hy.2))
             | (have hsm0 := Carrier.isSmooth_of_isFullySmooth hsm
                have hv0 : (Carrier.valInterval (d :: ds) a).isPos = true := by
-                 unfold evalBinaryOpRaw Carrier.positivePow at hsm0
+                 unfold evalBinaryOpRaw Carrier.positivePow Carrier.positivePowWithTerms at hsm0
                  dsimp only at hsm0
                  by_cases hp : (Carrier.valInterval (d :: ds) a).isPos = true
                  · exact hp

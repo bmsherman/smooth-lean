@@ -298,10 +298,49 @@ private theorem mem_isValidPartition_bounds {lo hi : Int} {cells : List (Int × 
       · obtain ⟨h1, h2, h3⟩ := ih hrest c hm
         exact ⟨hab.trans h1, h2, h3⟩
 
-/-- Check a Riemann quadrature certificate on `[0, 1]`. -/
+/-- Single-pass partition validator and cell-enclosure accumulator using `Int.ble'`. -/
+def sumValidPartition (cur hi : Int) (cells : List (Int × Int))
+    (evalCell : Int → Int → SInterval) (acc : SInterval := SInterval.zero) : Option SInterval :=
+  match cells with
+  | [] => if cur == hi then some acc else none
+  | (a, b) :: rest =>
+      if a == cur && Int.ble' a b then
+        sumValidPartition b hi rest evalCell (SInterval.add acc (evalCell a b))
+      else none
+
+theorem sumValidPartition_eq_some_iff {cur hi : Int} {cells : List (Int × Int)}
+    {evalCell : Int → Int → SInterval} {acc res : SInterval} :
+    sumValidPartition cur hi cells evalCell acc = some res ↔
+      Smooth.Integral.isValidPartition cur hi cells = true ∧
+        res = cells.foldl (fun a c => SInterval.add a (evalCell c.1 c.2)) acc := by
+  induction cells generalizing cur acc with
+  | nil =>
+      simp only [sumValidPartition, Smooth.Integral.isValidPartition, List.foldl_nil,
+        decide_eq_true_eq]
+      by_cases h : cur = hi
+      · simp [h, eq_comm]
+      · have hbeq : (cur == hi) = false := beq_false_of_ne h
+        simp [h, hbeq]
+  | cons c rest ih =>
+      rcases c with ⟨a, b⟩
+      simp only [sumValidPartition, Smooth.Integral.isValidPartition, List.foldl_cons,
+        Bool.and_eq_true, decide_eq_true_eq]
+      by_cases h : a = cur ∧ a ≤ b
+      · rcases h with ⟨rfl, hab⟩
+        have hble : Int.ble' a b = true := (Int.ble'_eq_true a b).mpr hab
+        simp only [beq_self_eq_true, hble, and_self, ↓reduceIte, hab, true_and]
+        exact ih
+      · have hcond : ((a == cur) = true ∧ Int.ble' a b = true) ↔ False := by
+          simp only [beq_iff_eq, Int.ble'_eq_true, iff_false]
+          exact h
+        simp [h]
+
+/-- Check a Riemann quadrature certificate on `[0, 1]` in one fused pass. -/
 def checkIntegral01RiemannCert (cert : Integral01Cert) (fI : SInterval → SInterval) : Bool :=
-  Smooth.Integral.isValidPartition 0 (BinaryGrid.scale cert.p) cert.cells &&
-    checkRealBound cert.p (Smooth.Integral.sumRiemannCells cert.p fI cert.cells) cert.lo cert.hi
+  match sumValidPartition 0 (BinaryGrid.scale cert.p) cert.cells
+      (fun a b => Smooth.Integral.riemannCell cert.p a b (fI ⟨.finite a, .finite b⟩)) with
+  | some total => checkRealBound cert.p total cert.lo cert.hi
+  | none => false
 
 theorem checkIntegral01RiemannCert_sound {cert : Integral01Cert} {f : ℝ → ℝ}
     {fI : SInterval → SInterval}
@@ -309,35 +348,38 @@ theorem checkIntegral01RiemannCert_sound {cert : Integral01Cert} {f : ℝ → �
     (hcont : ContinuousOn f (Set.Icc (0 : ℝ) 1))
     (hchk : checkIntegral01RiemannCert cert fI = true) :
     (∫ x in (0 : ℝ)..1, f x) ∈ Set.Icc (cert.lo : ℝ) (cert.hi : ℝ) := by
-  simp only [checkIntegral01RiemannCert, Bool.and_eq_true] at hchk
-  rcases hchk with ⟨hpart, hbound⟩
-  have hb := mem_isValidPartition_bounds hpart
-  have h01 : BinaryGrid.value cert.p 0 = 0 ∧ BinaryGrid.value cert.p (BinaryGrid.scale cert.p) = 1 :=
-    ⟨BinaryGrid.value_zero cert.p, BinaryGrid.value_scale cert.p⟩
-  have hmem := Smooth.Integral.mem_sumRiemannCells hpart hfI (fun c hc => by
-    obtain ⟨hc0, hc12, hc1⟩ := hb c hc
-    have hsub : Set.uIcc (BinaryGrid.value cert.p c.1) (BinaryGrid.value cert.p c.2) ⊆
-        Set.Icc (0 : ℝ) 1 := by
-      rw [Set.uIcc_of_le ((BinaryGrid.value_le_value_iff cert.p _ _).2 hc12)]
-      apply Set.Icc_subset_Icc
-      · simpa [h01.1] using (BinaryGrid.value_le_value_iff cert.p 0 c.1).2 hc0
-      · simpa [h01.2] using (BinaryGrid.value_le_value_iff cert.p c.2 (BinaryGrid.scale cert.p)).2 hc1
-    exact (hcont.mono hsub).intervalIntegrable)
-  rw [h01.1, h01.2] at hmem
-  exact mem_Icc_of_checkRealBound hbound hmem
+  unfold checkIntegral01RiemannCert at hchk
+  cases hsum : sumValidPartition 0 (BinaryGrid.scale cert.p) cert.cells
+      (fun a b => Smooth.Integral.riemannCell cert.p a b (fI ⟨.finite a, .finite b⟩)) with
+  | none => rw [hsum] at hchk; simp at hchk
+  | some total =>
+      rw [hsum] at hchk
+      obtain ⟨hpart, htot⟩ := sumValidPartition_eq_some_iff.mp hsum
+      have hb := mem_isValidPartition_bounds hpart
+      have h01 : BinaryGrid.value cert.p 0 = 0 ∧ BinaryGrid.value cert.p (BinaryGrid.scale cert.p) = 1 :=
+        ⟨BinaryGrid.value_zero cert.p, BinaryGrid.value_scale cert.p⟩
+      have hmem := Smooth.Integral.mem_sumRiemannCells hpart hfI (fun c hc => by
+        obtain ⟨hc0, hc12, hc1⟩ := hb c hc
+        have hsub : Set.uIcc (BinaryGrid.value cert.p c.1) (BinaryGrid.value cert.p c.2) ⊆
+            Set.Icc (0 : ℝ) 1 := by
+          rw [Set.uIcc_of_le ((BinaryGrid.value_le_value_iff cert.p _ _).2 hc12)]
+          apply Set.Icc_subset_Icc
+          · simpa [h01.1] using (BinaryGrid.value_le_value_iff cert.p 0 c.1).2 hc0
+          · simpa [h01.2] using (BinaryGrid.value_le_value_iff cert.p c.2 (BinaryGrid.scale cert.p)).2 hc1
+        exact (hcont.mono hsub).intervalIntegrable)
+      rw [h01.1, h01.2] at hmem
+      rw [htot] at hchk
+      exact mem_Icc_of_checkRealBound hchk hmem
 
-/-- Check an order-`n` Taylor quadrature certificate on `[0, 1]`, reusing
-    `Smooth.Integral.sumTaylorCells`. -/
+/-- Check an order-`n` Taylor quadrature certificate on `[0, 1]` in one fused pass. -/
 def checkIntegral01TaylorCert (cert : Integral01Cert)
     (fMid : SInterval → Carrier [cert.order])
     (fCell : SInterval → Carrier [cert.order + 1]) : Bool :=
-  Smooth.Integral.isValidPartition 0 (BinaryGrid.scale cert.p) cert.cells &&
-    checkRealBound cert.p
-      (Smooth.Integral.sumTaylorCells cert.p cert.order
-        (fun a b => fMid (Smooth.Integral.midInterval a b))
-        (fun a b => fCell ⟨.finite a, .finite b⟩)
-        cert.cells)
-      cert.lo cert.hi
+  match sumValidPartition 0 (BinaryGrid.scale cert.p) cert.cells
+      (fun a b => Smooth.Integral.taylorQuadCell cert.p cert.order a b
+        (fMid (Smooth.Integral.midInterval a b)) (fCell ⟨.finite a, .finite b⟩)) with
+  | some total => checkRealBound cert.p total cert.lo cert.hi
+  | none => false
 
 theorem checkIntegral01TaylorCert_sound {cert : Integral01Cert} {f : ℝ → ℝ}
     {fMid : SInterval → Carrier [cert.order]}
@@ -349,39 +391,171 @@ theorem checkIntegral01TaylorCert_sound {cert : Integral01Cert} {f : ℝ → ℝ
     (hcont : ContinuousOn f (Set.Icc (0 : ℝ) 1))
     (hchk : checkIntegral01TaylorCert cert fMid fCell = true) :
     (∫ x in (0 : ℝ)..1, f x) ∈ Set.Icc (cert.lo : ℝ) (cert.hi : ℝ) := by
-  simp only [checkIntegral01TaylorCert, Bool.and_eq_true] at hchk
-  rcases hchk with ⟨hpart, hbound⟩
-  have hb := mem_isValidPartition_bounds hpart
-  have h01 : BinaryGrid.value cert.p 0 = 0 ∧ BinaryGrid.value cert.p (BinaryGrid.scale cert.p) = 1 :=
-    ⟨BinaryGrid.value_zero cert.p, BinaryGrid.value_scale cert.p⟩
-  have hmem := Smooth.Integral.mem_sumTaylorCells (n := cert.order)
-    (fMid := fun a b => fMid (Smooth.Integral.midInterval a b))
-    (fCell := fun a b => fCell ⟨.finite a, .finite b⟩) hpart
-    (fun c _ => hfMid (Smooth.Integral.midInterval c.1 c.2)
-      ((BinaryGrid.value cert.p c.1 + BinaryGrid.value cert.p c.2) / 2)
-      (Smooth.Integral.mem_midInterval cert.p c.1 c.2))
-    (fun c _ x hx => hfCell ⟨.finite c.1, .finite c.2⟩ x
-      ⟨by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.1,
-       by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.2⟩)
-    (fun c hc => by
-      obtain ⟨hc0, hc12, hc1⟩ := hb c hc
-      have hsub : Set.uIcc (BinaryGrid.value cert.p c.1) (BinaryGrid.value cert.p c.2) ⊆
-          Set.Icc (0 : ℝ) 1 := by
-        rw [Set.uIcc_of_le ((BinaryGrid.value_le_value_iff cert.p _ _).2 hc12)]
-        apply Set.Icc_subset_Icc
-        · simpa [h01.1] using (BinaryGrid.value_le_value_iff cert.p 0 c.1).2 hc0
-        · simpa [h01.2] using (BinaryGrid.value_le_value_iff cert.p c.2 (BinaryGrid.scale cert.p)).2 hc1
-      exact (hcont.mono hsub).intervalIntegrable)
-  rw [h01.1, h01.2] at hmem
-  exact mem_Icc_of_checkRealBound hbound hmem
+  unfold checkIntegral01TaylorCert at hchk
+  cases hsum : sumValidPartition 0 (BinaryGrid.scale cert.p) cert.cells
+      (fun a b => Smooth.Integral.taylorQuadCell cert.p cert.order a b
+        (fMid (Smooth.Integral.midInterval a b)) (fCell ⟨.finite a, .finite b⟩)) with
+  | none => rw [hsum] at hchk; simp at hchk
+  | some total =>
+      rw [hsum] at hchk
+      obtain ⟨hpart, htot⟩ := sumValidPartition_eq_some_iff.mp hsum
+      have hb := mem_isValidPartition_bounds hpart
+      have h01 : BinaryGrid.value cert.p 0 = 0 ∧ BinaryGrid.value cert.p (BinaryGrid.scale cert.p) = 1 :=
+        ⟨BinaryGrid.value_zero cert.p, BinaryGrid.value_scale cert.p⟩
+      have hmem := Smooth.Integral.mem_sumTaylorCells (n := cert.order)
+        (fMid := fun a b => fMid (Smooth.Integral.midInterval a b))
+        (fCell := fun a b => fCell ⟨.finite a, .finite b⟩) hpart
+        (fun c _ => hfMid (Smooth.Integral.midInterval c.1 c.2)
+          ((BinaryGrid.value cert.p c.1 + BinaryGrid.value cert.p c.2) / 2)
+          (Smooth.Integral.mem_midInterval cert.p c.1 c.2))
+        (fun c _ x hx => hfCell ⟨.finite c.1, .finite c.2⟩ x
+          ⟨by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.1,
+           by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using hx.2⟩)
+        (fun c hc => by
+          obtain ⟨hc0, hc12, hc1⟩ := hb c hc
+          have hsub : Set.uIcc (BinaryGrid.value cert.p c.1) (BinaryGrid.value cert.p c.2) ⊆
+              Set.Icc (0 : ℝ) 1 := by
+            rw [Set.uIcc_of_le ((BinaryGrid.value_le_value_iff cert.p _ _).2 hc12)]
+            apply Set.Icc_subset_Icc
+            · simpa [h01.1] using (BinaryGrid.value_le_value_iff cert.p 0 c.1).2 hc0
+            · simpa [h01.2] using (BinaryGrid.value_le_value_iff cert.p c.2 (BinaryGrid.scale cert.p)).2 hc1
+          exact (hcont.mono hsub).intervalIntegrable)
+      rw [h01.1, h01.2] at hmem
+      rw [htot] at hchk
+      exact mem_Icc_of_checkRealBound hchk hmem
 
 /-! ### Global Supremum Certificate (`Max01Cert`) -/
 
-/-- Check a `Max01Cert`: `cells` covers `[0, 1]` with every cell bounded above by `hi`, and
-    `witness ∈ [0, 1]` has value bounded below by `lo`. -/
+/-- Single-pass cover validator fused with a per-cell predicate using `Int.ble'`. -/
+def checkCoverFromPred (cur hi : Int) (cells : List (Int × Int))
+    (pred : Int → Int → Bool) : Bool :=
+  match cells with
+  | [] => Int.ble' hi cur
+  | (a, b) :: rest =>
+      if Int.ble' a cur && Int.ble' cur b then
+        pred a b && checkCoverFromPred b hi rest pred
+      else if Int.ble' a b && Int.ble' b cur then
+        checkCoverFromPred cur hi rest pred
+      else false
+
+theorem checkCoverFromPred_sound {p : Nat} {cur hi : Int} {cells : List (Int × Int)}
+    {pred : Int → Int → Bool} (hlt : cur < hi)
+    (hchk : checkCoverFromPred cur hi cells pred = true)
+    {x : ℝ} (hx0 : BinaryGrid.value p cur ≤ x) (hx1 : x ≤ BinaryGrid.value p hi) :
+    ∃ c ∈ cells, c.1 ≤ c.2 ∧
+      x ∈ Set.Icc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2) ∧
+      pred c.1 c.2 = true := by
+  induction cells generalizing cur x with
+  | nil =>
+      simp only [checkCoverFromPred, Int.ble'_eq_true] at hchk
+      omega
+  | cons cell rest ih =>
+      rcases cell with ⟨a, b⟩
+      unfold checkCoverFromPred at hchk
+      by_cases h1 : (Int.ble' a cur && Int.ble' cur b) = true
+      · simp only [h1, ↓reduceIte, Bool.and_eq_true] at hchk
+        rcases Bool.and_eq_true_iff.1 h1 with ⟨hac, hcb⟩
+        rw [Int.ble'_eq_true] at hac hcb
+        by_cases hxb : x ≤ BinaryGrid.value p b
+        · refine ⟨(a, b), by simp, hac.trans hcb, ⟨?_, hxb⟩, hchk.1⟩
+          exact ((BinaryGrid.value_le_value_iff p a cur).2 hac).trans hx0
+        · have hxb' : BinaryGrid.value p b < x := lt_of_not_ge hxb
+          have hbh : b < hi := by
+            by_contra hnot
+            have hle : hi ≤ b := by omega
+            have hcontra : BinaryGrid.value p b < BinaryGrid.value p b :=
+              hxb'.trans_le (hx1.trans ((BinaryGrid.value_le_value_iff p hi b).2 hle))
+            exact lt_irrefl _ hcontra
+          obtain ⟨c, hc_mem, hc_le, hcx, hc_pred⟩ := ih hbh hchk.2 hxb'.le hx1
+          exact ⟨c, by simp [hc_mem], hc_le, hcx, hc_pred⟩
+      · simp only [h1, Bool.false_eq_true, ↓reduceIte] at hchk
+        by_cases h2 : (Int.ble' a b && Int.ble' b cur) = true
+        · simp only [h2, ↓reduceIte] at hchk
+          obtain ⟨c, hc_mem, hc_le, hcx, hc_pred⟩ := ih hlt hchk hx0 hx1
+          exact ⟨c, by simp [hc_mem], hc_le, hcx, hc_pred⟩
+        · simp [h2] at hchk
+
+theorem checkCoverFromPred_of_isValidCoverFrom_all {cur hi : Int} {cells : List (Int × Int)}
+    {pred : Int → Int → Bool}
+    (hcov : Smooth.Optimize.isValidCoverFrom cur hi cells = true)
+    (hall : cells.all (fun c => pred c.1 c.2) = true) :
+    checkCoverFromPred cur hi cells pred = true := by
+  induction cells generalizing cur with
+  | nil =>
+      simp only [Smooth.Optimize.isValidCoverFrom, decide_eq_true_eq] at hcov
+      simp [checkCoverFromPred, Int.ble'_eq_true, hcov]
+  | cons cell rest ih =>
+      rcases cell with ⟨a, b⟩
+      simp only [List.all_cons, Bool.and_eq_true] at hall
+      unfold Smooth.Optimize.isValidCoverFrom at hcov
+      unfold checkCoverFromPred
+      by_cases h1 : (a ≤ cur && cur ≤ b) = true
+      · simp only [h1, ↓reduceIte] at hcov
+        have h1' : (Int.ble' a cur && Int.ble' cur b) = true := by
+          simpa [Bool.and_eq_true, Int.ble'_eq_true] using h1
+        simp only [h1', ↓reduceIte, Bool.and_eq_true]
+        exact ⟨hall.1, ih hcov hall.2⟩
+      · simp only [h1, Bool.false_eq_true, ↓reduceIte] at hcov
+        have h1' : (Int.ble' a cur && Int.ble' cur b) = false := by
+          cases hc : (Int.ble' a cur && Int.ble' cur b)
+          · rfl
+          · exfalso
+            have : (a ≤ cur && cur ≤ b) = true := by
+              simpa [Bool.and_eq_true, Int.ble'_eq_true] using hc
+            exact h1 this
+        simp only [h1', Bool.false_eq_true, ↓reduceIte]
+        by_cases h2 : (a ≤ b && b ≤ cur) = true
+        · simp only [h2, ↓reduceIte] at hcov
+          have h2' : (Int.ble' a b && Int.ble' b cur) = true := by
+            simpa [Bool.and_eq_true, Int.ble'_eq_true] using h2
+          simp only [h2', ↓reduceIte]
+          exact ih hcov hall.2
+        · simp [h2] at hcov
+
+/-- Precomputed upper-bound grid threshold `⌊hi * 2^p⌋` so cell checks need only `Int.ble'`. -/
+def upperGridThreshold (p : Nat) (hi : Rat) : Int :=
+  (Z.mul hi.num (BinaryGrid.scale p)).ediv (Int.ofNat hi.den)
+
+theorem checkUpperGrid_eq_checkUpperRat (p : Nat) (valI : SInterval) (hi : Rat) :
+    (match valI with
+     | ⟨.finite l, .finite u⟩ => Int.ble' l u && Int.ble' u (upperGridThreshold p hi)
+     | _ => false) = checkUpperRat p valI hi := by
+  cases valI with
+  | mk vlo vhi =>
+    cases vlo <;> cases vhi <;> try rfl
+    rename_i l u
+    simp only [checkUpperRat, upperGridThreshold, Z.mul_eq, Int.ofNat_eq_natCast]
+    have hden_pos : (0 : Int) < (hi.den : Int) := by exact_mod_cast hi.den_pos
+    have hiff : u ≤ (hi.num * BinaryGrid.scale p).ediv (hi.den : Int) ↔
+        u * (hi.den : Int) ≤ hi.num * BinaryGrid.scale p := by
+      set A := hi.num * BinaryGrid.scale p
+      set D := (hi.den : Int)
+      have hdiv : D * (A / D) + A % D = A := Int.mul_ediv_add_emod A D
+      have hmod_nn : 0 ≤ A % D := Int.emod_nonneg A (ne_of_gt hden_pos)
+      have hmod_lt : A % D < D := Int.emod_lt_of_pos A hden_pos
+      change u ≤ A / D ↔ u * D ≤ A
+      constructor
+      · intro h
+        have hmul : u * D ≤ (A / D) * D := Int.mul_le_mul_of_nonneg_right h (le_of_lt hden_pos)
+        linarith
+      · intro h
+        by_contra hnot
+        have hgt : A / D + 1 ≤ u := by omega
+        have hmul : (A / D + 1) * D ≤ u * D :=
+          Int.mul_le_mul_of_nonneg_right hgt (le_of_lt hden_pos)
+        linarith
+    apply Bool.eq_iff_iff.mpr
+    simp only [Bool.and_eq_true, Int.ble'_eq_true]
+    exact and_congr_right fun _ => hiff
+
+/-- Check a `Max01Cert` in one fused pass with hoisted `hiGrid` threshold: `cells` covers
+    `[0, 1]` with every cell bounded above by `hi`, and `witness ∈ [0, 1]` is bounded below by `lo`. -/
 def checkMax01Cert (cert : Max01Cert) (fI : SInterval → SInterval) : Bool :=
-  Smooth.Optimize.isValidCover01 cert.p cert.cells &&
-    cert.cells.all (fun c => checkUpperRat cert.p (fI (Smooth.Optimize.cellInterval c.1 c.2)) cert.hi) &&
+  let hiGrid := upperGridThreshold cert.p cert.hi
+  checkCoverFromPred 0 (BinaryGrid.scale cert.p) cert.cells (fun a b =>
+      match fI (Smooth.Optimize.cellInterval a b) with
+      | ⟨.finite l, .finite u⟩ => Int.ble' l u && Int.ble' u hiGrid
+      | _ => false) &&
     Int.ble' 0 cert.witness &&
     Int.ble' cert.witness (BinaryGrid.scale cert.p) &&
     checkLowerRat cert.p (fI (SInterval.point cert.witness)) cert.lo
@@ -390,14 +564,18 @@ theorem checkMax01Cert_sound {cert : Max01Cert} {f : ℝ → ℝ} {fI : SInterva
     (hfI : ∀ (I : SInterval) (x : ℝ), SInterval.mem cert.p x I → SInterval.mem cert.p (f x) (fI I))
     (hchk : checkMax01Cert cert fI = true) :
     sSup (f '' Set.Icc (0 : ℝ) 1) ∈ Set.Icc (cert.lo : ℝ) (cert.hi : ℝ) := by
-  simp only [checkMax01Cert, Bool.and_eq_true, List.all_eq_true, Int.ble'_eq_true] at hchk
-  rcases hchk with ⟨⟨⟨⟨hcov, hall⟩, hw0⟩, hw1⟩, hlow⟩
+  simp only [checkMax01Cert, Bool.and_eq_true, Int.ble'_eq_true] at hchk
+  rcases hchk with ⟨⟨⟨hcov, hw0⟩, hw1⟩, hlow⟩
   have hupper : ∀ x ∈ Set.Icc (0 : ℝ) 1, f x ≤ (cert.hi : ℝ) := by
     intro x hx
-    obtain ⟨c, hc_mem, _, hcx⟩ := Smooth.Optimize.isValidCover01_sound hcov hx.1 hx.2
+    have hx0 : BinaryGrid.value cert.p 0 ≤ x := by simpa [BinaryGrid.value_zero] using hx.1
+    have hx1 : x ≤ BinaryGrid.value cert.p (BinaryGrid.scale cert.p) := by
+      simpa [BinaryGrid.value_scale] using hx.2
+    obtain ⟨c, _, _, hcx, hc_up⟩ := checkCoverFromPred_sound (BinaryGrid.scale_pos cert.p) hcov hx0 hx1
     have hmem := hfI (Smooth.Optimize.cellInterval c.1 c.2) x
       ((Smooth.Optimize.mem_cellInterval_iff cert.p x c.1 c.2).2 hcx)
-    exact le_of_checkUpperRat (hall c hc_mem) hmem
+    rw [checkUpperGrid_eq_checkUpperRat] at hc_up
+    exact le_of_checkUpperRat hc_up hmem
   have hne : (f '' Set.Icc (0 : ℝ) 1).Nonempty := ⟨f 0, 0, ⟨le_rfl, zero_le_one⟩, rfl⟩
   have hbdd : BddAbove (f '' Set.Icc (0 : ℝ) 1) := by
     refine ⟨(cert.hi : ℝ), ?_⟩
@@ -527,15 +705,15 @@ theorem checkCutRootCert_sound {cert : Root01Cert} {f : ℝ → ℝ}
       exact Smooth.Root.neg_of_isStrictNeg hneg (hdfI _ x hx_mem)
   exact Smooth.Root.exists_unique_root_of_sign_change_and_deriv hle hcont hdiff hderiv hsign
 
-/-- Check a leftmost-root certificate (`firstRoot`): `f(0) > 0`, `prefixCells` covers
-    `[0, bracket.1]` with `0 < f`, and `f(bracket.2) ≤ 0`. -/
+/-- Check a leftmost-root certificate (`firstRoot`) in one fused pass: `f(0) > 0`, `prefixCells`
+    covers `[0, bracket.1]` with `0 < f`, and `f(bracket.2) ≤ 0`. -/
 def checkFirstRootCert (cert : Root01Cert) (fI : SInterval → SInterval) : Bool :=
   let a := cert.bracket.1
   let b := cert.bracket.2
   Int.ble' 0 a && Int.ble' a b && Int.ble' b (BinaryGrid.scale cert.p) &&
     checkRealPos (fI (SInterval.point 0)) &&
-    Smooth.Optimize.isValidCoverFrom 0 a cert.prefixCells &&
-    cert.prefixCells.all (fun c => checkRealPos (fI (Smooth.Optimize.cellInterval c.1 c.2))) &&
+    checkCoverFromPred 0 a cert.prefixCells (fun u v =>
+      checkRealPos (fI (Smooth.Optimize.cellInterval u v))) &&
     Smooth.Root.isNonposInterval (fI (SInterval.point b))
 
 theorem checkFirstRootCert_sound {cert : Root01Cert} {f : ℝ → ℝ}
@@ -550,8 +728,8 @@ theorem checkFirstRootCert_sound {cert : Root01Cert} {f : ℝ → ℝ}
       f rStar = 0 ∧
       ∀ x ∈ Set.Ico (0 : ℝ) rStar, 0 < f x := by
   rcases cert with ⟨p, ⟨a, b⟩, pfx⟩
-  simp only [checkFirstRootCert, Bool.and_eq_true, Int.ble'_eq_true, List.all_eq_true] at hchk
-  rcases hchk with ⟨⟨⟨⟨⟨⟨ha0, hab⟩, hb1⟩, hf0_pos⟩, hcov⟩, hall⟩, hfb_np⟩
+  simp only [checkFirstRootCert, Bool.and_eq_true, Int.ble'_eq_true] at hchk
+  rcases hchk with ⟨⟨⟨⟨⟨ha0, hab⟩, hb1⟩, hf0_pos⟩, hcov⟩, hfb_np⟩
   have h01 : BinaryGrid.value p 0 = 0 ∧ BinaryGrid.value p (BinaryGrid.scale p) = 1 :=
     ⟨BinaryGrid.value_zero p, BinaryGrid.value_scale p⟩
   have hf0 : 0 < f 0 := by
@@ -568,10 +746,10 @@ theorem checkFirstRootCert_sound {cert : Root01Cert} {f : ℝ → ℝ}
       simpa [hx0] using hf0
     · have ha_lt : (0 : Int) < a := lt_of_le_of_ne ha0 (Ne.symm ha_eq)
       have hx0' : BinaryGrid.value p 0 ≤ x := by simpa [h01.1] using hx.1
-      obtain ⟨c, hc_mem, _, hcx⟩ := mem_of_isValidCoverFrom ha_lt hcov hx0' hx.2
+      obtain ⟨c, _, _, hcx, hc_pos⟩ := checkCoverFromPred_sound ha_lt hcov hx0' hx.2
       have hmem := hfI (Smooth.Optimize.cellInterval c.1 c.2) x
         ((Smooth.Optimize.mem_cellInterval_iff p x c.1 c.2).2 hcx)
-      exact pos_of_checkRealPos (hall c hc_mem) hmem
+      exact pos_of_checkRealPos hc_pos hmem
   have hfb : f (BinaryGrid.value p b) ≤ 0 := by
     have hmem := hfI (SInterval.point b) (BinaryGrid.value p b)
       ((SInterval.mem_point_iff p (BinaryGrid.value p b) b).2 rfl)

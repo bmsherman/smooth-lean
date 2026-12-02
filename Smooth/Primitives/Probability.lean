@@ -1114,18 +1114,18 @@ theorem mem_erfTaylorEncl (pWork nTerms : Nat) {q : ℚ} (hq : 0 ≤ q) :
   unfold erfTaylorEncl
   exact hmul
 
-/-- Point enclosure of `erf(q)` for `q ≥ 0` using Taylor series on `(0, 4]` intersected with
-    the exponential tail bound and clamped to `[0, 1]`. -/
+/-- Point enclosure of `erf(q)` for `q ≥ 0` using Taylor series on `(0, 4]` and the
+    exponential tail bound for `q > 4`, clamped to `[0, 1]`. -/
 def erfPointNonneg (p terms : Nat) (q : ℚ) : SInterval :=
   if q ≤ 0 then SInterval.zero
   else
     let pWork := p + 48
-    let tail := erfTailNonneg pWork q
     let raw :=
       if q ≤ 4 then
         let nTerms := terms + 5 * q.ceil.toNat ^ 2 + 12
-        SInterval.join (erfTaylorEncl pWork nTerms q) tail
-      else tail
+        erfTaylorEncl pWork nTerms q
+      else
+        erfTailNonneg pWork q
     SInterval.coarsen 48 (SInterval.join raw (SInterval.unitInterval pWork))
 
 theorem mem_erfPointNonneg (p terms : Nat) {q : ℚ} (hq : 0 ≤ q) :
@@ -1142,13 +1142,11 @@ theorem mem_erfPointNonneg (p terms : Nat) {q : ℚ} (hq : 0 ≤ q) :
   apply SInterval.mem_coarsen
   apply SInterval.mem_join _ (SInterval.mem_unitInterval (erfReal_nonneg hqr)
     ((abs_le.mp (abs_erfReal_le_one _)).2))
-  have htail := mem_erfTailNonneg (pWork := p + 48) hqpos
   by_cases hq4 : q ≤ 4
   · simp only [hq4, ↓reduceIte]
-    exact SInterval.mem_join
-      (mem_erfTaylorEncl (p + 48) (terms + 5 * q.ceil.toNat ^ 2 + 12) hq) htail
+    exact mem_erfTaylorEncl (p + 48) (terms + 5 * q.ceil.toNat ^ 2 + 12) hq
   · simp only [hq4, ↓reduceIte]
-    exact htail
+    exact mem_erfTailNonneg (pWork := p + 48) hqpos
 
 /-- Point enclosure of `erf(q)` for any rational `q : ℚ` using odd symmetry. -/
 def erfPoint (p terms : Nat) (q : ℚ) : SInterval :=
@@ -1172,8 +1170,10 @@ def erfInterval (p terms : Nat) (I : SInterval) : SInterval :=
   else
     let res := match I with
       | ⟨.finite a, .finite b⟩ =>
-          ⟨(erfPoint p terms (BinaryGrid.toRat p a)).lo,
-           (erfPoint p terms (BinaryGrid.toRat p b)).hi⟩
+          if a == b then erfPoint p terms (BinaryGrid.toRat p a)
+          else
+            ⟨(erfPoint p terms (BinaryGrid.toRat p a)).lo,
+             (erfPoint p terms (BinaryGrid.toRat p b)).hi⟩
       | ⟨.finite a, .posInf⟩ =>
           ⟨(erfPoint p terms (BinaryGrid.toRat p a)).lo, .finite (BinaryGrid.scale p)⟩
       | ⟨.negInf, .finite b⟩ =>
@@ -1197,13 +1197,21 @@ theorem mem_erfInterval {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SInterva
         have := hx.1; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
       have hb : x ≤ (BinaryGrid.toRat p b : ℝ) := by
         have := hx.2; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
-      have hpa := mem_erfPoint p terms (BinaryGrid.toRat p a)
-      have hpb := mem_erfPoint p terms (BinaryGrid.toRat p b)
-      have hlo : (erfReal (BinaryGrid.toRat p a : ℝ) : EReal) ≤ (erfReal x : EReal) := by
-        exact_mod_cast erfReal_mono ha
-      have hhi : (erfReal x : EReal) ≤ (erfReal (BinaryGrid.toRat p b : ℝ) : EReal) := by
-        exact_mod_cast erfReal_mono hb
-      exact ⟨hpa.1.trans hlo, hhi.trans hpb.2⟩
+      by_cases hab : (a == b) = true
+      · simp only [hab, ↓reduceIte]
+        have hEq : a = b := beq_iff_eq.mp hab
+        subst hEq
+        have hxEq : x = (BinaryGrid.toRat p a : ℝ) := le_antisymm hb ha
+        rw [hxEq]
+        exact mem_erfPoint p terms (BinaryGrid.toRat p a)
+      · simp only [hab, Bool.false_eq_true, ↓reduceIte]
+        have hpa := mem_erfPoint p terms (BinaryGrid.toRat p a)
+        have hpb := mem_erfPoint p terms (BinaryGrid.toRat p b)
+        have hlo : (erfReal (BinaryGrid.toRat p a : ℝ) : EReal) ≤ (erfReal x : EReal) := by
+          exact_mod_cast erfReal_mono ha
+        have hhi : (erfReal x : EReal) ≤ (erfReal (BinaryGrid.toRat p b : ℝ) : EReal) := by
+          exact_mod_cast erfReal_mono hb
+        exact ⟨hpa.1.trans hlo, hhi.trans hpb.2⟩
   | ⟨.finite a, .posInf⟩ =>
       dsimp only
       have ha : (BinaryGrid.toRat p a : ℝ) ≤ x := by
@@ -1725,7 +1733,7 @@ def gammaIntegrandJet (pWork terms d : Nat) (xI : SInterval) (tJet : Carrier [d]
     Carrier [d] :=
   let expNegT := Carrier.exp pWork terms [d] (Carrier.neg [d] tJet)
   let xMinusOne := Carrier.ofSInterval [d] (SInterval.sub xI (SInterval.ofInt pWork 1))
-  let tPow := Carrier.positivePow pWork [d] tJet xMinusOne
+  let tPow := Carrier.positivePowWithTerms pWork terms [d] tJet xMinusOne
   Carrier.mul pWork [d] expNegT tPow
 
 theorem soundAt_gammaIntegrandJet {pWork terms d : Nat} {x : ℝ} {xI : SInterval}
@@ -1741,7 +1749,7 @@ theorem soundAt_gammaIntegrandJet {pWork terms d : Nat} {x : ℝ} {xI : SInterva
       ((t₀, ()) : DomPoint [d]) (fun _ => x - 1) :=
     Carrier.soundAt_ofSInterval (s := [d])
       (SInterval.mem_sub hx (by simpa using SInterval.mem_ofInt pWork 1)) (t₀, ())
-  have hpow := Carrier.soundAt_positivePow ht hx1
+  have hpow := Carrier.soundAt_positivePowWithTerms (terms := terms) ht hx1
   exact Carrier.soundAt_mul hexp hpow
 
 /-- Midpoint jet for `gammaMidEncl`. -/
@@ -1885,27 +1893,64 @@ theorem mem_gammaTailUpper {pWork R : Nat} (hR : 1 ≤ R) {x : ℝ} (hx : x ∈ 
   simp only [EBound.toEReal_finite, BinaryGrid.value_zero]
   exact_mod_cast hnn
 
-/-- Verified `Real.Gamma` enclosure for `I ⊆ [1, 2]` (no subdivision). -/
+/-- Verified `Real.Gamma` enclosure for `I ⊆ [1, 2]` (no subdivision), with exact fast path
+    at `x = 1` and `x = 2`. -/
 def gammaOn12Cell (p terms : Nat) (I : SInterval) : SInterval :=
-  let pWork := p + 32
-  let xI := I.shiftLeft 32
-  let rCut := if p ≤ 24 then 25 else 41
-  let depth := if p ≤ 24 then 6 else 7
-  let p01 := gamma01Encl pWork 20 xI
-  let pMid := gammaMidEncl pWork terms 7 depth rCut xI
-  let pTail := gammaTailUpper pWork rCut
-  let total := SInterval.add p01 (SInterval.add pMid pTail)
-  SInterval.coarsen 32 (SInterval.join total (SInterval.unitInterval pWork))
+  if I == SInterval.ofInt p 1 || I == SInterval.ofInt p 2 then
+    SInterval.ofInt p 1
+  else
+    let shift := if p ≤ 16 then 16 else 32
+    let pWork := p + shift
+    let xI := I.shiftLeft shift
+    let n0 := if p ≤ 16 then 12 else 20
+    let order := if p ≤ 16 then 6 else 7
+    let rCut := if p ≤ 16 then 17 else if p ≤ 24 then 25 else 41
+    let depth := if p ≤ 16 then 5 else if p ≤ 24 then 6 else 7
+    let p01 := gamma01Encl pWork n0 xI
+    let pMid := gammaMidEncl pWork terms order depth rCut xI
+    let pTail := gammaTailUpper pWork rCut
+    let total := SInterval.add p01 (SInterval.add pMid pTail)
+    SInterval.coarsen shift (SInterval.join total (SInterval.unitInterval pWork))
 
 theorem mem_gammaOn12Cell {p terms : Nat} {x : ℝ} {I : SInterval}
     (hx12 : x ∈ Set.Icc 1 2) (hx : SInterval.mem p x I) :
     SInterval.mem p (Real.Gamma x) (gammaOn12Cell p terms I) := by
-  set pWork := p + 32
+  unfold gammaOn12Cell
+  dsimp only
+  by_cases h12 : (I == SInterval.ofInt p 1 || I == SInterval.ofInt p 2) = true
+  · simp only [h12, ↓reduceIte]
+    have h2ne : ((2 : ℝ) ^ p) ≠ 0 := by positivity
+    rcases Bool.or_eq_true_iff.1 h12 with h1 | h2
+    · rw [beq_iff_eq.mp h1] at hx
+      have hx1 : x = 1 := by
+        rcases hx with ⟨hlo, hhi⟩
+        simp only [SInterval.ofInt, SInterval.point, EBound.toEReal_finite, EReal.coe_le_coe_iff,
+          BinaryGrid.value, FloatLib.Numerics.Kernel.Z.shiftLeft_eq, Int.shiftLeft_eq,
+          BinaryGrid.scale_eq_pow, one_mul, Int.cast_pow, Int.cast_ofNat, div_self h2ne] at hlo hhi
+        linarith
+      rw [hx1, Real.Gamma_one]
+      simpa using SInterval.mem_ofInt p 1
+    · rw [beq_iff_eq.mp h2] at hx
+      have hx2 : x = 2 := by
+        rcases hx with ⟨hlo, hhi⟩
+        simp only [SInterval.ofInt, SInterval.point, EBound.toEReal_finite, EReal.coe_le_coe_iff,
+          BinaryGrid.value, FloatLib.Numerics.Kernel.Z.shiftLeft_eq, Int.shiftLeft_eq,
+          BinaryGrid.scale_eq_pow, Int.cast_mul, Int.cast_pow, Int.cast_ofNat, mul_div_assoc,
+          div_self h2ne, mul_one] at hlo hhi
+        linarith
+      rw [hx2, Gamma_two]
+      simpa using SInterval.mem_ofInt p 1
+  simp only [h12, Bool.false_eq_true, ↓reduceIte]
+  set shift := if p ≤ 16 then 16 else 32
+  set pWork := p + shift
   have hxpos : 0 < x := lt_of_lt_of_le zero_lt_one hx12.1
-  have hxW : SInterval.mem pWork x (I.shiftLeft 32) := SInterval.mem_shiftLeft hx
-  set rCut := if p ≤ 24 then 25 else 41
-  set depth := if p ≤ 24 then 6 else 7
-  have hrCut : 1 ≤ rCut := by by_cases h : p ≤ 24 <;> simp [rCut, h]
+  have hxW : SInterval.mem pWork x (I.shiftLeft shift) := SInterval.mem_shiftLeft hx
+  set n0 := if p ≤ 16 then 12 else 20
+  set order := if p ≤ 16 then 6 else 7
+  set rCut := if p ≤ 16 then 17 else if p ≤ 24 then 25 else 41
+  set depth := if p ≤ 16 then 5 else if p ≤ 24 then 6 else 7
+  have hrCut : 1 ≤ rCut := by
+    by_cases h1 : p ≤ 16 <;> by_cases h2 : p ≤ 24 <;> simp [rCut, h1, h2]
   have h1r : (1 : ℝ) ≤ (rCut : ℝ) := by exact_mod_cast hrCut
   have hsplit : Real.Gamma x =
       (∫ t in Set.Ioc (0 : ℝ) 1, Real.exp (-t) * t ^ (x - 1)) +
@@ -1927,15 +1972,13 @@ theorem mem_gammaOn12Cell {p terms : Nat} {x : ℝ} {I : SInterval}
         measurableSet_Ioi (hint.mono_set (Set.Ioc_subset_Ioi_self.trans (Set.Ioi_subset_Ioi zero_le_one)))
         (hint.mono_set (Set.Ioi_subset_Ioi (by linarith)))]
     linarith
-  have h01 := mem_gamma01Encl pWork 20 hxpos hxW
-  have hmid := mem_gammaMidEncl (pWork := pWork) (terms := terms) (order := 7) (depth := depth) hrCut hxW
+  have h01 := mem_gamma01Encl pWork n0 hxpos hxW
+  have hmid := mem_gammaMidEncl (pWork := pWork) (terms := terms) (order := order) (depth := depth) hrCut hxW
   have htail := mem_gammaTailUpper (pWork := pWork) hrCut hx12
   have htot := SInterval.mem_add h01 (SInterval.mem_add hmid htail)
   rw [← hsplit] at htot
   have h01_gam : SInterval.mem pWork (Real.Gamma x) (SInterval.unitInterval pWork) :=
     SInterval.mem_unitInterval (Real.Gamma_pos_of_pos hxpos).le (Gamma_le_one_on_Icc_one_two hx12)
-  unfold gammaOn12Cell
-  dsimp only
   exact SInterval.mem_coarsen (SInterval.mem_join htot h01_gam)
 
 /-- Verified `Real.Gamma` enclosure on `[1, 2]` with 3-level adaptive bisection for wide intervals. -/
@@ -2103,6 +2146,7 @@ def gammaFnWithTerms (p terms : Nat) (I : SInterval) : SInterval :=
     let e1 := match p1 with
       | ⟨.finite a, .finite b⟩ =>
           if b < a then SInterval.empty
+          else if a == b then gammaPoint p terms (BinaryGrid.toRat p a)
           else ⟨(gammaPoint p terms (BinaryGrid.toRat p b)).lo,
                 (gammaPoint p terms (BinaryGrid.toRat p a)).hi⟩
       | _ => SInterval.empty
@@ -2110,6 +2154,7 @@ def gammaFnWithTerms (p terms : Nat) (I : SInterval) : SInterval :=
     let e3 := match p3 with
       | ⟨.finite a, .finite b⟩ =>
           if b < a then SInterval.empty
+          else if a == b then gammaPoint p terms (BinaryGrid.toRat p a)
           else ⟨(gammaPoint p terms (BinaryGrid.toRat p a)).lo,
                 (gammaPoint p terms (BinaryGrid.toRat p b)).hi⟩
       | ⟨.finite a, .posInf⟩ =>
@@ -2197,13 +2242,21 @@ theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SIn
                 have hb_mem : BinaryGrid.value p b ∈ Set.Ioc 0 1 :=
                   ⟨lt_of_lt_of_le ha_pos (ha_x.trans hx_b), hb_le1⟩
                 have hga := mem_gammaPoint p terms (BinaryGrid.toRat p a)
-                have hgb := mem_gammaPoint p terms (BinaryGrid.toRat p b)
-                simp only [BinaryGrid.cast_toRat] at hga hgb
-                have hmono1 : (Real.Gamma (BinaryGrid.value p b) : EReal) ≤ (Real.Gamma x : EReal) := by
-                  exact_mod_cast Gamma_antitoneOn_Ioc_zero_one hx_mem hb_mem hx_b
-                have hmono2 : (Real.Gamma x : EReal) ≤ (Real.Gamma (BinaryGrid.value p a) : EReal) := by
-                  exact_mod_cast Gamma_antitoneOn_Ioc_zero_one ha_mem hx_mem ha_x
-                exact ⟨hgb.1.trans hmono1, hmono2.trans hga.2⟩
+                simp only [BinaryGrid.cast_toRat] at hga
+                by_cases haeq : (a == b) = true
+                · simp only [haeq, ↓reduceIte]
+                  have habEq : a = b := beq_iff_eq.mp haeq
+                  subst habEq
+                  have hxEq : x = BinaryGrid.value p a := le_antisymm hx_b ha_x
+                  rw [hxEq]; exact hga
+                · simp only [haeq, Bool.false_eq_true, ↓reduceIte]
+                  have hgb := mem_gammaPoint p terms (BinaryGrid.toRat p b)
+                  simp only [BinaryGrid.cast_toRat] at hgb
+                  have hmono1 : (Real.Gamma (BinaryGrid.value p b) : EReal) ≤ (Real.Gamma x : EReal) := by
+                    exact_mod_cast Gamma_antitoneOn_Ioc_zero_one hx_mem hb_mem hx_b
+                  have hmono2 : (Real.Gamma x : EReal) ≤ (Real.Gamma (BinaryGrid.value p a) : EReal) := by
+                    exact_mod_cast Gamma_antitoneOn_Ioc_zero_one ha_mem hx_mem ha_x
+                  exact ⟨hgb.1.trans hmono1, hmono2.trans hga.2⟩
     · rcases le_or_gt x 2 with hx2 | hx2
       · apply SInterval.mem_union_right
         apply SInterval.mem_union_left
@@ -2254,11 +2307,18 @@ theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SIn
                   have hab : a ≤ b := (BinaryGrid.value_le_value_iff p a b).1 (ha_x.trans hx_b)
                   have hnot : ¬(b < a) := by omega
                   simp only [hnot, ↓reduceIte]
-                  have hgb := mem_gammaPoint p terms (BinaryGrid.toRat p b)
-                  simp only [BinaryGrid.cast_toRat] at hgb
-                  have hmono2 : (Real.Gamma x : EReal) ≤ (Real.Gamma (BinaryGrid.value p b) : EReal) := by
-                    exact_mod_cast Gamma_monotoneOn_Ici_two hx2.le (ha_ge2.trans (ha_x.trans hx_b)) hx_b
-                  exact ⟨hga.1.trans hmono1, hmono2.trans hgb.2⟩
+                  by_cases haeq : (a == b) = true
+                  · simp only [haeq, ↓reduceIte]
+                    have habEq : a = b := beq_iff_eq.mp haeq
+                    subst habEq
+                    have hxEq : x = BinaryGrid.value p a := le_antisymm hx_b ha_x
+                    rw [hxEq]; exact hga
+                  · simp only [haeq, Bool.false_eq_true, ↓reduceIte]
+                    have hgb := mem_gammaPoint p terms (BinaryGrid.toRat p b)
+                    simp only [BinaryGrid.cast_toRat] at hgb
+                    have hmono2 : (Real.Gamma x : EReal) ≤ (Real.Gamma (BinaryGrid.value p b) : EReal) := by
+                      exact_mod_cast Gamma_monotoneOn_Ici_two hx2.le (ha_ge2.trans (ha_x.trans hx_b)) hx_b
+                    exact ⟨hga.1.trans hmono1, hmono2.trans hgb.2⟩
   · simp only [hpos, Bool.not_false, ↓reduceIte]
     exact SInterval.mem_realLine p _
 
@@ -2367,6 +2427,7 @@ def logGammaWithTerms (p terms : Nat) (I : SInterval) : SInterval :=
     let e1 := match p1 with
       | ⟨.finite a, .finite b⟩ =>
           if b < a then SInterval.empty
+          else if a == b then logGammaPoint p terms (BinaryGrid.toRat p a)
           else ⟨(logGammaPoint p terms (BinaryGrid.toRat p b)).lo,
                 (logGammaPoint p terms (BinaryGrid.toRat p a)).hi⟩
       | _ => SInterval.empty
@@ -2375,6 +2436,7 @@ def logGammaWithTerms (p terms : Nat) (I : SInterval) : SInterval :=
     let e3 := match p3 with
       | ⟨.finite a, .finite b⟩ =>
           if b < a then SInterval.empty
+          else if a == b then logGammaPoint p terms (BinaryGrid.toRat p a)
           else ⟨(logGammaPoint p terms (BinaryGrid.toRat p a)).lo,
                 (logGammaPoint p terms (BinaryGrid.toRat p b)).hi⟩
       | ⟨.finite a, .posInf⟩ =>
@@ -2461,17 +2523,25 @@ theorem mem_logGammaWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SI
                 have hb_mem : BinaryGrid.value p b ∈ Set.Ioc 0 1 :=
                   ⟨lt_of_lt_of_le ha_pos (ha_x.trans hx_b), hb_le1⟩
                 have hga := mem_logGammaPoint p terms (BinaryGrid.toRat p a)
-                have hgb := mem_logGammaPoint p terms (BinaryGrid.toRat p b)
-                simp only [BinaryGrid.cast_toRat] at hga hgb
-                have hmono1 : (Real.log (Real.Gamma (BinaryGrid.value p b)) : EReal) ≤
-                    (Real.log (Real.Gamma x) : EReal) := by
-                  exact_mod_cast Real.log_le_log (Real.Gamma_pos_of_pos hb_mem.1)
-                    (Gamma_antitoneOn_Ioc_zero_one hx_mem hb_mem hx_b)
-                have hmono2 : (Real.log (Real.Gamma x) : EReal) ≤
-                    (Real.log (Real.Gamma (BinaryGrid.value p a)) : EReal) := by
-                  exact_mod_cast Real.log_le_log (Real.Gamma_pos_of_pos hxpos)
-                    (Gamma_antitoneOn_Ioc_zero_one ha_mem hx_mem ha_x)
-                exact ⟨hgb.1.trans hmono1, hmono2.trans hga.2⟩
+                simp only [BinaryGrid.cast_toRat] at hga
+                by_cases haeq : (a == b) = true
+                · simp only [haeq, ↓reduceIte]
+                  have habEq : a = b := beq_iff_eq.mp haeq
+                  subst habEq
+                  have hxEq : x = BinaryGrid.value p a := le_antisymm hx_b ha_x
+                  rw [hxEq]; exact hga
+                · simp only [haeq, Bool.false_eq_true, ↓reduceIte]
+                  have hgb := mem_logGammaPoint p terms (BinaryGrid.toRat p b)
+                  simp only [BinaryGrid.cast_toRat] at hgb
+                  have hmono1 : (Real.log (Real.Gamma (BinaryGrid.value p b)) : EReal) ≤
+                      (Real.log (Real.Gamma x) : EReal) := by
+                    exact_mod_cast Real.log_le_log (Real.Gamma_pos_of_pos hb_mem.1)
+                      (Gamma_antitoneOn_Ioc_zero_one hx_mem hb_mem hx_b)
+                  have hmono2 : (Real.log (Real.Gamma x) : EReal) ≤
+                      (Real.log (Real.Gamma (BinaryGrid.value p a)) : EReal) := by
+                    exact_mod_cast Real.log_le_log (Real.Gamma_pos_of_pos hxpos)
+                      (Gamma_antitoneOn_Ioc_zero_one ha_mem hx_mem ha_x)
+                  exact ⟨hgb.1.trans hmono1, hmono2.trans hga.2⟩
     · rcases le_or_gt x 2 with hx2 | hx2
       · apply SInterval.mem_union_right
         apply SInterval.mem_union_left
@@ -2529,14 +2599,21 @@ theorem mem_logGammaWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SI
                   have hab : a ≤ b := (BinaryGrid.value_le_value_iff p a b).1 (ha_x.trans hx_b)
                   have hnot : ¬(b < a) := by omega
                   simp only [hnot, ↓reduceIte]
-                  have hgb := mem_logGammaPoint p terms (BinaryGrid.toRat p b)
-                  simp only [BinaryGrid.cast_toRat] at hgb
-                  have hmono2 : (Real.Gamma x ≤ Real.Gamma (BinaryGrid.value p b)) :=
-                    Gamma_monotoneOn_Ici_two hx2.le (ha_ge2.trans (ha_x.trans hx_b)) hx_b
-                  have hlog2 : (Real.log (Real.Gamma x) : EReal) ≤
-                      (Real.log (Real.Gamma (BinaryGrid.value p b)) : EReal) := by
-                    exact_mod_cast Real.log_le_log (Real.Gamma_pos_of_pos hxpos) hmono2
-                  exact ⟨hga.1.trans hmono1, hlog2.trans hgb.2⟩
+                  by_cases haeq : (a == b) = true
+                  · simp only [haeq, ↓reduceIte]
+                    have habEq : a = b := beq_iff_eq.mp haeq
+                    subst habEq
+                    have hxEq : x = BinaryGrid.value p a := le_antisymm hx_b ha_x
+                    rw [hxEq]; exact hga
+                  · simp only [haeq, Bool.false_eq_true, ↓reduceIte]
+                    have hgb := mem_logGammaPoint p terms (BinaryGrid.toRat p b)
+                    simp only [BinaryGrid.cast_toRat] at hgb
+                    have hmono2 : (Real.Gamma x ≤ Real.Gamma (BinaryGrid.value p b)) :=
+                      Gamma_monotoneOn_Ici_two hx2.le (ha_ge2.trans (ha_x.trans hx_b)) hx_b
+                    have hlog2 : (Real.log (Real.Gamma x) : EReal) ≤
+                        (Real.log (Real.Gamma (BinaryGrid.value p b)) : EReal) := by
+                      exact_mod_cast Real.log_le_log (Real.Gamma_pos_of_pos hxpos) hmono2
+                    exact ⟨hga.1.trans hmono1, hlog2.trans hgb.2⟩
   · simp only [hpos, Bool.not_false, ↓reduceIte]
     exact SInterval.mem_realLine p _
 
@@ -3122,25 +3199,69 @@ theorem integral_Iic_neg_abs_pow_mul_gaussianPDFReal_le {R : ℝ} (hR : 0 < R) (
   rw [heq, integral_const_mul]
   exact mul_le_mul_of_nonneg_left (integral_Iic_neg_abs_pow_mul_exp_neg_half_sq_le hR k) (by positivity)
 
-/-- Computable `SInterval` enclosure of `gaussTailMomentBound (rCut : ℝ) k` for `rCut ≥ 1`. -/
-def gaussTailMomentInterval (pWork rCut : Nat) : Nat → SInterval
-  | 0 => SInterval.div pWork
-      (SInterval.exp pWork (SInterval.defaultTerms pWork)
-        (SInterval.ofRat pWork (-(rCut : ℚ) ^ 2 / 2)))
-      (SInterval.ofInt pWork rCut)
-  | 1 => SInterval.exp pWork (SInterval.defaultTerms pWork)
-      (SInterval.ofRat pWork (-(rCut : ℚ) ^ 2 / 2))
-  | k + 2 =>
-      let e := SInterval.exp pWork (SInterval.defaultTerms pWork)
-        (SInterval.ofRat pWork (-(rCut : ℚ) ^ 2 / 2))
-      SInterval.add
-        (SInterval.mul pWork (SInterval.pow pWork (SInterval.ofInt pWork rCut) (k + 1)) e)
-        (SInterval.mul pWork (SInterval.ofInt pWork ((k + 1 : Nat) : Int))
-          (gaussTailMomentInterval pWork rCut k))
+/-- Polynomial factor `P(R, k)` satisfying `gaussTailMomentBound R k = exp (-R^2 / 2) * P(R, k)`. -/
+noncomputable def gaussTailPoly (R : ℝ) : ℕ → ℝ
+  | 0 => 1 / R
+  | 1 => 1
+  | k + 2 => R ^ (k + 1) + ((k + 1 : ℕ) : ℝ) * gaussTailPoly R k
+
+theorem gaussTailMomentBound_eq_exp_mul_poly (R : ℝ) (k : ℕ) :
+    gaussTailMomentBound R k = Real.exp (-R ^ 2 / 2) * gaussTailPoly R k := by
+  induction k using Nat.strong_induction_on with
+  | ind k ih =>
+      rcases k with _ | _ | k
+      · unfold gaussTailMomentBound gaussTailPoly; ring
+      · unfold gaussTailMomentBound gaussTailPoly; ring
+      · unfold gaussTailMomentBound gaussTailPoly
+        rw [ih k (by omega)]
+        ring
+
+/-- Linear-time `O(k)` enclosure returning `(gaussTailPoly R k, gaussTailPoly R (k+1), R^(k+1))`. -/
+def gaussTailPolyRec (pWork rCut : Nat) : Nat → SInterval × SInterval × SInterval
+  | 0 =>
+      let rI := SInterval.ofInt pWork rCut
+      (SInterval.div pWork (SInterval.ofInt pWork 1) rI, SInterval.ofInt pWork 1, rI)
+  | k + 1 =>
+      let (pPrev, pCurr, rPow) := gaussTailPolyRec pWork rCut k
+      let pNext := SInterval.add rPow
+        (SInterval.mul pWork (SInterval.ofInt pWork ((k + 1 : Nat) : Int)) pPrev)
+      (pCurr, pNext, SInterval.mul pWork rPow (SInterval.ofInt pWork rCut))
+
+private theorem mem_gaussTailPolyRec (pWork rCut k : Nat) :
+    SInterval.mem pWork (gaussTailPoly (rCut : ℝ) k) (gaussTailPolyRec pWork rCut k).1 ∧
+    SInterval.mem pWork (gaussTailPoly (rCut : ℝ) (k + 1)) (gaussTailPolyRec pWork rCut k).2.1 ∧
+    SInterval.mem pWork ((rCut : ℝ) ^ (k + 1)) (gaussTailPolyRec pWork rCut k).2.2 := by
+  induction k with
+  | zero =>
+      simp only [gaussTailPolyRec, gaussTailPoly, zero_add, pow_one]
+      have h1 : SInterval.mem pWork (1 : ℝ) (SInterval.ofInt pWork 1) := by
+        simpa using SInterval.mem_ofInt pWork 1
+      have hr : SInterval.mem pWork (rCut : ℝ) (SInterval.ofInt pWork rCut) := by
+        simpa using SInterval.mem_ofInt pWork rCut
+      exact ⟨SInterval.mem_div h1 hr, h1, hr⟩
+  | succ k ih =>
+      obtain ⟨ih0, ih1, ihPow⟩ := ih
+      unfold gaussTailPolyRec
+      dsimp only
+      refine ⟨ih1, ?_, ?_⟩
+      · unfold gaussTailPoly
+        exact SInterval.mem_add ihPow
+          (SInterval.mem_mul (by simpa using SInterval.mem_ofInt pWork ((k + 1 : Nat) : Int)) ih0)
+      · rw [pow_succ]
+        exact SInterval.mem_mul ihPow (by simpa using SInterval.mem_ofInt pWork rCut)
+
+/-- Computable `SInterval` enclosure of `gaussTailMomentBound (rCut : ℝ) k` for `rCut ≥ 1`,
+    computing `exp (-rCut^2 / 2)` once in `O(k)` time. -/
+def gaussTailMomentInterval (pWork rCut k : Nat) : SInterval :=
+  let e := SInterval.exp pWork (SInterval.defaultTerms pWork)
+    (SInterval.ofRat pWork (-(rCut : ℚ) ^ 2 / 2))
+  SInterval.mul pWork e (gaussTailPolyRec pWork rCut k).1
 
 theorem mem_gaussTailMomentInterval (pWork rCut k : Nat) :
     SInterval.mem pWork (gaussTailMomentBound (rCut : ℝ) k)
       (gaussTailMomentInterval pWork rCut k) := by
+  unfold gaussTailMomentInterval
+  rw [gaussTailMomentBound_eq_exp_mul_poly]
   have hexp_mem : SInterval.mem pWork (Real.exp (-(rCut : ℝ) ^ 2 / 2))
       (SInterval.exp pWork (SInterval.defaultTerms pWork)
         (SInterval.ofRat pWork (-(rCut : ℚ) ^ 2 / 2))) := by
@@ -3148,45 +3269,20 @@ theorem mem_gaussTailMomentInterval (pWork rCut k : Nat) :
     have h := SInterval.mem_ofRat pWork (-(rCut : ℚ) ^ 2 / 2)
     push_cast at h
     exact h
-  induction k using Nat.strong_induction_on with
-  | ind k ih =>
-      rcases k with _ | _ | k
-      · unfold gaussTailMomentBound gaussTailMomentInterval
-        exact SInterval.mem_div hexp_mem (by simpa using SInterval.mem_ofInt pWork rCut)
-      · unfold gaussTailMomentBound gaussTailMomentInterval
-        exact hexp_mem
-      · unfold gaussTailMomentBound gaussTailMomentInterval
-        refine SInterval.mem_add
-          (SInterval.mem_mul
-            (SInterval.mem_pow (by simpa using SInterval.mem_ofInt pWork rCut) (k + 1))
-            hexp_mem)
-          (SInterval.mem_mul
-            (by simpa using SInterval.mem_ofInt pWork ((k + 1 : Nat) : Int))
-            (ih k (by omega)))
+  exact SInterval.mem_mul hexp_mem (mem_gaussTailPolyRec pWork rCut k).1
 
-/-- Standard normal PDF jet `(√(2π))⁻¹ * exp (-x^2 / 2)` on `Carrier [order]`. -/
-def gaussianPDF01Jet (pWork order : Nat) (x : Carrier [order]) : Carrier [order] :=
-  let twoPi := Carrier.scaleRat pWork [order] 2
-    (Carrier.pi pWork (SInterval.defaultTerms pWork) [order])
-  let normC := Carrier.recip pWork [order] (Carrier.sqrt pWork [order] twoPi)
+/-- Unnormalized standard normal PDF jet `exp (-x^2 / 2)` on `Carrier [order]`. -/
+def gaussianUnnormPDFJet (pWork order : Nat) (x : Carrier [order]) : Carrier [order] :=
   let xSq := Carrier.mul pWork [order] x x
   let arg := Carrier.neg [order] (Carrier.scaleRat pWork [order] (1 / 2) xSq)
-  Carrier.mul pWork [order] normC (Carrier.exp pWork (SInterval.defaultTerms pWork) [order] arg)
+  Carrier.exp pWork (SInterval.defaultTerms pWork) [order] arg
 
-theorem soundAt_gaussianPDF01Jet {pWork order : Nat} {x : Carrier [order]}
+theorem soundAt_gaussianUnnormPDFJet {pWork order : Nat} {x : Carrier [order]}
     {q₀ : ℝ × DomPoint []} {g : ℝ × DomPoint [] → ℝ}
     (hx : SoundAt pWork [order] x q₀ g) :
-    SoundAt pWork [order] (gaussianPDF01Jet pWork order x) q₀
-      (fun q => ProbabilityTheory.gaussianPDFReal 0 1 (g q)) := by
-  unfold gaussianPDF01Jet
-  have htwoPi : SoundAt pWork [order]
-      (Carrier.scaleRat pWork [order] 2 (Carrier.pi pWork (SInterval.defaultTerms pWork) [order]))
-      q₀ (fun _ => 2 * Real.pi) := by
-    have hs := Carrier.soundAt_scaleRat (q := (2 : ℚ))
-      (Carrier.soundAt_pi pWork (SInterval.defaultTerms pWork) [order] q₀)
-    simpa using hs
-  have hsqrt := Carrier.soundAt_sqrt htwoPi
-  have hnormC := Carrier.soundAt_recip hsqrt
+    SoundAt pWork [order] (gaussianUnnormPDFJet pWork order x) q₀
+      (fun q => Real.exp (-(g q) ^ 2 / 2)) := by
+  unfold gaussianUnnormPDFJet
   have hxSq := Carrier.soundAt_mul hx hx
   have hhalf : SoundAt pWork [order]
       (Carrier.scaleRat pWork [order] (1 / 2) (Carrier.mul pWork [order] x x)) q₀
@@ -3195,12 +3291,36 @@ theorem soundAt_gaussianPDF01Jet {pWork order : Nat} {x : Carrier [order]}
     simpa using hs
   have harg := Carrier.soundAt_neg hhalf
   have hexp := Carrier.soundAt_exp (terms := SInterval.defaultTerms pWork) harg
-  have hprod := Carrier.soundAt_mul hnormC hexp
+  refine soundAt_congr (Filter.Eventually.of_forall fun q => ?_) hexp
+  dsimp only
+  congr 1
+  ring
+
+/-- Standard normal PDF jet `(√(2π))⁻¹ * exp (-x^2 / 2)` on `Carrier [order]`. -/
+def gaussianPDF01Jet (pWork order : Nat) (x : Carrier [order]) : Carrier [order] :=
+  let invSqrt2Pi := SInterval.recip pWork (SInterval.sqrt pWork
+    (SInterval.mul pWork (SInterval.ofInt pWork 2)
+      (SInterval.pi pWork (SInterval.defaultTerms pWork))))
+  Carrier.mul pWork [order] (Carrier.ofSInterval [order] invSqrt2Pi)
+    (gaussianUnnormPDFJet pWork order x)
+
+theorem soundAt_gaussianPDF01Jet {pWork order : Nat} {x : Carrier [order]}
+    {q₀ : ℝ × DomPoint []} {g : ℝ × DomPoint [] → ℝ}
+    (hx : SoundAt pWork [order] x q₀ g) :
+    SoundAt pWork [order] (gaussianPDF01Jet pWork order x) q₀
+      (fun q => ProbabilityTheory.gaussianPDFReal 0 1 (g q)) := by
+  unfold gaussianPDF01Jet
+  have htwoPi : SInterval.mem pWork (2 * Real.pi)
+      (SInterval.mul pWork (SInterval.ofInt pWork 2)
+        (SInterval.pi pWork (SInterval.defaultTerms pWork))) :=
+    SInterval.mem_mul (by simpa using SInterval.mem_ofInt pWork 2)
+      (SInterval.mem_pi pWork (SInterval.defaultTerms pWork))
+  have hinv := SInterval.mem_recip (SInterval.mem_sqrt htwoPi)
+  have hprod := Carrier.soundAt_mul (Carrier.soundAt_ofSInterval (s := [order]) hinv q₀)
+    (soundAt_gaussianUnnormPDFJet hx)
   refine soundAt_congr (Filter.Eventually.of_forall fun q => ?_) hprod
   dsimp only
   rw [gaussianPDFReal_zero_one]
-  congr 2
-  ring
 
 private theorem mem_hi_of_nonempty {p : Nat} {y : ℝ} {I : SInterval} {u : Int}
     (hy : SInterval.mem p y I) (hu : I.hi = .finite u) :
@@ -3263,23 +3383,117 @@ private theorem mem_gaussianExactMomentSum {pWork n : Nat} {f : ℝ → ℝ} {j0
         rw [hzero, mul_zero, add_zero]
         exact ihr (Nat.le_of_succ_le hr)
 
+/-- Unnormalized tail error radius interval
+    `2 * exp (-R^2 / 2) * (∑_{k < n} |c_k| * P(R, k) + (|d_n|/n!) * P(R, n))`
+    computed in `O(n)` time with a single `exp` evaluation. -/
+def gaussianTailUnnormInterval (pWork n rCut : Nat) (j0 : Carrier [n]) (dN : SInterval) :
+    SInterval :=
+  let rI := SInterval.ofInt pWork rCut
+  let p0 := SInterval.div pWork (SInterval.ofInt pWork 1) rI
+  let p1 := SInterval.ofInt pWork 1
+  let (prefixPoly, pN, _, _) := (List.range n).foldl (fun (acc, prev2, prev1, rPow) k =>
+    let acc' :=
+      if hk : k < n then
+        SInterval.add acc (SInterval.mul pWork (SInterval.abs (j0.get ⟨k, Nat.lt_succ_of_lt hk⟩)) prev2)
+      else acc
+    let next := SInterval.add rPow
+      (SInterval.mul pWork (SInterval.ofInt pWork ((k + 1 : Nat) : Int)) prev2)
+    (acc', prev1, next, SInterval.mul pWork rPow rI)) (SInterval.zero, p0, p1, rI)
+  let nFac := SInterval.ofInt pWork (n.factorial : Int)
+  let remPoly := SInterval.mul pWork (SInterval.div pWork (SInterval.abs dN) nFac) pN
+  let e := SInterval.exp pWork (SInterval.defaultTerms pWork)
+    (SInterval.ofRat pWork (-(rCut : ℚ) ^ 2 / 2))
+  SInterval.mulPow2 1 (SInterval.mul pWork e (SInterval.add prefixPoly remPoly))
+
+private theorem mem_gaussianTailUnnormInterval {pWork n rCut : Nat} {f : ℝ → ℝ}
+    {j0 : Carrier [n]} {dN : SInterval} {M : ℝ}
+    (hsm : n = 0 ∨ j0.smooth = true)
+    (hj0 : SoundAt pWork [n] j0 (0, ()) (fun q => f q.1))
+    (hM : SInterval.mem pWork M (SInterval.abs dN)) :
+    SInterval.mem pWork
+      (2 * ((∑ k ∈ Finset.range n, |taylorCoeff k f 0| * gaussTailMomentBound (rCut : ℝ) k) +
+          (M / (n.factorial : ℝ)) * gaussTailMomentBound (rCut : ℝ) n))
+      (gaussianTailUnnormInterval pWork n rCut j0 dN) := by
+  unfold gaussianTailUnnormInterval
+  dsimp only
+  set rI := SInterval.ofInt pWork rCut
+  set p0 := SInterval.div pWork (SInterval.ofInt pWork 1) rI
+  set p1 := SInterval.ofInt pWork 1
+  have hr : SInterval.mem pWork (rCut : ℝ) rI := by simpa [rI] using SInterval.mem_ofInt pWork rCut
+  have h1 : SInterval.mem pWork (1 : ℝ) p1 := by simpa [p1] using SInterval.mem_ofInt pWork 1
+  have hp0 : SInterval.mem pWork (gaussTailPoly (rCut : ℝ) 0) p0 := by
+    simpa [gaussTailPoly, p0] using SInterval.mem_div h1 hr
+  have hfold : ∀ (r : Nat) (_hr : r ≤ n),
+      let st := (List.range r).foldl (fun (acc, prev2, prev1, rPow) k =>
+        let acc' :=
+          if hk : k < n then
+            SInterval.add acc (SInterval.mul pWork (SInterval.abs (j0.get ⟨k, Nat.lt_succ_of_lt hk⟩)) prev2)
+          else acc
+        let next := SInterval.add rPow
+          (SInterval.mul pWork (SInterval.ofInt pWork ((k + 1 : Nat) : Int)) prev2)
+        (acc', prev1, next, SInterval.mul pWork rPow rI)) (SInterval.zero, p0, p1, rI)
+      SInterval.mem pWork (∑ k ∈ Finset.range r, |taylorCoeff k f 0| * gaussTailPoly (rCut : ℝ) k) st.1 ∧
+      SInterval.mem pWork (gaussTailPoly (rCut : ℝ) r) st.2.1 ∧
+      SInterval.mem pWork (gaussTailPoly (rCut : ℝ) (r + 1)) st.2.2.1 ∧
+      SInterval.mem pWork ((rCut : ℝ) ^ (r + 1)) st.2.2.2 := by
+    intro r hr_le
+    induction r with
+    | zero =>
+        simp only [List.range_zero, List.foldl_nil, Finset.range_zero, Finset.sum_empty,
+          zero_add, pow_one]
+        exact ⟨by simp [SInterval.mem_zero_iff], hp0, by simpa [gaussTailPoly] using h1, hr⟩
+    | succ r ihr =>
+        obtain ⟨ihAcc, ihPrev2, ihPrev1, ihPow⟩ := ihr (Nat.le_of_succ_le hr_le)
+        rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil, Finset.sum_range_succ]
+        have hr_lt : r < n := hr_le
+        dsimp only
+        refine ⟨?_, ihPrev1, ?_, ?_⟩
+        · simp only [hr_lt, ↓reduceDIte]
+          have hsmooth : j0.smooth = true := by
+            rcases hsm with rfl | hs
+            · omega
+            · exact hs
+          have hck : SInterval.mem pWork |taylorCoeff r f 0|
+              (SInterval.abs (j0.get ⟨r, Nat.lt_succ_of_lt hr_lt⟩)) :=
+            SInterval.mem_abs ((hj0.2 hsmooth).2.2 ⟨r, Nat.lt_succ_of_lt hr_lt⟩)
+          exact SInterval.mem_add ihAcc (SInterval.mem_mul hck ihPrev2)
+        · unfold gaussTailPoly
+          exact SInterval.mem_add ihPow
+            (SInterval.mem_mul (by simpa using SInterval.mem_ofInt pWork ((r + 1 : Nat) : Int)) ihPrev2)
+        · rw [pow_succ]
+          exact SInterval.mem_mul ihPow hr
+  obtain ⟨hpref, hpN, _, _⟩ := hfold n le_rfl
+  have hrem := SInterval.mem_mul
+    (SInterval.mem_div hM (by simpa using SInterval.mem_ofInt pWork (n.factorial : Int))) hpN
+  have hexp_mem : SInterval.mem pWork (Real.exp (-(rCut : ℝ) ^ 2 / 2))
+      (SInterval.exp pWork (SInterval.defaultTerms pWork)
+        (SInterval.ofRat pWork (-(rCut : ℚ) ^ 2 / 2))) := by
+    refine SInterval.mem_exp (terms := SInterval.defaultTerms pWork) ?_
+    have h := SInterval.mem_ofRat pWork (-(rCut : ℚ) ^ 2 / 2)
+    push_cast at h
+    exact h
+  have hmul := SInterval.mem_mulPow2 (1 : Int) (SInterval.mem_mul hexp_mem (SInterval.mem_add hpref hrem))
+  have heq : (Real.exp (-(rCut : ℝ) ^ 2 / 2) *
+      ((∑ k ∈ Finset.range n, |taylorCoeff k f 0| * gaussTailPoly (rCut : ℝ) k) +
+        (M / (n.factorial : ℝ)) * gaussTailPoly (rCut : ℝ) n)) * (2 : ℝ) ^ (1 : Int) =
+      2 * ((∑ k ∈ Finset.range n, |taylorCoeff k f 0| * gaussTailMomentBound (rCut : ℝ) k) +
+        (M / (n.factorial : ℝ)) * gaussTailMomentBound (rCut : ℝ) n) := by
+    rw [zpow_one, mul_comm _ (2 : ℝ)]
+    congr 1
+    rw [mul_add, Finset.mul_sum]
+    congr 1
+    · refine Finset.sum_congr rfl fun k _ => ?_
+      rw [gaussTailMomentBound_eq_exp_mul_poly]; ring
+    · rw [gaussTailMomentBound_eq_exp_mul_poly]; ring
+  rwa [heq] at hmul
+
 /-- Tail error radius interval `2 * (√(2π))⁻¹ * (∑_{k < n} |c_k| * G(R, k) + (|d_n|/n!) * G(R, n))`. -/
 def gaussianTailBoundInterval (pWork n rCut : Nat) (j0 : Carrier [n]) (dN : SInterval) :
     SInterval :=
-  let twoOverSqrt2Pi := SInterval.mul pWork (SInterval.ofInt pWork 2)
-    (SInterval.recip pWork (SInterval.sqrt pWork
-      (SInterval.mul pWork (SInterval.ofInt pWork 2)
-        (SInterval.pi pWork (SInterval.defaultTerms pWork)))))
-  let prefixSum := (List.range n).foldl (fun acc k =>
-    if hk : k < n then
-      SInterval.add acc
-        (SInterval.mul pWork (SInterval.abs (j0.get ⟨k, Nat.lt_succ_of_lt hk⟩))
-          (gaussTailMomentInterval pWork rCut k))
-    else acc) SInterval.zero
-  let nFac := SInterval.ofInt pWork (n.factorial : Int)
-  let remTerm := SInterval.mul pWork (SInterval.div pWork (SInterval.abs dN) nFac)
-    (gaussTailMomentInterval pWork rCut n)
-  SInterval.mul pWork twoOverSqrt2Pi (SInterval.add prefixSum remTerm)
+  let invSqrt2Pi := SInterval.recip pWork (SInterval.sqrt pWork
+    (SInterval.mul pWork (SInterval.ofInt pWork 2)
+      (SInterval.pi pWork (SInterval.defaultTerms pWork))))
+  SInterval.mul pWork invSqrt2Pi (gaussianTailUnnormInterval pWork n rCut j0 dN)
 
 private theorem mem_gaussianTailBoundInterval {pWork n rCut : Nat} {f : ℝ → ℝ}
     {j0 : Carrier [n]} {dN : SInterval} {M : ℝ}
@@ -3297,57 +3511,15 @@ private theorem mem_gaussianTailBoundInterval {pWork n rCut : Nat} {f : ℝ → 
         (SInterval.pi pWork (SInterval.defaultTerms pWork))) :=
     SInterval.mem_mul (by simpa using SInterval.mem_ofInt pWork 2)
       (SInterval.mem_pi pWork (SInterval.defaultTerms pWork))
-  have hsqrt : SInterval.mem pWork (Real.sqrt (2 * Real.pi))
-      (SInterval.sqrt pWork (SInterval.mul pWork (SInterval.ofInt pWork 2)
-        (SInterval.pi pWork (SInterval.defaultTerms pWork)))) :=
-    SInterval.mem_sqrt htwoPi
-  have hinv := SInterval.mem_recip hsqrt
-  have hconst : SInterval.mem pWork (2 * (Real.sqrt (2 * Real.pi))⁻¹)
-      (SInterval.mul pWork (SInterval.ofInt pWork 2)
-        (SInterval.recip pWork (SInterval.sqrt pWork
-          (SInterval.mul pWork (SInterval.ofInt pWork 2)
-            (SInterval.pi pWork (SInterval.defaultTerms pWork)))))) :=
-    SInterval.mem_mul (by simpa using SInterval.mem_ofInt pWork 2) hinv
-  have hpref : SInterval.mem pWork
-      (∑ k ∈ Finset.range n, |taylorCoeff k f 0| * gaussTailMomentBound (rCut : ℝ) k)
-      ((List.range n).foldl (fun acc k =>
-        if hk : k < n then
-          SInterval.add acc
-            (SInterval.mul pWork (SInterval.abs (j0.get ⟨k, Nat.lt_succ_of_lt hk⟩))
-              (gaussTailMomentInterval pWork rCut k))
-        else acc) SInterval.zero) := by
-    rcases hsm with rfl | hsmooth
-    · simp [SInterval.mem_zero_iff]
-    · suffices ∀ (r : Nat) (_hr : r ≤ n),
-          SInterval.mem pWork
-            (∑ k ∈ Finset.range r, |taylorCoeff k f 0| * gaussTailMomentBound (rCut : ℝ) k)
-            ((List.range r).foldl (fun acc k =>
-              if hk : k < n then
-                SInterval.add acc
-                  (SInterval.mul pWork (SInterval.abs (j0.get ⟨k, Nat.lt_succ_of_lt hk⟩))
-                    (gaussTailMomentInterval pWork rCut k))
-              else acc) SInterval.zero) by
-        exact this n le_rfl
-      intro r hr
-      induction r with
-      | zero => simp [SInterval.mem_zero_iff]
-      | succ r ihr =>
-          rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil,
-            Finset.sum_range_succ]
-          have hr_lt : r < n := hr
-          simp only [hr_lt, ↓reduceDIte]
-          have hck : SInterval.mem pWork |taylorCoeff r f 0|
-              (SInterval.abs (j0.get ⟨r, Nat.lt_succ_of_lt hr_lt⟩)) :=
-            SInterval.mem_abs ((hj0.2 hsmooth).2.2 ⟨r, Nat.lt_succ_of_lt hr_lt⟩)
-          exact SInterval.mem_add (ihr (Nat.le_of_succ_le hr))
-            (SInterval.mem_mul hck (mem_gaussTailMomentInterval pWork rCut r))
-  have hrem : SInterval.mem pWork ((M / (n.factorial : ℝ)) * gaussTailMomentBound (rCut : ℝ) n)
-      (SInterval.mul pWork (SInterval.div pWork (SInterval.abs dN)
-        (SInterval.ofInt pWork (n.factorial : Int))) (gaussTailMomentInterval pWork rCut n)) :=
-    SInterval.mem_mul
-      (SInterval.mem_div hM (by simpa using SInterval.mem_ofInt pWork (n.factorial : Int)))
-      (mem_gaussTailMomentInterval pWork rCut n)
-  exact SInterval.mem_mul hconst (SInterval.mem_add hpref hrem)
+  have hinv := SInterval.mem_recip (SInterval.mem_sqrt htwoPi)
+  have hmul := SInterval.mem_mul hinv (mem_gaussianTailUnnormInterval (rCut := rCut) hsm hj0 hM)
+  have heq : (Real.sqrt (2 * Real.pi))⁻¹ *
+      (2 * ((∑ k ∈ Finset.range n, |taylorCoeff k f 0| * gaussTailMomentBound (rCut : ℝ) k) +
+        (M / (n.factorial : ℝ)) * gaussTailMomentBound (rCut : ℝ) n)) =
+      2 * (Real.sqrt (2 * Real.pi))⁻¹ *
+        ((∑ k ∈ Finset.range n, |taylorCoeff k f 0| * gaussTailMomentBound (rCut : ℝ) k) +
+          (M / (n.factorial : ℝ)) * gaussTailMomentBound (rCut : ℝ) n) := by ring
+  rwa [heq] at hmul
 
 private theorem isBounded_abs_of_mem {p : Nat} {y : ℝ} {I : SInterval}
     (hy : SInterval.mem p y I) (hbd : I.isBounded = true) :
@@ -3376,15 +3548,18 @@ def gaussianIntegralWith (p n order depth rCut : Nat) (j0 : Carrier [n]) (dN : S
     let s := BinaryGrid.scale pWork
     let cells := uniformPartition depth (-(rCut : Int) * s) ((rCut : Int) * s)
     let jMid := fun a b => Carrier.mul pWork [order] (fMid a b)
-      (gaussianPDF01Jet pWork order
+      (gaussianUnnormPDFJet pWork order
         (Carrier.varBox pWork order (SInterval.mulPow2 (-1) (SInterval.point (a + b)))))
     let jCell := fun a b => Carrier.mul pWork [order + 1] (fCell a b)
-      (gaussianPDF01Jet pWork (order + 1)
+      (gaussianUnnormPDFJet pWork (order + 1)
         (Carrier.varBox pWork (order + 1) ⟨.finite a, .finite b⟩))
-    let central := sumTaylorCells pWork order jMid jCell cells
-    let tailRad := gaussianTailBoundInterval pWork n rCut j0 dN
+    let centralUnnorm := sumTaylorCells pWork order jMid jCell cells
+    let tailRad := gaussianTailUnnormInterval pWork n rCut j0 dN
     let tailSym := SInterval.union tailRad tailRad.neg
-    SInterval.coarsen 32 (SInterval.add central tailSym)
+    let invSqrt2Pi := SInterval.recip pWork (SInterval.sqrt pWork
+      (SInterval.mul pWork (SInterval.ofInt pWork 2)
+        (SInterval.pi pWork (SInterval.defaultTerms pWork))))
+    SInterval.coarsen 32 (SInterval.mul pWork invSqrt2Pi (SInterval.add centralUnnorm tailSym))
 
 theorem mem_gaussianIntegralWith {p n order depth rCut : Nat} {f : ℝ → ℝ}
     {j0 : Carrier [n]} {dN : SInterval}
@@ -3507,29 +3682,50 @@ theorem mem_gaussianIntegralWith {p n order depth rCut : Nat} {f : ℝ → ℝ}
         have hint : Integrable (fun x : ℝ => f x * ProbabilityTheory.gaussianPDFReal 0 1 x) volume :=
           integrable_mul_gaussianPDFReal_of_iteratedDeriv_bound hcd hM
         have hsplit : (∫ x : ℝ, f x ∂(ProbabilityTheory.gaussianReal 0 1)) =
-            (∫ t in (-(rCut : ℝ))..(rCut : ℝ), f t * ProbabilityTheory.gaussianPDFReal 0 1 t) +
-              ((∫ t in Set.Iic (-(rCut : ℝ)), f t * ProbabilityTheory.gaussianPDFReal 0 1 t) +
-                (∫ t in Set.Ioi (rCut : ℝ), f t * ProbabilityTheory.gaussianPDFReal 0 1 t)) := by
+            (Real.sqrt (2 * Real.pi))⁻¹ *
+              ((∫ t in (-(rCut : ℝ))..(rCut : ℝ), f t * Real.exp (-t ^ 2 / 2)) +
+                ((∫ t in Set.Iic (-(rCut : ℝ)), f t * Real.exp (-t ^ 2 / 2)) +
+                  (∫ t in Set.Ioi (rCut : ℝ), f t * Real.exp (-t ^ 2 / 2)))) := by
+          have hint_unnorm : Integrable (fun x : ℝ => f x * Real.exp (-x ^ 2 / 2)) volume := by
+            have h := hint.const_mul (Real.sqrt (2 * Real.pi))
+            refine h.congr (ae_of_all _ fun x => ?_)
+            dsimp only
+            rw [gaussianPDFReal_zero_one]
+            have hsq : Real.sqrt (2 * Real.pi) ≠ 0 := (Real.sqrt_pos.mpr (by positivity)).ne'
+            calc Real.sqrt (2 * Real.pi) * (f x * ((Real.sqrt (2 * Real.pi))⁻¹ * Real.exp (-x ^ 2 / 2)))
+                = (Real.sqrt (2 * Real.pi) * (Real.sqrt (2 * Real.pi))⁻¹) * (f x * Real.exp (-x ^ 2 / 2)) := by
+                  ring
+              _ = f x * Real.exp (-x ^ 2 / 2) := by rw [mul_inv_cancel₀ hsq, one_mul]
           rw [ProbabilityTheory.integral_gaussianReal_eq_integral_smul one_ne_zero]
           have heq_comm : (∫ x : ℝ, ProbabilityTheory.gaussianPDFReal 0 1 x • f x) =
-              ∫ x : ℝ, f x * ProbabilityTheory.gaussianPDFReal 0 1 x := by
-            congr 1; ext x; rw [smul_eq_mul, mul_comm]
-          rw [heq_comm, ← intervalIntegral.integral_Iic_add_Ioi hint.integrableOn hint.integrableOn
-            (b := (rCut : ℝ))]
-          have hIic : (∫ t in Set.Iic (rCut : ℝ), f t * ProbabilityTheory.gaussianPDFReal 0 1 t) =
-              (∫ t in Set.Iic (-(rCut : ℝ)), f t * ProbabilityTheory.gaussianPDFReal 0 1 t) +
-                (∫ t in Set.Ioc (-(rCut : ℝ)) (rCut : ℝ),
-                  f t * ProbabilityTheory.gaussianPDFReal 0 1 t) := by
+              (Real.sqrt (2 * Real.pi))⁻¹ * ∫ x : ℝ, f x * Real.exp (-x ^ 2 / 2) := by
+            rw [← integral_const_mul]
+            congr 1; ext x; rw [smul_eq_mul, gaussianPDFReal_zero_one]; ring
+          rw [heq_comm]
+          congr 1
+          rw [← intervalIntegral.integral_Iic_add_Ioi hint_unnorm.integrableOn
+            hint_unnorm.integrableOn (b := (rCut : ℝ))]
+          have hIic : (∫ t in Set.Iic (rCut : ℝ), f t * Real.exp (-t ^ 2 / 2)) =
+              (∫ t in Set.Iic (-(rCut : ℝ)), f t * Real.exp (-t ^ 2 / 2)) +
+                (∫ t in Set.Ioc (-(rCut : ℝ)) (rCut : ℝ), f t * Real.exp (-t ^ 2 / 2)) := by
             have hu : Set.Iic (-(rCut : ℝ)) ∪ Set.Ioc (-(rCut : ℝ)) (rCut : ℝ) = Set.Iic (rCut : ℝ) :=
               Set.Iic_union_Ioc_eq_Iic (by linarith : -(rCut : ℝ) ≤ (rCut : ℝ))
             rw [← hu]
             exact setIntegral_union
               (Set.disjoint_left.mpr fun t ht1 ht2 => by linarith [Set.mem_Iic.mp ht1, ht2.1])
-              measurableSet_Ioc hint.integrableOn hint.integrableOn
+              measurableSet_Ioc hint_unnorm.integrableOn hint_unnorm.integrableOn
           rw [hIic, intervalIntegral.integral_of_le (by linarith : -(rCut : ℝ) ≤ (rCut : ℝ))]
           ring
         rw [hsplit]
         apply SInterval.mem_coarsen
+        have hinvSqrt2Pi : SInterval.mem pWork (Real.sqrt (2 * Real.pi))⁻¹
+            (SInterval.recip pWork (SInterval.sqrt pWork
+              (SInterval.mul pWork (SInterval.ofInt pWork 2)
+                (SInterval.pi pWork (SInterval.defaultTerms pWork))))) :=
+          SInterval.mem_recip (SInterval.mem_sqrt
+            (SInterval.mem_mul (by simpa using SInterval.mem_ofInt pWork 2)
+              (SInterval.mem_pi pWork (SInterval.defaultTerms pWork))))
+        apply SInterval.mem_mul hinvSqrt2Pi
         apply SInterval.mem_add
         · set s := BinaryGrid.scale pWork
           have hspos : 0 < s := BinaryGrid.scale_pos pWork
@@ -3558,33 +3754,44 @@ theorem mem_gaussianIntegralWith {p n order depth rCut : Nat} {f : ℝ → ℝ}
                 rw [BinaryGrid.value_add, show (2 : ℝ) ^ (-1 : Int) = 2⁻¹ by norm_num]; ring
               rwa [heq] at hm
             exact Carrier.soundAt_mul (hmid c hc)
-              (soundAt_gaussianPDF01Jet (Carrier.soundAt_varBox order hmid_mem))
+              (soundAt_gaussianUnnormPDFJet (Carrier.soundAt_varBox order hmid_mem))
           · intro c hc t ht
             have hmem : SInterval.mem pWork t ⟨.finite c.1, .finite c.2⟩ :=
               ⟨by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using ht.1,
                by simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using ht.2⟩
             exact Carrier.soundAt_mul (hcell c hc t ht)
-              (soundAt_gaussianPDF01Jet (Carrier.soundAt_varBox (order + 1) hmem))
+              (soundAt_gaussianUnnormPDFJet (Carrier.soundAt_varBox (order + 1) hmem))
           · intro c hc
             obtain ⟨_, hc12, _⟩ := mem_uniformPartition_bounds depth hle c hc
             have hcc_f : ContinuousOn f
                 (Set.uIcc (BinaryGrid.value pWork c.1) (BinaryGrid.value pWork c.2)) :=
               hcd.continuous.continuousOn
-            have hcc : ContinuousOn (fun t : ℝ => f t * ProbabilityTheory.gaussianPDFReal 0 1 t)
+            have hcc : ContinuousOn (fun t : ℝ => f t * Real.exp (-t ^ 2 / 2))
                 (Set.uIcc (BinaryGrid.value pWork c.1) (BinaryGrid.value pWork c.2)) :=
-              hcc_f.mul
-                (by unfold ProbabilityTheory.gaussianPDFReal; fun_prop :
-                  Continuous (ProbabilityTheory.gaussianPDFReal 0 1)).continuousOn
+              hcc_f.mul (by fun_prop : Continuous (fun t : ℝ => Real.exp (-t ^ 2 / 2))).continuousOn
             exact hcc.intervalIntegrable (μ := volume)
-        · refine mem_sym_of_abs_le (mem_gaussianTailBoundInterval hsm hj0 hM_mem) ?_
+        · refine mem_sym_of_abs_le (mem_gaussianTailUnnormInterval hsm hj0 hM_mem) ?_
           have htail_one : ∀ (S : Set ℝ), MeasurableSet S →
-              (∀ k : ℕ, (∫ t in S, |t| ^ k * ProbabilityTheory.gaussianPDFReal 0 1 t) ≤
-                (Real.sqrt (2 * Real.pi))⁻¹ * gaussTailMomentBound (rCut : ℝ) k) →
-              |∫ t in S, f t * ProbabilityTheory.gaussianPDFReal 0 1 t| ≤
-                (Real.sqrt (2 * Real.pi))⁻¹ *
-                  ((∑ k ∈ Finset.range n, |taylorCoeff k f 0| * gaussTailMomentBound (rCut : ℝ) k) +
-                    (M / (n.factorial : ℝ)) * gaussTailMomentBound (rCut : ℝ) n) := by
+              (∀ k : ℕ, (∫ t in S, |t| ^ k * Real.exp (-t ^ 2 / 2)) ≤
+                gaussTailMomentBound (rCut : ℝ) k) →
+              |∫ t in S, f t * Real.exp (-t ^ 2 / 2)| ≤
+                (∑ k ∈ Finset.range n, |taylorCoeff k f 0| * gaussTailMomentBound (rCut : ℝ) k) +
+                  (M / (n.factorial : ℝ)) * gaussTailMomentBound (rCut : ℝ) n := by
             intro S hSm hmomS
+            have hsq_pos : 0 < Real.sqrt (2 * Real.pi) := Real.sqrt_pos.mpr (by positivity)
+            have hpdf_eq : ∀ (g : ℝ → ℝ),
+                (fun t : ℝ => g t * Real.exp (-t ^ 2 / 2)) =
+                  (fun t : ℝ => Real.sqrt (2 * Real.pi) * (g t * ProbabilityTheory.gaussianPDFReal 0 1 t)) := by
+              intro g; ext t; rw [gaussianPDFReal_zero_one]
+              field_simp [hsq_pos.ne']
+            have htail_pdf : ∀ k : ℕ, (∫ t in S, |t| ^ k * ProbabilityTheory.gaussianPDFReal 0 1 t) ≤
+                (Real.sqrt (2 * Real.pi))⁻¹ * gaussTailMomentBound (rCut : ℝ) k := by
+              intro k
+              have h1 : (fun t : ℝ => |t| ^ k * ProbabilityTheory.gaussianPDFReal 0 1 t) =
+                  (fun t : ℝ => (Real.sqrt (2 * Real.pi))⁻¹ * (|t| ^ k * Real.exp (-t ^ 2 / 2))) := by
+                ext t; rw [gaussianPDFReal_zero_one]; ring
+              rw [h1, integral_const_mul]
+              exact mul_le_mul_of_nonneg_left (hmomS k) (by positivity)
             let G : ℝ → ℝ := fun t =>
               ((∑ k ∈ Finset.range n, |taylorCoeff k f 0| * |t| ^ k) +
                 (M / (n.factorial : ℝ)) * |t| ^ n) * ProbabilityTheory.gaussianPDFReal 0 1 t
@@ -3684,20 +3891,31 @@ theorem mem_gaussianIntegralWith {p n order depth rCut : Nat} {f : ℝ → ℝ}
               rw [hG_fn, integral_add (hint_p n)
                 ((integrable_abs_pow_mul_gaussianPDFReal n).const_mul _).integrableOn,
                 hsum_int n, integral_const_mul]
-            refine hle_int.trans ?_
-            rw [hG_eq, mul_add, Finset.mul_sum]
-            refine add_le_add ?_ ?_
-            · refine Finset.sum_le_sum fun k _ => ?_
-              have hk := mul_le_mul_of_nonneg_left (hmomS k) (abs_nonneg (taylorCoeff k f 0))
-              linarith
-            · have hM_nn : 0 ≤ M := (abs_nonneg _).trans (hM 0)
-              have hfac_nn : 0 ≤ M / (n.factorial : ℝ) := by positivity
-              have hn := mul_le_mul_of_nonneg_left (hmomS n) hfac_nn
-              linarith
+            have hpdf_bound : |∫ t in S, f t * ProbabilityTheory.gaussianPDFReal 0 1 t| ≤
+                (Real.sqrt (2 * Real.pi))⁻¹ *
+                  ((∑ k ∈ Finset.range n, |taylorCoeff k f 0| * gaussTailMomentBound (rCut : ℝ) k) +
+                    (M / (n.factorial : ℝ)) * gaussTailMomentBound (rCut : ℝ) n) := by
+              refine hle_int.trans ?_
+              rw [hG_eq, mul_add, Finset.mul_sum]
+              refine add_le_add ?_ ?_
+              · refine Finset.sum_le_sum fun k _ => ?_
+                have hk := mul_le_mul_of_nonneg_left (htail_pdf k) (abs_nonneg (taylorCoeff k f 0))
+                linarith
+              · have hM_nn : 0 ≤ M := (abs_nonneg _).trans (hM 0)
+                have hfac_nn : 0 ≤ M / (n.factorial : ℝ) := by positivity
+                have hn := mul_le_mul_of_nonneg_left (htail_pdf n) hfac_nn
+                linarith
+            rw [hpdf_eq f, integral_const_mul, abs_mul, abs_of_pos hsq_pos]
+            calc Real.sqrt (2 * Real.pi) * |∫ t in S, f t * ProbabilityTheory.gaussianPDFReal 0 1 t|
+                ≤ Real.sqrt (2 * Real.pi) * ((Real.sqrt (2 * Real.pi))⁻¹ *
+                    ((∑ k ∈ Finset.range n, |taylorCoeff k f 0| * gaussTailMomentBound (rCut : ℝ) k) +
+                      (M / (n.factorial : ℝ)) * gaussTailMomentBound (rCut : ℝ) n)) :=
+                  mul_le_mul_of_nonneg_left hpdf_bound hsq_pos.le
+              _ = _ := by rw [← mul_assoc, mul_inv_cancel₀ hsq_pos.ne', one_mul]
           have hL := htail_one (Set.Iic (-(rCut : ℝ))) measurableSet_Iic
-            fun k => integral_Iic_neg_abs_pow_mul_gaussianPDFReal_le hrPosR k
+            fun k => integral_Iic_neg_abs_pow_mul_exp_neg_half_sq_le hrPosR k
           have hR := htail_one (Set.Ioi (rCut : ℝ)) measurableSet_Ioi
-            fun k => integral_Ioi_abs_pow_mul_gaussianPDFReal_le hrPosR k
+            fun k => integral_Ioi_abs_pow_mul_exp_neg_half_sq_le hrPosR k
           refine (abs_add_le _ _).trans ?_
           linarith
 
@@ -4577,37 +4795,69 @@ theorem gammaExpectation_tail_le {α C : ℝ} {m K : ℕ} {f : ℝ → ℝ} {R :
   refine hmono.trans_eq ?_
   rw [integral_const_mul, integral_Ioi_pow_mul_exp_neg_eq (by linarith : (0 : ℝ) ≤ R) K]
 
-/-- Computable `SInterval` enclosure of `gammaTailMoment (R : ℝ) k`. -/
-def gammaTailMomentInterval (pWork R : Nat) : Nat → SInterval
-  | 0 => SInterval.exp pWork (SInterval.defaultTerms pWork) (SInterval.ofInt pWork (-(R : Int)))
+/-- Polynomial factor `Q(R, k)` satisfying `gammaTailMoment R k = exp (-R) * Q(R, k)`. -/
+noncomputable def gammaTailPoly (R : ℝ) : ℕ → ℝ
+  | 0 => 1
+  | k + 1 => R ^ (k + 1) + ((k + 1 : ℕ) : ℝ) * gammaTailPoly R k
+
+theorem gammaTailMoment_eq_exp_mul_poly (R : ℝ) (k : ℕ) :
+    gammaTailMoment R k = Real.exp (-R) * gammaTailPoly R k := by
+  induction k with
+  | zero => unfold gammaTailMoment gammaTailPoly; ring
+  | succ k ih =>
+      unfold gammaTailMoment gammaTailPoly
+      rw [ih]; ring
+
+/-- Linear-time `O(k)` enclosure returning `(gammaTailPoly R k, R ^ k)`. -/
+def gammaTailPolyRec (pWork R : Nat) : Nat → SInterval × SInterval
+  | 0 => (SInterval.ofInt pWork 1, SInterval.ofInt pWork 1)
   | k + 1 =>
-      let e := SInterval.exp pWork (SInterval.defaultTerms pWork)
-        (SInterval.ofInt pWork (-(R : Int)))
-      SInterval.add
-        (SInterval.mul pWork (SInterval.pow pWork (SInterval.ofInt pWork R) (k + 1)) e)
-        (SInterval.mul pWork (SInterval.ofInt pWork ((k + 1 : Nat) : Int))
-          (gammaTailMomentInterval pWork R k))
+      let (pPrev, rPow) := gammaTailPolyRec pWork R k
+      let rPow' := SInterval.mul pWork rPow (SInterval.ofInt pWork R)
+      let pCurr := SInterval.add rPow'
+        (SInterval.mul pWork (SInterval.ofInt pWork ((k + 1 : Nat) : Int)) pPrev)
+      (pCurr, rPow')
+
+private theorem mem_gammaTailPolyRec (pWork R k : Nat) :
+    SInterval.mem pWork (gammaTailPoly (R : ℝ) k) (gammaTailPolyRec pWork R k).1 ∧
+    SInterval.mem pWork ((R : ℝ) ^ k) (gammaTailPolyRec pWork R k).2 := by
+  induction k with
+  | zero =>
+      simp only [gammaTailPolyRec, gammaTailPoly, pow_zero]
+      have h1 : SInterval.mem pWork (1 : ℝ) (SInterval.ofInt pWork 1) := by
+        simpa using SInterval.mem_ofInt pWork 1
+      exact ⟨h1, h1⟩
+  | succ k ih =>
+      obtain ⟨ihP, ihPow⟩ := ih
+      unfold gammaTailPolyRec gammaTailPoly
+      dsimp only
+      have hrPow' : SInterval.mem pWork ((R : ℝ) ^ (k + 1))
+          (SInterval.mul pWork (gammaTailPolyRec pWork R k).2 (SInterval.ofInt pWork R)) := by
+        rw [pow_succ]
+        exact SInterval.mem_mul ihPow (by simpa using SInterval.mem_ofInt pWork R)
+      exact ⟨SInterval.mem_add hrPow'
+        (SInterval.mem_mul (by simpa using SInterval.mem_ofInt pWork ((k + 1 : Nat) : Int)) ihP),
+        hrPow'⟩
+
+/-- Computable `SInterval` enclosure of `gammaTailMoment (R : ℝ) k`, computing `exp (-R)` once
+    in `O(k)` time. -/
+def gammaTailMomentInterval (pWork R k : Nat) : SInterval :=
+  let e := SInterval.exp pWork (SInterval.defaultTerms pWork) (SInterval.ofInt pWork (-(R : Int)))
+  SInterval.mul pWork e (gammaTailPolyRec pWork R k).1
 
 theorem mem_gammaTailMomentInterval (pWork R k : Nat) :
     SInterval.mem pWork (gammaTailMoment (R : ℝ) k) (gammaTailMomentInterval pWork R k) := by
+  unfold gammaTailMomentInterval
+  rw [gammaTailMoment_eq_exp_mul_poly]
   have hexp_mem : SInterval.mem pWork (Real.exp (-(R : ℝ)))
       (SInterval.exp pWork (SInterval.defaultTerms pWork) (SInterval.ofInt pWork (-(R : Int)))) := by
     refine SInterval.mem_exp (terms := SInterval.defaultTerms pWork) ?_
     have h := SInterval.mem_ofInt pWork (-(R : Int))
     push_cast at h; exact h
-  induction k with
-  | zero => exact hexp_mem
-  | succ k ih =>
-      unfold gammaTailMoment gammaTailMomentInterval
-      refine SInterval.mem_add
-        (SInterval.mem_mul
-          (SInterval.mem_pow (by simpa using SInterval.mem_ofInt pWork R) (k + 1))
-          hexp_mem)
-        (SInterval.mem_mul
-          (by simpa using SInterval.mem_ofInt pWork ((k + 1 : Nat) : Int)) ih)
+  exact SInterval.mem_mul hexp_mem (mem_gammaTailPolyRec pWork R k).1
 
 /-- Analytic enclosure of `∫ t in Ioc 0 ε, t^(α-1) * exp(-t) * f(t)` using Taylor jets of
-    `g(t) = exp(-t) * f(t)` at `0` and on `[0, ε]`. -/
+    `g(t) = exp(-t) * f(t)` at `0` and on `[0, ε]`, computing `ε ^ α` once and stepping by `* ε`. -/
 def gammaSmallExpectationInterval (pWork n0 : Nat) (αI epsI : SInterval)
     (jG0 : Carrier [n0]) (jGCell : Carrier [n0 + 1]) : SInterval :=
   let cRem := SInterval.abs (jGCell.get ⟨n0 + 1, Nat.lt_succ_self (n0 + 1)⟩)
@@ -4616,15 +4866,16 @@ def gammaSmallExpectationInterval (pWork n0 : Nat) (αI epsI : SInterval)
   else
     let terms := SInterval.defaultTerms pWork
     let logEps := SInterval.log pWork terms epsI
-    let poly := (List.range (n0 + 1)).foldl (fun acc k =>
-      if hk : k < n0 + 1 then
-        let expK := SInterval.add αI (SInterval.ofInt pWork k)
-        let powEps := SInterval.exp pWork terms (SInterval.mul pWork expK logEps)
-        let term := SInterval.mul pWork (jG0.get ⟨k, hk⟩) (SInterval.div pWork powEps expK)
-        SInterval.add acc term
-      else acc) SInterval.zero
+    let powAlpha := SInterval.exp pWork terms (SInterval.mul pWork αI logEps)
+    let (poly, powRem) := (List.range (n0 + 1)).foldl (fun (acc, powK) k =>
+      let acc' :=
+        if hk : k < n0 + 1 then
+          let expK := SInterval.add αI (SInterval.ofInt pWork k)
+          let term := SInterval.mul pWork (jG0.get ⟨k, hk⟩) (SInterval.div pWork powK expK)
+          SInterval.add acc term
+        else acc
+      (acc', SInterval.mul pWork powK epsI)) (SInterval.zero, powAlpha)
     let expRem := SInterval.add αI (SInterval.ofInt pWork ((n0 + 1 : Nat) : Int))
-    let powRem := SInterval.exp pWork terms (SInterval.mul pWork expRem logEps)
     let remRad := SInterval.mul pWork cRem (SInterval.div pWork powRem expRem)
     SInterval.add poly (SInterval.union remRad remRad.neg)
 
@@ -4678,81 +4929,52 @@ private theorem mem_gammaSmallExpectationInterval {pWork n0 : Nat} {α ε : ℝ}
         change _ ≤ cRem.hi.toEReal pWork at ht
         rw [hrem_eq, EBound.toEReal_finite, EReal.coe_le_coe_iff] at ht
         exact ht
-      have hlogEps : SInterval.mem pWork (Real.log ε)
-          (SInterval.log pWork (SInterval.defaultTerms pWork) epsI) :=
-        SInterval.mem_log (terms := SInterval.defaultTerms pWork) hε
-      have hpow_mem : ∀ k : ℕ, SInterval.mem pWork (ε ^ (α + (k : ℝ)))
-          (SInterval.exp pWork (SInterval.defaultTerms pWork)
-            (SInterval.mul pWork (SInterval.add αI (SInterval.ofInt pWork (k : Int)))
-              (SInterval.log pWork (SInterval.defaultTerms pWork) epsI))) := by
-        intro k
-        have hexpK : SInterval.mem pWork (α + (k : ℝ))
-            (SInterval.add αI (SInterval.ofInt pWork (k : Int))) :=
-          SInterval.mem_add hα (by simpa using SInterval.mem_ofInt pWork (k : Int))
-        have harg := SInterval.mem_mul hexpK hlogEps
-        have hexp := SInterval.mem_exp (terms := SInterval.defaultTerms pWork) harg
+      set logEps := SInterval.log pWork (SInterval.defaultTerms pWork) epsI
+      set powAlpha := SInterval.exp pWork (SInterval.defaultTerms pWork) (SInterval.mul pWork αI logEps)
+      have hpowAlpha : SInterval.mem pWork (ε ^ α) powAlpha := by
+        have hlogEps : SInterval.mem pWork (Real.log ε) logEps :=
+          SInterval.mem_log (terms := SInterval.defaultTerms pWork) hε
+        have hexp := SInterval.mem_exp (terms := SInterval.defaultTerms pWork) (SInterval.mem_mul hα hlogEps)
         rw [Real.rpow_def_of_pos hε_pos, mul_comm (Real.log ε)]
         exact hexp
-      have hpoly : SInterval.mem pWork
-          (∑ k ∈ Finset.range (n0 + 1), taylorCoeff k g 0 * (ε ^ (α + k) / (α + k)))
-          ((List.range (n0 + 1)).foldl (fun acc k =>
-            if hk : k < n0 + 1 then
-              let expK := SInterval.add αI (SInterval.ofInt pWork k)
-              let powEps := SInterval.exp pWork (SInterval.defaultTerms pWork)
-                (SInterval.mul pWork expK
-                  (SInterval.log pWork (SInterval.defaultTerms pWork) epsI))
-              let term := SInterval.mul pWork (jG0.get ⟨k, hk⟩) (SInterval.div pWork powEps expK)
-              SInterval.add acc term
-            else acc) SInterval.zero) := by
-        suffices ∀ (r : Nat) (_hr : r ≤ n0 + 1),
-            SInterval.mem pWork
-              (∑ k ∈ Finset.range r, taylorCoeff k g 0 * (ε ^ (α + k) / (α + k)))
-              ((List.range r).foldl (fun acc k =>
-                if hk : k < n0 + 1 then
-                  let expK := SInterval.add αI (SInterval.ofInt pWork k)
-                  let powEps := SInterval.exp pWork (SInterval.defaultTerms pWork)
-                    (SInterval.mul pWork expK
-                      (SInterval.log pWork (SInterval.defaultTerms pWork) epsI))
-                  let term := SInterval.mul pWork (jG0.get ⟨k, hk⟩)
-                    (SInterval.div pWork powEps expK)
-                  SInterval.add acc term
-                else acc) SInterval.zero) by
-          exact this (n0 + 1) le_rfl
+      have hfold : ∀ (r : Nat) (_hr : r ≤ n0 + 1),
+          let res := (List.range r).foldl (fun (acc, powK) k =>
+            let acc' :=
+              if hk : k < n0 + 1 then
+                let expK := SInterval.add αI (SInterval.ofInt pWork k)
+                let term := SInterval.mul pWork (jG0.get ⟨k, hk⟩) (SInterval.div pWork powK expK)
+                SInterval.add acc term
+              else acc
+            (acc', SInterval.mul pWork powK epsI)) (SInterval.zero, powAlpha)
+          SInterval.mem pWork
+            (∑ k ∈ Finset.range r, taylorCoeff k g 0 * (ε ^ (α + k) / (α + k))) res.1 ∧
+          SInterval.mem pWork (ε ^ (α + (r : ℝ))) res.2 := by
         intro r hr
         induction r with
-        | zero => simp [SInterval.mem_zero_iff]
+        | zero =>
+            simp only [List.range_zero, List.foldl_nil, Finset.range_zero, Finset.sum_empty,
+              Nat.cast_zero, add_zero]
+            exact ⟨by simp [SInterval.mem_zero_iff], hpowAlpha⟩
         | succ r ihr =>
+            obtain ⟨ihPoly, ihPow⟩ := ihr (Nat.le_of_succ_le hr)
             rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil,
               Finset.sum_range_succ]
             have hr_lt : r < n0 + 1 := hr
-            simp only [hr_lt, ↓reduceDIte]
-            have hck : SInterval.mem pWork (taylorCoeff r g 0) (jG0.get ⟨r, hr_lt⟩) :=
-              (hjG0.2 hsm0).2.2 ⟨r, hr_lt⟩
-            have hdiv : SInterval.mem pWork (ε ^ (α + (r : ℝ)) / (α + (r : ℝ)))
-                (SInterval.div pWork
-                  (SInterval.exp pWork (SInterval.defaultTerms pWork)
-                    (SInterval.mul pWork (SInterval.add αI (SInterval.ofInt pWork r))
-                      (SInterval.log pWork (SInterval.defaultTerms pWork) epsI)))
-                  (SInterval.add αI (SInterval.ofInt pWork r))) :=
-              SInterval.mem_div (hpow_mem r)
+            dsimp only
+            refine ⟨?_, ?_⟩
+            · simp only [hr_lt, ↓reduceDIte]
+              have hck : SInterval.mem pWork (taylorCoeff r g 0) (jG0.get ⟨r, hr_lt⟩) :=
+                (hjG0.2 hsm0).2.2 ⟨r, hr_lt⟩
+              have hdiv := SInterval.mem_div ihPow
                 (SInterval.mem_add hα (by simpa using SInterval.mem_ofInt pWork (r : Int)))
-            exact SInterval.mem_add (ihr (Nat.le_of_succ_le hr)) (SInterval.mem_mul hck hdiv)
-      have hrem_rad : SInterval.mem pWork
-          (M * (ε ^ (α + ((n0 + 1 : ℕ) : ℝ)) / (α + ((n0 + 1 : ℕ) : ℝ))))
-          (SInterval.mul pWork cRem
-            (SInterval.div pWork
-              (SInterval.exp pWork (SInterval.defaultTerms pWork)
-                (SInterval.mul pWork
-                  (SInterval.add αI (SInterval.ofInt pWork ((n0 + 1 : Nat) : Int)))
-                  (SInterval.log pWork (SInterval.defaultTerms pWork) epsI)))
-              (SInterval.add αI (SInterval.ofInt pWork ((n0 + 1 : Nat) : Int))))) := by
-        refine SInterval.mem_mul hM_mem (SInterval.mem_div ?_ ?_)
-        · have hp := hpow_mem (n0 + 1)
-          push_cast at hp ⊢
-          exact hp
-        · have h := SInterval.mem_add hα (SInterval.mem_ofInt pWork ((n0 + 1 : Nat) : Int))
-          push_cast at h ⊢
-          exact h
+              exact SInterval.mem_add ihPoly (SInterval.mem_mul hck hdiv)
+            · have hmul := SInterval.mem_mul ihPow hε
+              have heq : ε ^ (α + (r : ℝ)) * ε = ε ^ (α + ((r + 1 : Nat) : ℝ)) := by
+                conv_rhs => rw [Nat.cast_add, Nat.cast_one, ← add_assoc, Real.rpow_add hε_pos, Real.rpow_one]
+              rwa [heq] at hmul
+      obtain ⟨hpoly, hpowRem⟩ := hfold (n0 + 1) le_rfl
+      have hrem_rad := SInterval.mem_mul hM_mem (SInterval.mem_div hpowRem
+        (SInterval.mem_add hα (by simpa using SInterval.mem_ofInt pWork ((n0 + 1 : Nat) : Int))))
       have hsplit : (∫ t in Set.Ioc (0 : ℝ) ε, t ^ (α - 1) * Real.exp (-t) * f t) =
           (∑ k ∈ Finset.range (n0 + 1), taylorCoeff k g 0 * (ε ^ (α + k) / (α + k))) +
             ((∫ t in Set.Ioc (0 : ℝ) ε, t ^ (α - 1) * Real.exp (-t) * f t) -
@@ -4764,7 +4986,8 @@ private theorem mem_gammaSmallExpectationInterval {pWork n0 : Nat} {α ε : ℝ}
           M * (ε ^ (α + ((n0 + 1 : ℕ) : ℝ)) / (α + ((n0 + 1 : ℕ) : ℝ))) := by
         dsimp only [g]
         exact gammaSmall_taylor_expectation_bound hα_pos hε_pos hcd_at hM
-      exact SInterval.mem_add hpoly (mem_sym_of_abs_le hrem_rad hrem_bd)
+      exact SInterval.mem_add hpoly
+        (mem_sym_of_abs_le hrem_rad (by simpa only [Nat.cast_add, Nat.cast_one] using hrem_bd))
 
 private theorem value_scale_sub3 (p : Nat) :
     BinaryGrid.value (p + 32) (BinaryGrid.scale (p + 29)) = (1 / 8 : ℝ) := by
@@ -4802,7 +5025,8 @@ def gammaExpectationWith (p n0 order depth rCut : Nat) (epsGrid : Int)
       (gammaTailMomentInterval pWork rCut K)
     let iTail := SInterval.union tailRad tailRad.neg
     let total := SInterval.add iSmall (SInterval.add iMid iTail)
-    SInterval.coarsen 32 (SInterval.div pWork total (gammaFnWithTerms pWork terms αI))
+    SInterval.div p (SInterval.coarsen 32 total)
+      (gammaFnWithTerms p (SInterval.defaultTerms p) (SInterval.coarsen 32 αI))
 
 theorem mem_gammaExpectationWith {p n0 order depth rCut : Nat} {epsGrid : Int}
     {α C : ℝ} {αI cI : SInterval} {m K : Nat} {f : ℝ → ℝ}
@@ -4915,9 +5139,9 @@ theorem mem_gammaExpectationWith {p n0 order depth rCut : Nat} {epsGrid : Int}
       intervalIntegral.integral_of_le hεR]
     ring
   rw [hsplit]
-  apply SInterval.mem_coarsen
   rw [mul_comm, ← div_eq_mul_inv]
-  refine SInterval.mem_div ?_ (mem_gammaFnWithTerms hα)
+  refine SInterval.mem_div (SInterval.mem_coarsen ?_)
+    (mem_gammaFnWithTerms (SInterval.mem_coarsen hα))
   refine SInterval.mem_add
     (mem_gammaSmallExpectationInterval hα (by rw [SInterval.mem_point_iff]) hjG0 hjGCell)
     (SInterval.mem_add ?_ ?_)

@@ -231,6 +231,34 @@ theorem gamma_three_halves_cert :
     decide +kernel
   simpa using checkGammaFnBoundCert_sound hchk
 
+/-- `E[(1 + X)⁻¹] ∈ [48/100, 49/100]` for `X ~ Gamma(3/2, 1)` via `checkGammaExpCert` and `decide +kernel`. -/
+theorem gamma_inv_three_halves_cert :
+    ((Real.Gamma (3 / 2 : ℝ))⁻¹ *
+      ∫ x in Set.Ioi (0 : ℝ), x ^ ((3 / 2 : ℝ) - 1) * Real.exp (-x) * (1 + x)⁻¹) ∈
+      Set.Icc (48 / 100 : ℝ) (49 / 100) := by
+  have hchk : checkGammaExpCert ⟨10, 4, 12, 6, 3 / 2, 48 / 100, 49 / 100⟩
+      (SInterval.ofInt (10 + 32) 1) 0
+      (fun d x => Carrier.recip (10 + 32) [d]
+        (Carrier.add [d] (Carrier.one (10 + 32) [d]) x)) = true := by
+    decide +kernel
+  have hres := checkGammaExpCert_sound
+    (cert := ⟨10, 4, 12, 6, 3 / 2, 48 / 100, 49 / 100⟩)
+    (C := (1 : ℝ)) (cI := SInterval.ofInt (10 + 32) 1) (m := 0)
+    (f := fun x : ℝ => (1 + x)⁻¹)
+    (eval := fun d x => Carrier.recip (10 + 32) [d]
+      (Carrier.add [d] (Carrier.one (10 + 32) [d]) x))
+    (by simpa using SInterval.mem_ofInt (10 + 32) 1)
+    (fun d I x hx =>
+      Carrier.soundAt_recip
+        (Carrier.soundAt_add (Carrier.soundAt_one (10 + 32) [d] (x, ()))
+          (soundAt_varBox_1d hx)))
+    (fun x hx => by
+      have hx0 : 0 < x := Set.mem_Ioi.mp hx
+      rw [pow_zero, mul_one, abs_of_pos (by positivity)]
+      exact inv_le_one_of_one_le₀ (by linarith))
+    hchk
+  simpa using hres.2
+
 /-! ### Axiom Hygiene Verification (`Lean.collectAxioms`) -/
 
 section AxiomCheck
@@ -257,7 +285,8 @@ local elab "#check_prob_cert_axioms" : command =>
     ``Smooth.Cert.gaussian_cos_expectation_cert,
     ``Smooth.Cert.poisson_inv_expectation_cert,
     ``Smooth.Cert.erf_one_cert,
-    ``Smooth.Cert.gamma_three_halves_cert
+    ``Smooth.Cert.gamma_three_halves_cert,
+    ``Smooth.Cert.gamma_inv_three_halves_cert
   ]
 
 #check_prob_cert_axioms

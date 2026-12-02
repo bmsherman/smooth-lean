@@ -196,13 +196,7 @@ namespace Smooth.Probability.OpenSets
 
 open Smooth Smooth.Lang MeasureTheory Set TopologicalSpace
 
-/-- `n` adjacent cells of width `w` starting at `a`. -/
-def uniformCells (a w : Int) : Nat → List (Int × Int)
-  | 0 => []
-  | n + 1 => (a, a + w) :: uniformCells (a + w) w n
-
-/-- Evaluator configuration for the examples: cells of width `2^(-7)` or finer on a `2^(-16)`
-grid. -/
+/-- Evaluator configuration for the examples. -/
 def exCfg : EvalConfig := { prec := 16 }
 
 /-- The smooth Boolean `1/2 < sin x`; its boundary in `[0, 1]` is `π / 6`. -/
@@ -213,11 +207,17 @@ theorem predFn_sinGtHalf (x : ℝ) : predFn sinGtHalf x = Real.sin x - 1 / 2 := 
   simp [predFn, sinGtHalf, Term.denote, UnaryOp.denote, DenoteEnv.lookup]
 
 theorem check_sinGtHalf_lower :
-    checkEventLower exCfg sinGtHalf (uniformCells (135 * 256) 256 121) (121 / 256) = true := by
+    checkEventLower exCfg sinGtHalf
+      [(135 * 256, 136 * 256), (136 * 256, 138 * 256), (138 * 256, 144 * 256),
+       (144 * 256, 160 * 256), (160 * 256, 200 * 256), (200 * 256, 256 * 256)]
+      (121 / 256) = true := by
   decide +kernel
 
 theorem check_sinGtHalf_upper :
-    checkEventUpper exCfg sinGtHalf (uniformCells 0 256 133) (123 / 256) = true := by
+    checkEventUpper exCfg sinGtHalf
+      [(0, 100 * 256), (100 * 256, 124 * 256), (124 * 256, 130 * 256),
+       (130 * 256, 132 * 256), (132 * 256, 133 * 256)]
+      (123 / 256) = true := by
   decide +kernel
 
 /-- Two-sided enclosure of `P(1/2 < sin U)`, whose exact value is `1 - π / 6 ≈ 0.4764`. -/
@@ -242,11 +242,11 @@ theorem predFn_expGtTwo (x : ℝ) : predFn expGtTwo x = Real.exp x - 2 := by
   simp [predFn, expGtTwo, Term.denote, UnaryOp.denote, DenoteEnv.lookup]
 
 theorem check_expGtTwo_lower :
-    checkEventLower exCfg expGtTwo (uniformCells (89 * 512) 512 39) (39 / 128) = true := by
+    checkEventLower exCfg expGtTwo [(89 * 512, 128 * 512)] (39 / 128) = true := by
   decide +kernel
 
 theorem check_expGtTwo_upper :
-    checkEventUpper exCfg expGtTwo (uniformCells 0 512 88) (40 / 128) = true := by
+    checkEventUpper exCfg expGtTwo [(0, 88 * 512)] (40 / 128) = true := by
   decide +kernel
 
 /-- Two-sided enclosure of `P(2 < exp U)`, whose exact value is `1 - log 2 ≈ 0.3069`. -/
@@ -282,11 +282,11 @@ theorem continuous_gtThird : Continuous (predFn gtThird) := by
   fun_prop
 
 theorem check_sqGtThird_lower :
-    checkEventLower exCfg sqGtThird (uniformCells (74 * 512) 512 54) (54 / 128) = true := by
+    checkEventLower exCfg sqGtThird [(74 * 512, 128 * 512)] (54 / 128) = true := by
   decide +kernel
 
 theorem check_sqGtThird_upper :
-    checkEventUpper exCfg sqGtThird (uniformCells 0 512 73) (55 / 128) = true := by
+    checkEventUpper exCfg sqGtThird [(0, 73 * 512)] (55 / 128) = true := by
   decide +kernel
 
 /-- Non-uniform law: for `X = U²`, `P(1/3 < X) = 1 - 1/√3 ≈ 0.4226` lies in `[54/128, 55/128]`. -/

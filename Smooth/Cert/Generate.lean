@@ -264,16 +264,127 @@ theorem genExists01Cert_sound {p maxSteps : Nat} {fI : SInterval → SInterval} 
 
 /-! ### 2. Integration Certificate Generators (`Integral01Cert`) -/
 
-/-- Uncertainty score `(isUnbounded, estWidth, gridSpan)` for adaptive Riemann cell selection. -/
-def riemannCellScore (p : Nat) (fI : SInterval → SInterval) (c : Int × Int) : Bool × Nat × Nat :=
+/-- Compute uncertainty score `(isUnbounded, estWidth, gridSpan)` from a cell and its enclosure. -/
+def scoreOfCellEst (c : Int × Int) (est : SInterval) : Bool × Nat × Nat :=
   if c.1 + 1 < c.2 then
-    let est := Smooth.Integral.riemannCell p c.1 c.2 (fI ⟨.finite c.1, .finite c.2⟩)
     let span := (c.2 - c.1).toNat
     if est.isEmpty then (false, 0, span)
     else
       match est with
       | ⟨.finite l, .finite u⟩ => (false, (u - l).toNat, span)
       | _ => (true, span, span)
+  else
+    (false, 0, 0)
+
+def bestCellValIdxAux (curIdx curBestIdx : Nat) (curBestScore : Bool × Nat × Nat) :
+    List ((Int × Int) × SInterval × (Bool × Nat × Nat)) → Nat × (Bool × Nat × Nat)
+  | [] => (curBestIdx, curBestScore)
+  | (_, _, sc) :: rest =>
+      if Smooth.Integral.scoreGt sc curBestScore then
+        bestCellValIdxAux (curIdx + 1) curIdx sc rest
+      else
+        bestCellValIdxAux (curIdx + 1) curBestIdx curBestScore rest
+
+def bisectValScoredAt (evalCell : Int → Int → SInterval) :
+    Nat → List ((Int × Int) × SInterval × (Bool × Nat × Nat)) →
+      List ((Int × Int) × SInterval × (Bool × Nat × Nat))
+  | _, [] => []
+  | 0, ((a, b), _, _) :: rest =>
+      let m := (a + b) / 2
+      let v1 := evalCell a m
+      let v2 := evalCell m b
+      ((a, m), v1, scoreOfCellEst (a, m) v1) ::
+        ((m, b), v2, scoreOfCellEst (m, b) v2) :: rest
+  | i + 1, item :: rest => item :: bisectValScoredAt evalCell i rest
+
+/-- Single-pass adaptive quadrature loop caching each cell's enclosure alongside its score so
+    certificate generation evaluates every cell once instead of twice. -/
+def adaptiveLoopWithVal (evalCell : Int → Int → SInterval) (tol : Nat) :
+    Nat → List ((Int × Int) × SInterval × (Bool × Nat × Nat)) →
+      List ((Int × Int) × SInterval × (Bool × Nat × Nat))
+  | 0, items => items
+  | steps + 1, items =>
+      match items with
+      | [] => []
+      | (_, _, sc0) :: rest =>
+          let (idx, bestSc) := bestCellValIdxAux 1 0 sc0 rest
+          if bestSc.2.2 = 0 || (!bestSc.1 && bestSc.2.1 ≤ tol) then
+            items
+          else
+            adaptiveLoopWithVal evalCell tol steps (bisectValScoredAt evalCell idx items)
+
+private theorem bisectValScoredAt_inv (evalCell : Int → Int → SInterval) (idx : Nat)
+    {lo hi : Int} (items : List ((Int × Int) × SInterval × (Bool × Nat × Nat)))
+    (hpart : Smooth.Integral.isValidPartition lo hi (items.map Prod.fst) = true)
+    (heval : ∀ it ∈ items, it.2.1 = evalCell it.1.1 it.1.2) :
+    Smooth.Integral.isValidPartition lo hi
+        ((bisectValScoredAt evalCell idx items).map Prod.fst) = true ∧
+      ∀ it ∈ bisectValScoredAt evalCell idx items, it.2.1 = evalCell it.1.1 it.1.2 := by
+  induction items generalizing lo idx with
+  | nil => exact ⟨by simpa [bisectValScoredAt] using hpart, fun _ h => by simp [bisectValScoredAt] at h⟩
+  | cons item rest ih =>
+      rcases item with ⟨⟨a, b⟩, v, sc⟩
+      simp only [List.map_cons, Smooth.Integral.isValidPartition, Bool.and_eq_true,
+        decide_eq_true_eq] at hpart
+      cases idx with
+      | zero =>
+          simp only [bisectValScoredAt, List.map_cons, Smooth.Integral.isValidPartition,
+            Bool.and_eq_true, decide_eq_true_eq, true_and]
+          refine ⟨⟨⟨hpart.1.1, by omega⟩, by omega, hpart.2⟩, ?_⟩
+          intro it hit
+          simp only [List.mem_cons] at hit
+          rcases hit with rfl | rfl | hmem
+          · rfl
+          · rfl
+          · exact heval it (by simp [hmem])
+      | succ i =>
+          obtain ⟨hpart', heval'⟩ := ih i hpart.2 (fun it h => heval it (by simp [h]))
+          refine ⟨?_, ?_⟩
+          · simp only [bisectValScoredAt, List.map_cons, Smooth.Integral.isValidPartition,
+              Bool.and_eq_true, decide_eq_true_eq]
+            exact ⟨hpart.1, hpart'⟩
+          · intro it hit
+            simp only [bisectValScoredAt, List.mem_cons] at hit
+            rcases hit with rfl | hmem
+            · exact heval _ (by simp)
+            · exact heval' it hmem
+
+private theorem adaptiveLoopWithVal_inv (evalCell : Int → Int → SInterval) (tol steps : Nat)
+    {lo hi : Int} (items : List ((Int × Int) × SInterval × (Bool × Nat × Nat)))
+    (hpart : Smooth.Integral.isValidPartition lo hi (items.map Prod.fst) = true)
+    (heval : ∀ it ∈ items, it.2.1 = evalCell it.1.1 it.1.2) :
+    let out := adaptiveLoopWithVal evalCell tol steps items
+    Smooth.Integral.isValidPartition lo hi (out.map Prod.fst) = true ∧
+      ∀ it ∈ out, it.2.1 = evalCell it.1.1 it.1.2 := by
+  induction steps generalizing items with
+  | zero => exact ⟨hpart, heval⟩
+  | succ s ih =>
+      cases items with
+      | nil => exact ⟨hpart, heval⟩
+      | cons hd rest =>
+          rcases hd with ⟨c0, v0, sc0⟩
+          simp only [adaptiveLoopWithVal]
+          split
+          · exact ⟨hpart, heval⟩
+          · obtain ⟨hpart', heval'⟩ := bisectValScoredAt_inv evalCell _ _ hpart heval
+            exact ih _ hpart' heval'
+
+private theorem foldl_cached_eq_foldl_eval (evalCell : Int → Int → SInterval)
+    (items : List ((Int × Int) × SInterval × (Bool × Nat × Nat)))
+    (heval : ∀ it ∈ items, it.2.1 = evalCell it.1.1 it.1.2) (acc : SInterval) :
+    items.foldl (fun a it => SInterval.add a it.2.1) acc =
+      (items.map Prod.fst).foldl (fun a c => SInterval.add a (evalCell c.1 c.2)) acc := by
+  induction items generalizing acc with
+  | nil => rfl
+  | cons it rest ih =>
+      simp only [List.foldl_cons, List.map_cons]
+      rw [heval it (by simp)]
+      exact ih (fun x hx => heval x (by simp [hx])) _
+
+/-- Uncertainty score `(isUnbounded, estWidth, gridSpan)` for adaptive Riemann cell selection. -/
+def riemannCellScore (p : Nat) (fI : SInterval → SInterval) (c : Int × Int) : Bool × Nat × Nat :=
+  if c.1 + 1 < c.2 then
+    scoreOfCellEst c (Smooth.Integral.riemannCell p c.1 c.2 (fI ⟨.finite c.1, .finite c.2⟩))
   else
     (false, 0, 0)
 
@@ -290,11 +401,15 @@ theorem isValidPartition_adaptiveRiemannPartition (p : Nat) (fI : SInterval → 
   apply isValidPartition_adaptiveLoop
   simp [Smooth.Integral.isValidPartition, h]
 
-/-- Generate a compact adaptive Riemann quadrature certificate on `[0, 1]`. -/
+/-- Generate a compact adaptive Riemann quadrature certificate on `[0, 1]` evaluating each cell once. -/
 def genIntegral01RiemannCert (p maxCells : Nat) (fI : SInterval → SInterval)
     (tol : Nat := 0) : Option Integral01Cert :=
-  let cells := adaptiveRiemannPartition p fI 0 (BinaryGrid.scale p) maxCells tol
-  let valI := Smooth.Integral.sumRiemannCells p fI cells
+  let evalCell := fun a b => Smooth.Integral.riemannCell p a b (fI ⟨.finite a, .finite b⟩)
+  let hi := BinaryGrid.scale p
+  let v0 := evalCell 0 hi
+  let out := adaptiveLoopWithVal evalCell tol (maxCells - 1) [((0, hi), v0, scoreOfCellEst (0, hi) v0)]
+  let cells := out.map Prod.fst
+  let valI := out.foldl (fun acc it => SInterval.add acc it.2.1) SInterval.zero
   match valI with
   | ⟨.finite a, .finite b⟩ =>
       if a ≤ b then
@@ -308,8 +423,18 @@ private theorem genIntegral01RiemannCert_p_and_check {p maxCells : Nat}
     cert.p = p ∧ checkIntegral01RiemannCert cert fI = true := by
   unfold genIntegral01RiemannCert at hgen
   dsimp only at hgen
-  set cells := adaptiveRiemannPartition p fI 0 (BinaryGrid.scale p) maxCells tol
-  set valI := Smooth.Integral.sumRiemannCells p fI cells
+  set evalCell : Int → Int → SInterval := fun a b =>
+    Smooth.Integral.riemannCell p a b (fI ⟨.finite a, .finite b⟩)
+  set hi := BinaryGrid.scale p
+  set v0 := evalCell 0 hi
+  set out := adaptiveLoopWithVal evalCell tol (maxCells - 1) [((0, hi), v0, scoreOfCellEst (0, hi) v0)]
+  have hinv := adaptiveLoopWithVal_inv evalCell tol (maxCells - 1) (lo := 0) (hi := hi)
+    [((0, hi), v0, scoreOfCellEst (0, hi) v0)]
+    (by simp [Smooth.Integral.isValidPartition, hi, (BinaryGrid.scale_pos p).le])
+    (by intro it hit; simp only [List.mem_singleton] at hit; subst hit; rfl)
+  obtain ⟨hpart, heval⟩ := hinv
+  have hfold_eq := foldl_cached_eq_foldl_eval evalCell out heval SInterval.zero
+  set valI := out.foldl (fun acc it => SInterval.add acc it.2.1) SInterval.zero
   cases hval : valI with
   | mk vlo vhi =>
     rw [hval] at hgen
@@ -327,11 +452,13 @@ private theorem genIntegral01RiemannCert_p_and_check {p maxCells : Nat}
           simp only [Option.some.injEq] at hgen
           subst hgen
           refine ⟨rfl, ?_⟩
-          simp only [checkIntegral01RiemannCert, Bool.and_eq_true]
-          refine ⟨isValidPartition_adaptiveRiemannPartition p fI
-            (BinaryGrid.scale_pos p).le maxCells tol, ?_⟩
-          change checkRealBound p valI (BinaryGrid.toRat p a) (BinaryGrid.toRat p b) = true
-          rw [hval]
+          unfold checkIntegral01RiemannCert
+          have hsum : sumValidPartition 0 hi (out.map Prod.fst) evalCell SInterval.zero = some valI :=
+            sumValidPartition_eq_some_iff.mpr ⟨hpart, hfold_eq⟩
+          change (match sumValidPartition 0 hi (out.map Prod.fst) evalCell SInterval.zero with
+            | some total => checkRealBound p total (BinaryGrid.toRat p a) (BinaryGrid.toRat p b)
+            | none => false) = true
+          rw [hsum, hval]
           exact checkRealBound_self hab
         · simp at hgen
 
@@ -352,19 +479,18 @@ theorem genIntegral01RiemannCert_sound {p maxCells : Nat} {f : ℝ → ℝ}
     simpa [hp] using hfI
   exact checkIntegral01RiemannCert_sound hfI' hcont hchk
 
-/-- Generate a compact adaptive order-`n` Taylor quadrature certificate on `[0, 1]` using
-    `Smooth.Integral.adaptiveTaylorPartition`. -/
+/-- Generate a compact adaptive order-`n` Taylor quadrature certificate on `[0, 1]`, evaluating
+    each cell once via `adaptiveLoopWithVal`. -/
 def genIntegral01TaylorCert (p n maxCells : Nat)
     (fMid : SInterval → Carrier [n]) (fCell : SInterval → Carrier [n + 1])
     (tol : Nat := 0) : Option Integral01Cert :=
-  let cells := Smooth.Integral.adaptiveTaylorPartition p n
-    (fun a b => fMid (Smooth.Integral.midInterval a b))
-    (fun a b => fCell ⟨.finite a, .finite b⟩)
-    0 (BinaryGrid.scale p) maxCells tol
-  let valI := Smooth.Integral.sumTaylorCells p n
-    (fun a b => fMid (Smooth.Integral.midInterval a b))
-    (fun a b => fCell ⟨.finite a, .finite b⟩)
-    cells
+  let evalCell := fun a b => Smooth.Integral.taylorQuadCell p n a b
+    (fMid (Smooth.Integral.midInterval a b)) (fCell ⟨.finite a, .finite b⟩)
+  let hi := BinaryGrid.scale p
+  let v0 := evalCell 0 hi
+  let out := adaptiveLoopWithVal evalCell tol (maxCells - 1) [((0, hi), v0, scoreOfCellEst (0, hi) v0)]
+  let cells := out.map Prod.fst
+  let valI := out.foldl (fun acc it => SInterval.add acc it.2.1) SInterval.zero
   match valI with
   | ⟨.finite a, .finite b⟩ =>
       if a ≤ b then
@@ -379,14 +505,18 @@ theorem genIntegral01TaylorCert_check_eq {p n maxCells : Nat}
     checkIntegral01TaylorCert ⟨p, n, cells, lo, hi⟩ fMid fCell = true := by
   unfold genIntegral01TaylorCert at hgen
   dsimp only at hgen
-  set part := Smooth.Integral.adaptiveTaylorPartition p n
-    (fun a b => fMid (Smooth.Integral.midInterval a b))
-    (fun a b => fCell ⟨.finite a, .finite b⟩)
-    0 (BinaryGrid.scale p) maxCells tol
-  set valI := Smooth.Integral.sumTaylorCells p n
-    (fun a b => fMid (Smooth.Integral.midInterval a b))
-    (fun a b => fCell ⟨.finite a, .finite b⟩)
-    part
+  set evalCell : Int → Int → SInterval := fun a b => Smooth.Integral.taylorQuadCell p n a b
+    (fMid (Smooth.Integral.midInterval a b)) (fCell ⟨.finite a, .finite b⟩)
+  set hiG := BinaryGrid.scale p
+  set v0 := evalCell 0 hiG
+  set out := adaptiveLoopWithVal evalCell tol (maxCells - 1) [((0, hiG), v0, scoreOfCellEst (0, hiG) v0)]
+  have hinv := adaptiveLoopWithVal_inv evalCell tol (maxCells - 1) (lo := 0) (hi := hiG)
+    [((0, hiG), v0, scoreOfCellEst (0, hiG) v0)]
+    (by simp [Smooth.Integral.isValidPartition, hiG, (BinaryGrid.scale_pos p).le])
+    (by intro it hit; simp only [List.mem_singleton] at hit; subst hit; rfl)
+  obtain ⟨hpart, heval⟩ := hinv
+  have hfold_eq := foldl_cached_eq_foldl_eval evalCell out heval SInterval.zero
+  set valI := out.foldl (fun acc it => SInterval.add acc it.2.1) SInterval.zero
   cases hval : valI with
   | mk vlo vhi =>
     rw [hval] at hgen
@@ -406,11 +536,13 @@ theorem genIntegral01TaylorCert_check_eq {p n maxCells : Nat}
           subst hcells
           subst hlo
           subst hhi
-          simp only [checkIntegral01TaylorCert, Bool.and_eq_true]
-          refine ⟨Smooth.Integral.isValidPartition_adaptiveTaylorPartition p n _ _
-            (BinaryGrid.scale_pos p).le maxCells tol, ?_⟩
-          change checkRealBound p valI (BinaryGrid.toRat p a) (BinaryGrid.toRat p b) = true
-          rw [hval]
+          unfold checkIntegral01TaylorCert
+          have hsum : sumValidPartition 0 hiG (out.map Prod.fst) evalCell SInterval.zero = some valI :=
+            sumValidPartition_eq_some_iff.mpr ⟨hpart, hfold_eq⟩
+          change (match sumValidPartition 0 hiG (out.map Prod.fst) evalCell SInterval.zero with
+            | some total => checkRealBound p total (BinaryGrid.toRat p a) (BinaryGrid.toRat p b)
+            | none => false) = true
+          rw [hsum, hval]
           exact checkRealBound_self hab
         · simp at hgen
 
@@ -421,13 +553,19 @@ private theorem genIntegral01TaylorCert_eq {p n maxCells : Nat}
     cert.p = p ∧ cert.order = n := by
   unfold genIntegral01TaylorCert at hgen
   dsimp only at hgen
-  cases hval : Smooth.Integral.sumTaylorCells p n
-      (fun a b => fMid (Smooth.Integral.midInterval a b))
-      (fun a b => fCell ⟨.finite a, .finite b⟩)
-      (Smooth.Integral.adaptiveTaylorPartition p n
-        (fun a b => fMid (Smooth.Integral.midInterval a b))
-        (fun a b => fCell ⟨.finite a, .finite b⟩)
-        0 (BinaryGrid.scale p) maxCells tol) with
+  cases hval : (adaptiveLoopWithVal
+      (fun a b => Smooth.Integral.taylorQuadCell p n a b
+        (fMid (Smooth.Integral.midInterval a b)) (fCell ⟨.finite a, .finite b⟩))
+      tol (maxCells - 1)
+      [((0, BinaryGrid.scale p),
+        Smooth.Integral.taylorQuadCell p n 0 (BinaryGrid.scale p)
+          (fMid (Smooth.Integral.midInterval 0 (BinaryGrid.scale p)))
+          (fCell ⟨.finite 0, .finite (BinaryGrid.scale p)⟩),
+        scoreOfCellEst (0, BinaryGrid.scale p)
+          (Smooth.Integral.taylorQuadCell p n 0 (BinaryGrid.scale p)
+            (fMid (Smooth.Integral.midInterval 0 (BinaryGrid.scale p)))
+            (fCell ⟨.finite 0, .finite (BinaryGrid.scale p)⟩)))])
+      |>.foldl (fun acc it => SInterval.add acc it.2.1) SInterval.zero with
   | mk vlo vhi =>
     rw [hval] at hgen
     cases vlo with
@@ -485,37 +623,40 @@ private theorem clamp01Grid_bounds (p : Nat) (z : Int) :
   unfold clamp01Grid
   omega
 
+/-- Choose the candidate grid witness in `[0, 1]` maximizing the lower endpoint of `fI`,
+    caching `fI (SInterval.point best)` to avoid redundant point evaluations. -/
+def pickBestWitnessWithVal (p : Nat) (fI : SInterval → SInterval) (cands : List Int) :
+    Int × SInterval :=
+  let v0 := fI (SInterval.point 0)
+  cands.foldl (fun (best, fBest) z =>
+    let z' := clamp01Grid p z
+    let fCand := fI (SInterval.point z')
+    if fBest.lo.ble fCand.lo then (z', fCand) else (best, fBest)) (0, v0)
+
 /-- Choose the candidate grid witness in `[0, 1]` maximizing the lower endpoint of `fI`. -/
 def pickBestWitness (p : Nat) (fI : SInterval → SInterval) (cands : List Int) : Int :=
-  cands.foldl (fun best z =>
-    let z' := clamp01Grid p z
-    let vBest := (fI (SInterval.point best)).lo
-    let vCand := (fI (SInterval.point z')).lo
-    if vBest.ble vCand then z' else best) 0
+  (pickBestWitnessWithVal p fI cands).1
 
-private theorem pickBestWitness_bounds (p : Nat) (fI : SInterval → SInterval) (cands : List Int) :
-    0 ≤ pickBestWitness p fI cands ∧ pickBestWitness p fI cands ≤ BinaryGrid.scale p := by
-  have hfold : ∀ (xs : List Int) (init : Int),
-      0 ≤ init → init ≤ BinaryGrid.scale p →
-      0 ≤ xs.foldl (fun best z =>
+private theorem pickBestWitnessWithVal_spec (p : Nat) (fI : SInterval → SInterval) (cands : List Int) :
+    let res := pickBestWitnessWithVal p fI cands
+    0 ≤ res.1 ∧ res.1 ≤ BinaryGrid.scale p ∧ res.2 = fI (SInterval.point res.1) := by
+  have hfold : ∀ (xs : List Int) (init : Int) (fInit : SInterval),
+      0 ≤ init → init ≤ BinaryGrid.scale p → fInit = fI (SInterval.point init) →
+      let res := xs.foldl (fun (best, fBest) z =>
         let z' := clamp01Grid p z
-        if (fI (SInterval.point best)).lo.ble (fI (SInterval.point z')).lo then z' else best) init ∧
-      xs.foldl (fun best z =>
-        let z' := clamp01Grid p z
-        if (fI (SInterval.point best)).lo.ble (fI (SInterval.point z')).lo then z' else best) init ≤
-          BinaryGrid.scale p := by
+        let fCand := fI (SInterval.point z')
+        if fBest.lo.ble fCand.lo then (z', fCand) else (best, fBest)) (init, fInit)
+      0 ≤ res.1 ∧ res.1 ≤ BinaryGrid.scale p ∧ res.2 = fI (SInterval.point res.1) := by
     intro xs
     induction xs with
-    | nil => intro init h0 h1; exact ⟨h0, h1⟩
+    | nil => intro init fInit h0 h1 hf; exact ⟨h0, h1, hf⟩
     | cons z rest ih =>
-        intro init h0 h1
+        intro init fInit h0 h1 hf
         simp only [List.foldl_cons]
-        apply ih <;> split_ifs
-        · exact (clamp01Grid_bounds p z).1
-        · exact h0
-        · exact (clamp01Grid_bounds p z).2
-        · exact h1
-  exact hfold cands 0 le_rfl (BinaryGrid.scale_pos p).le
+        split_ifs
+        · exact ih (clamp01Grid p z) _ (clamp01Grid_bounds p z).1 (clamp01Grid_bounds p z).2 rfl
+        · exact ih init fInit h0 h1 hf
+  exact hfold cands 0 (fI (SInterval.point 0)) le_rfl (BinaryGrid.scale_pos p).le rfl
 
 /-- Attempt to cover `[0, 1]` with cells bounded above by finite `EBound` `eb`. -/
 def tryUpperCover (p maxSteps : Nat) (fI : SInterval → SInterval) (eb : EBound) :
@@ -530,7 +671,7 @@ def tryUpperCover (p maxSteps : Nat) (fI : SInterval → SInterval) (eb : EBound
 private theorem tryUpperCover_sound {p maxSteps : Nat} {fI : SInterval → SInterval} {eb : EBound}
     {hi : Rat} {cells : List (Int × Int)}
     (h : tryUpperCover p maxSteps fI eb = some (hi, cells)) :
-    Smooth.Optimize.isValidCover01 p cells = true ∧
+    Smooth.Optimize.isValidCoverFrom 0 (BinaryGrid.scale p) cells = true ∧
       cells.all (fun c => checkUpperRat p (fI (Smooth.Optimize.cellInterval c.1 c.2)) hi) = true := by
   unfold tryUpperCover at h
   cases eb with
@@ -545,8 +686,7 @@ private theorem tryUpperCover_sound {p maxSteps : Nat} {fI : SInterval → SInte
           simp only [hcov, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
           rcases h with ⟨rfl, rfl⟩
           obtain ⟨_, hvalid, hall⟩ := adaptiveCoverBetween_sound hcov
-          refine ⟨?_, hall⟩
-          simp [Smooth.Optimize.isValidCover01, hvalid]
+          exact ⟨hvalid, hall⟩
 
 /-- Candidate witness grid coordinate selected by `argmax01` and endpoints in `[0, scale p]`. -/
 def maxWitness (p maxSteps : Nat) (fI : SInterval → SInterval)
@@ -557,26 +697,37 @@ def maxWitness (p maxSteps : Nat) (fI : SInterval → SInterval)
     | _ => []
   pickBestWitness p fI (0 :: BinaryGrid.scale p :: extra)
 
-private theorem maxWitness_bounds (p maxSteps : Nat) (fI : SInterval → SInterval)
-    (f1 : SInterval → Carrier [1]) :
-    0 ≤ maxWitness p maxSteps fI f1 ∧
-      maxWitness p maxSteps fI f1 ≤ BinaryGrid.scale p :=
-  pickBestWitness_bounds p fI _
+/-- Extract candidate witness coordinates directly from `bnbMax01` surviving cells. -/
+def witnessCandidatesFromSurvivors (p : Nat) (survivors : List Smooth.Optimize.MaxCell) : List Int :=
+  let argHull := survivors.foldl (fun acc c => SInterval.union acc ⟨.finite c.lo, .finite c.hi⟩)
+    SInterval.empty
+  let hullPts := match argHull with
+    | ⟨.finite a, .finite b⟩ => [(a + b) / 2, a, b]
+    | _ => []
+  let bestMid := match survivors with
+    | [] => []
+    | c0 :: rest =>
+        let best := rest.foldl (fun b c => if b.val.lo.ble c.val.lo then c else b) c0
+        [(best.lo + best.hi) / 2]
+  BinaryGrid.scale p :: bestMid ++ hullPts
 
-/-- Generate a `Max01Cert` via `Smooth.Optimize.max01`, `argmax01`, and `exists01`,
-    producing an explicit upper cover of `[0, 1]` and a grid lower-bound witness. -/
+/-- Generate a `Max01Cert` with a single `bnbMax01` run (caching witness candidates from
+    surviving cells) and a lazy `exists01` fallback only if `maxVal.hi` fails to cover. -/
 def genMax01Cert (p maxSteps : Nat) (fI : SInterval → SInterval)
     (f1 : SInterval → Carrier [1]) : Option Max01Cert :=
-  let maxVal := Smooth.Optimize.max01 p maxSteps fI f1
-  let supVal := Smooth.Optimize.exists01 p maxSteps fI
-  let w := maxWitness p maxSteps fI f1
-  match fI (SInterval.point w) with
+  let (bestLo, survivors) := Smooth.Optimize.bnbMax01 false p maxSteps fI f1
+  let valHull := survivors.foldl (fun acc c => SInterval.union acc c.val) SInterval.empty
+  let maxVal := valHull.join ⟨bestLo, .posInf⟩
+  let (w, fw) := pickBestWitnessWithVal p fI (witnessCandidatesFromSurvivors p survivors)
+  match fw with
   | ⟨.finite l, .finite u⟩ =>
       if l ≤ u then
         let lo := BinaryGrid.toRat p l
         let upper := match tryUpperCover p maxSteps fI maxVal.hi with
           | some res => some res
-          | none => tryUpperCover p maxSteps fI supVal.hi
+          | none =>
+              let supVal := Smooth.Optimize.exists01 p maxSteps fI
+              tryUpperCover p maxSteps fI supVal.hi
         upper.map fun (hi, cells) => ⟨p, cells, w, lo, hi⟩
       else none
   | _ => none
@@ -587,8 +738,13 @@ private theorem genMax01Cert_p_and_check {p maxSteps : Nat} {fI : SInterval → 
     cert.p = p ∧ checkMax01Cert cert fI = true := by
   unfold genMax01Cert at hgen
   dsimp only at hgen
-  have hw_bnds := maxWitness_bounds p maxSteps fI f1
-  cases hfw : fI (SInterval.point (maxWitness p maxSteps fI f1)) with
+  set bnbRes := Smooth.Optimize.bnbMax01 false p maxSteps fI f1
+  set maxVal := (bnbRes.2.foldl (fun acc c => SInterval.union acc c.val) SInterval.empty).join
+    ⟨bnbRes.1, .posInf⟩
+  set cands := witnessCandidatesFromSurvivors p bnbRes.2
+  have hw_spec := pickBestWitnessWithVal_spec p fI cands
+  set wRes := pickBestWitnessWithVal p fI cands
+  cases hfw : wRes.2 with
   | mk vlo vhi =>
     rw [hfw] at hgen
     cases vlo with
@@ -602,33 +758,39 @@ private theorem genMax01Cert_p_and_check {p maxSteps : Nat} {fI : SInterval → 
         dsimp only at hgen
         split at hgen
         · rename_i hlu
-          set maxVal := Smooth.Optimize.max01 p maxSteps fI f1
-          set supVal := Smooth.Optimize.exists01 p maxSteps fI
+          have hfw_pt : fI (SInterval.point wRes.1) = ⟨.finite l, .finite u⟩ := by
+            rw [← hw_spec.2.2, hfw]
+          have mk_ok : ∀ {hi : Rat} {cells : List (Int × Int)},
+              Smooth.Optimize.isValidCoverFrom 0 (BinaryGrid.scale p) cells = true →
+              cells.all (fun c => checkUpperRat p (fI (Smooth.Optimize.cellInterval c.1 c.2)) hi) = true →
+              checkMax01Cert ⟨p, cells, wRes.1, BinaryGrid.toRat p l, hi⟩ fI = true := by
+            intro hi cells hcov hall
+            simp only [checkMax01Cert, Bool.and_eq_true, Int.ble'_eq_true]
+            refine ⟨⟨⟨?_, hw_spec.1⟩, hw_spec.2.1⟩, ?_⟩
+            · apply checkCoverFromPred_of_isValidCoverFrom_all hcov
+              rw [List.all_eq_true] at hall ⊢
+              intro c hc
+              rw [checkUpperGrid_eq_checkUpperRat]
+              exact hall c hc
+            · rw [hfw_pt]
+              exact checkLowerRat_self hlu
           cases h1 : tryUpperCover p maxSteps fI maxVal.hi with
           | some res =>
               rcases res with ⟨hi, cells⟩
               simp only [h1, Option.map_some, Option.some.injEq] at hgen
               subst hgen
               obtain ⟨hcov, hall⟩ := tryUpperCover_sound h1
-              refine ⟨rfl, ?_⟩
-              simp only [checkMax01Cert, Bool.and_eq_true, Int.ble'_eq_true]
-              refine ⟨⟨⟨⟨hcov, hall⟩, hw_bnds.1⟩, hw_bnds.2⟩, ?_⟩
-              rw [hfw]
-              exact checkLowerRat_self hlu
+              exact ⟨rfl, mk_ok hcov hall⟩
           | none =>
               simp only [h1] at hgen
-              cases h2 : tryUpperCover p maxSteps fI supVal.hi with
+              cases h2 : tryUpperCover p maxSteps fI (Smooth.Optimize.exists01 p maxSteps fI).hi with
               | none => simp [h2] at hgen
               | some res =>
                   rcases res with ⟨hi, cells⟩
                   simp only [h2, Option.map_some, Option.some.injEq] at hgen
                   subst hgen
                   obtain ⟨hcov, hall⟩ := tryUpperCover_sound h2
-                  refine ⟨rfl, ?_⟩
-                  simp only [checkMax01Cert, Bool.and_eq_true, Int.ble'_eq_true]
-                  refine ⟨⟨⟨⟨hcov, hall⟩, hw_bnds.1⟩, hw_bnds.2⟩, ?_⟩
-                  rw [hfw]
-                  exact checkLowerRat_self hlu
+                  exact ⟨rfl, mk_ok hcov hall⟩
         · simp at hgen
 
 theorem genMax01Cert_check {p maxSteps : Nat} {fI : SInterval → SInterval}
@@ -649,33 +811,42 @@ theorem genMax01Cert_sound {p maxSteps : Nat} {f : ℝ → ℝ}
 
 /-! ### 4. Root Certificate Generators (`Root01Cert`) -/
 
-/-- Sign-preserving bisection fallback for `genCutRootCert` keeping strict endpoint signs. -/
-def signCutBisect (p : Nat) (fI dfI : SInterval → SInterval) :
-    Nat → Int → Int → Int × Int
-  | 0, a, b => (a, b)
-  | steps + 1, a, b =>
+/-- Sign-preserving bisection loop carrying endpoint enclosures `fa, fb` and evaluating `dfI`
+    lazily at most once per half. -/
+def signCutBisectGo (fI dfI : SInterval → SInterval) :
+    Nat → Int → Int → SInterval → SInterval → Int × Int
+  | 0, a, b, _, _ => (a, b)
+  | steps + 1, a, b, fa, fb =>
       if a + 1 < b then
         let m := (a + b) / 2
-        let fa := fI (SInterval.point a)
         let fm := fI (SInterval.point m)
-        let fb := fI (SInterval.point b)
-        let leftOk :=
-          ((Smooth.Root.isStrictNeg fa && Smooth.Root.isStrictPos fm) ||
-           (Smooth.Root.isStrictPos fa && Smooth.Root.isStrictNeg fm)) &&
-          (Smooth.Root.isStrictPos (dfI ⟨.finite a, .finite m⟩) ||
-           Smooth.Root.isStrictNeg (dfI ⟨.finite a, .finite m⟩))
-        if leftOk then signCutBisect p fI dfI steps a m
+        let leftSign :=
+          (Smooth.Root.isStrictNeg fa && Smooth.Root.isStrictPos fm) ||
+          (Smooth.Root.isStrictPos fa && Smooth.Root.isStrictNeg fm)
+        if leftSign then
+          let dfL := dfI ⟨.finite a, .finite m⟩
+          if Smooth.Root.isStrictPos dfL || Smooth.Root.isStrictNeg dfL then
+            signCutBisectGo fI dfI steps a m fa fm
+          else (a, b)
         else
-          let rightOk :=
-            ((Smooth.Root.isStrictNeg fm && Smooth.Root.isStrictPos fb) ||
-             (Smooth.Root.isStrictPos fm && Smooth.Root.isStrictNeg fb)) &&
-            (Smooth.Root.isStrictPos (dfI ⟨.finite m, .finite b⟩) ||
-             Smooth.Root.isStrictNeg (dfI ⟨.finite m, .finite b⟩))
-          if rightOk then signCutBisect p fI dfI steps m b
+          let rightSign :=
+            (Smooth.Root.isStrictNeg fm && Smooth.Root.isStrictPos fb) ||
+            (Smooth.Root.isStrictPos fm && Smooth.Root.isStrictNeg fb)
+          if rightSign then
+            let dfR := dfI ⟨.finite m, .finite b⟩
+            if Smooth.Root.isStrictPos dfR || Smooth.Root.isStrictNeg dfR then
+              signCutBisectGo fI dfI steps m b fm fb
+            else (a, b)
           else (a, b)
       else (a, b)
 
-/-- Generate a unique-root certificate (`cutRoot`) on `[lo, hi]` using `Smooth.Root.cutRootOn`. -/
+/-- Sign-preserving bisection fallback for `genCutRootCert` keeping strict endpoint signs. -/
+def signCutBisect (_p : Nat) (fI dfI : SInterval → SInterval)
+    (steps : Nat) (a b : Int) : Int × Int :=
+  signCutBisectGo fI dfI steps a b (fI (SInterval.point a)) (fI (SInterval.point b))
+
+/-- Generate a unique-root certificate (`cutRoot`) on `[lo, hi]` using `Smooth.Root.cutRootOn`,
+    invoking `signCutBisect` lazily only if `cutRootOn` candidates do not pass. -/
 def genCutRootCert (p steps : Nat) (fI dfI : SInterval → SInterval)
     (lo : Int := 0) (hi : Int := BinaryGrid.scale p) : Option Root01Cert :=
   if hi < lo then none
@@ -686,12 +857,13 @@ def genCutRootCert (p steps : Nat) (fI dfI : SInterval → SInterval)
       | ⟨.finite a, .finite b⟩ =>
           [(a, b),
            (Max.max lo (a - 1), Min.min hi (b + 1)),
-           (Max.max lo (a - 2), Min.min hi (b + 2)),
-           signCutBisect p fI dfI steps lo hi]
-      | _ => [signCutBisect p fI dfI steps lo hi]
+           (Max.max lo (a - 2), Min.min hi (b + 2))]
+      | _ => []
     match cands.find? (fun br => checkCutRootCert ⟨p, br, []⟩ fI dfI) with
     | some br => some ⟨p, br, []⟩
-    | none => none
+    | none =>
+        let br := signCutBisect p fI dfI steps lo hi
+        if checkCutRootCert ⟨p, br, []⟩ fI dfI then some ⟨p, br, []⟩ else none
 
 private theorem genCutRootCert_p_and_check {p steps : Nat} {fI dfI : SInterval → SInterval}
     {lo hi : Int} {cert : Root01Cert}
@@ -702,12 +874,20 @@ private theorem genCutRootCert_p_and_check {p steps : Nat} {fI dfI : SInterval �
   split at hgen
   · simp at hgen
   · cases hfind : List.find? (fun br => checkCutRootCert ⟨p, br, []⟩ fI dfI) _ with
-    | none => rw [hfind] at hgen; simp at hgen
     | some br =>
         rw [hfind] at hgen
         simp only [Option.some.injEq] at hgen
         subst hgen
         exact ⟨rfl, List.find?_some (p := fun br => checkCutRootCert ⟨p, br, []⟩ fI dfI) hfind⟩
+    | none =>
+        rw [hfind] at hgen
+        dsimp only at hgen
+        split at hgen
+        · rename_i hchk
+          simp only [Option.some.injEq] at hgen
+          subst hgen
+          exact ⟨rfl, hchk⟩
+        · simp at hgen
 
 theorem genCutRootCert_p {p steps : Nat} {fI dfI : SInterval → SInterval}
     {lo hi : Int} {cert : Root01Cert}

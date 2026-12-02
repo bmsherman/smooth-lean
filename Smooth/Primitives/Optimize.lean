@@ -2109,7 +2109,7 @@ theorem envelope_contDiffAt_one {f f_t : ℝ × ℝ → ℝ} {t₀ : ℝ}
 def isIsolatedHull (p : Nat) (I : SInterval) : Bool :=
   match I with
   | ⟨.finite a, .finite b⟩ =>
-      a == b || (2 * (b - a) < BinaryGrid.scale p &&
+      a == b || (a ≤ b && 2 * (b - a) < BinaryGrid.scale p &&
         b - a ≤ Max.max (2 : Int) (BinaryGrid.scale p >>> 3))
   | _ => false
 

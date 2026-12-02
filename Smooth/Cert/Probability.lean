@@ -339,48 +339,54 @@ structure GaussianIntCert where
   deriving DecidableEq, Repr
 
 /-- Find the smallest derivative order `n < fuel + k` for which `eval n (varBox ... realLine)` is
-    globally smooth and has a bounded `n`-th derivative. -/
+    globally smooth and has a bounded `n`-th derivative, returning `(n, dN)` to avoid
+    re-evaluating the global jet. -/
 def findGaussianBoundedOrder (pWork : Nat)
-    (eval : (d : Nat) → Carrier [d] → Carrier [d]) : Nat → Nat → Option Nat
+    (eval : (d : Nat) → Carrier [d] → Carrier [d]) : Nat → Nat → Option (Nat × SInterval)
   | 0, _ => none
   | fuel + 1, k =>
       let jGlobal := eval k (Carrier.varBox pWork k SInterval.realLine)
-      if jGlobal.smooth && (Carrier.extractDeriv pWork k jGlobal).isBounded then
-        some k
+      if jGlobal.smooth then
+        let dN := Carrier.extractDeriv pWork k jGlobal
+        if dN.isBounded then some (k, dN)
+        else findGaussianBoundedOrder pWork eval fuel (k + 1)
       else
         findGaussianBoundedOrder pWork eval fuel (k + 1)
 
 private theorem findGaussianBoundedOrder_sound {pWork : Nat}
     {eval : (d : Nat) → Carrier [d] → Carrier [d]} :
-    ∀ (fuel k n : Nat),
-      findGaussianBoundedOrder pWork eval fuel k = some n →
+    ∀ (fuel k n : Nat) (dN : SInterval),
+      findGaussianBoundedOrder pWork eval fuel k = some (n, dN) →
       let jGlobal := eval n (Carrier.varBox pWork n SInterval.realLine)
-      jGlobal.smooth = true ∧ (Carrier.extractDeriv pWork n jGlobal).isBounded = true := by
+      jGlobal.smooth = true ∧ dN = Carrier.extractDeriv pWork n jGlobal ∧ dN.isBounded = true := by
   intro fuel
   induction fuel with
   | zero =>
-      intro k n h
+      intro k n dN h
       simp [findGaussianBoundedOrder] at h
   | succ fuel ih =>
-      intro k n h
+      intro k n dN h
       unfold findGaussianBoundedOrder at h
       dsimp only at h
       split at h
-      · rename_i hok
-        simp only [Option.some.injEq] at h
-        subst h
-        simpa [Bool.and_eq_true] using hok
-      · exact ih (k + 1) n h
+      · rename_i hsm
+        split at h
+        · rename_i hbd
+          simp only [Option.some.injEq] at h
+          rcases h with ⟨rfl, rfl⟩
+          exact ⟨hsm, rfl, hbd⟩
+        · exact ih (k + 1) n dN h
+      · exact ih (k + 1) n dN h
 
-/-- Check a `GaussianIntCert` via global derivative-tower boundedness + `gaussianIntegralWith`. -/
+/-- Check a `GaussianIntCert` via global derivative-tower boundedness + `gaussianIntegralWith`,
+    reusing `dN` from `findGaussianBoundedOrder` without double global evaluation. -/
 def checkGaussianIntCert (cert : GaussianIntCert)
     (eval : (d : Nat) → Carrier [d] → Carrier [d]) : Bool :=
   let pWork := cert.p + 32
   match findGaussianBoundedOrder pWork eval (cert.order + 1) 0 with
   | none => false
-  | some n =>
+  | some (n, dN) =>
       let j0 := eval n (Carrier.varBox pWork n SInterval.zero)
-      let dN := Carrier.extractDeriv pWork n (eval n (Carrier.varBox pWork n SInterval.realLine))
       let fMid := fun a b => eval cert.order
         (Carrier.varBox pWork cert.order (SInterval.mulPow2 (-1) (SInterval.point (a + b))))
       let fCell := fun a b => eval (cert.order + 1)
@@ -404,12 +410,14 @@ theorem checkGaussianIntCert_sound {cert : GaussianIntCert} {f : ℝ → ℝ}
   | none =>
       rw [hord] at hchk
       simp at hchk
-  | some n =>
+  | some res =>
+      rcases res with ⟨n, dN⟩
       rw [hord] at hchk
       dsimp only at hchk
       simp only [Bool.and_eq_true] at hchk
       rcases hchk with ⟨⟨_, _⟩, hbound⟩
-      obtain ⟨hsm, hbd⟩ := findGaussianBoundedOrder_sound (cert.order + 1) 0 n hord
+      obtain ⟨hsm, hdN_eq, hbd⟩ := findGaussianBoundedOrder_sound (cert.order + 1) 0 n dN hord
+      subst hdN_eq
       have hint_pdf : Integrable (fun x : ℝ => f x * ProbabilityTheory.gaussianPDFReal 0 1 x) volume :=
         integrable_of_gaussianIntegral heval hsm hbd
       have hint : Integrable f (ProbabilityTheory.gaussianReal 0 1) :=

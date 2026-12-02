@@ -381,13 +381,15 @@ def cutRootLoop (p : Nat) (steps : Nat) (fI dfI : SInterval → SInterval)
     | 0 => ⟨.finite a, .finite b⟩
     | n + 1 =>
         let m := (a + b) / 2
-        let J := newtonStep p a b (fI (SInterval.point m)) (dfI ⟨.finite a, .finite b⟩)
+        let fm := fI (SInterval.point m)
+        let J := newtonStep p a b fm (dfI ⟨.finite a, .finite b⟩)
         match J with
         | ⟨.finite a', .finite b'⟩ =>
             if b' < a' then SInterval.empty
+            else if a' == b' then ⟨.finite a', .finite b'⟩
             else
               let m' := (a' + b') / 2
-              let fm' := fI (SInterval.point m')
+              let fm' := if m' == m then fm else fI (SInterval.point m')
               let next :=
                 if inc then
                   if isStrictNeg fm' then (m', b')
@@ -453,43 +455,47 @@ private theorem cutRootLoop_subset {p steps : Nat} {fI dfI : SInterval → SInte
                 SInterval.mem p y ⟨.finite a, .finite b⟩ := fun y hy => by
               have hmemJ : SInterval.mem p y J := by rw [hJ]; exact hy
               exact mem_finite_iff.2 (newtonStep_subset hmemJ).2
-            set m' := (a' + b') / 2
-            set fm' := fI (SInterval.point m')
-            set next := if inc then
-                if isStrictNeg fm' then (m', b')
-                else if isStrictPos fm' then (a', m')
-                else (a', b')
-              else
-                if isStrictPos fm' then (m', b')
-                else if isStrictNeg fm' then (a', m')
-                else (a', b')
-            change SInterval.mem p x (if (next.1 == a && next.2 == b) = true then
-                ⟨.finite a', .finite b'⟩ else cutRootLoop p n fI dfI inc next.1 next.2) at hx
-            by_cases hfix : (next.1 == a && next.2 == b) = true
-            · simp only [hfix, ↓reduceIte] at hx
+            by_cases ha'eq : (a' == b') = true
+            · simp only [ha'eq, ↓reduceIte] at hx
               exact ⟨hab, mem_finite_iff.1 (hx_box x hx)⟩
-            · simp only [hfix, Bool.false_eq_true, ↓reduceIte] at hx
-              obtain ⟨_, hx_next⟩ := ih hx
-              have hm' : a' ≤ m' ∧ m' ≤ b' := midpoint_between ha'b'
-              have hbranch : (next.1 = m' ∧ next.2 = b') ∨ (next.1 = a' ∧ next.2 = m') ∨
-                  (next.1 = a' ∧ next.2 = b') := by
-                cases inc
-                · dsimp [next]
-                  by_cases h1 : isStrictPos fm' = true
-                  · simp [h1]
-                  · by_cases h2 : isStrictNeg fm' = true <;> simp [h1, h2]
-                · dsimp [next]
-                  by_cases h1 : isStrictNeg fm' = true
-                  · simp [h1]
-                  · by_cases h2 : isStrictPos fm' = true <;> simp [h1, h2]
-              have hx' : x ∈ Set.Icc (BinaryGrid.value p a') (BinaryGrid.value p b') := by
-                rcases hbranch with ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩
-                · rw [h1, h2] at hx_next
-                  exact ⟨((BinaryGrid.value_le_value_iff p a' m').2 hm'.1).trans hx_next.1, hx_next.2⟩
-                · rw [h1, h2] at hx_next
-                  exact ⟨hx_next.1, hx_next.2.trans ((BinaryGrid.value_le_value_iff p m' b').2 hm'.2)⟩
-                · rwa [h1, h2] at hx_next
-              exact ⟨hab, mem_finite_iff.1 (hx_box x (mem_finite_iff.2 hx'))⟩
+            · simp only [ha'eq, Bool.false_eq_true, ↓reduceIte] at hx
+              set m' := (a' + b') / 2
+              set fm' := if m' == (a + b) / 2 then fI (SInterval.point ((a + b) / 2)) else fI (SInterval.point m')
+              set next := if inc then
+                  if isStrictNeg fm' then (m', b')
+                  else if isStrictPos fm' then (a', m')
+                  else (a', b')
+                else
+                  if isStrictPos fm' then (m', b')
+                  else if isStrictNeg fm' then (a', m')
+                  else (a', b')
+              change SInterval.mem p x (if (next.1 == a && next.2 == b) = true then
+                  ⟨.finite a', .finite b'⟩ else cutRootLoop p n fI dfI inc next.1 next.2) at hx
+              by_cases hfix : (next.1 == a && next.2 == b) = true
+              · simp only [hfix, ↓reduceIte] at hx
+                exact ⟨hab, mem_finite_iff.1 (hx_box x hx)⟩
+              · simp only [hfix, Bool.false_eq_true, ↓reduceIte] at hx
+                obtain ⟨_, hx_next⟩ := ih hx
+                have hm' : a' ≤ m' ∧ m' ≤ b' := midpoint_between ha'b'
+                have hbranch : (next.1 = m' ∧ next.2 = b') ∨ (next.1 = a' ∧ next.2 = m') ∨
+                    (next.1 = a' ∧ next.2 = b') := by
+                  cases inc
+                  · dsimp [next]
+                    by_cases h1 : isStrictPos fm' = true
+                    · simp [h1]
+                    · by_cases h2 : isStrictNeg fm' = true <;> simp [h1, h2]
+                  · dsimp [next]
+                    by_cases h1 : isStrictNeg fm' = true
+                    · simp [h1]
+                    · by_cases h2 : isStrictPos fm' = true <;> simp [h1, h2]
+                have hx' : x ∈ Set.Icc (BinaryGrid.value p a') (BinaryGrid.value p b') := by
+                  rcases hbranch with ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩
+                  · rw [h1, h2] at hx_next
+                    exact ⟨((BinaryGrid.value_le_value_iff p a' m').2 hm'.1).trans hx_next.1, hx_next.2⟩
+                  · rw [h1, h2] at hx_next
+                    exact ⟨hx_next.1, hx_next.2.trans ((BinaryGrid.value_le_value_iff p m' b').2 hm'.2)⟩
+                  · rwa [h1, h2] at hx_next
+                exact ⟨hab, mem_finite_iff.1 (hx_box x (mem_finite_iff.2 hx'))⟩
 
 theorem cutRootOn_subset {p steps : Nat} {fI dfI : SInterval → SInterval} {lo hi : Int} {x : ℝ}
     (hx : SInterval.mem p x (cutRootOn p steps fI dfI lo hi)) :
@@ -642,11 +648,20 @@ private theorem cutRootLoop_finite_bounds_of_sign {p steps : Nat} {a b : Int}
           dsimp only [va', vb', va, vb] at hsign ⊢
           rw [ha'eq, hb'eq]
           exact hsign
+      by_cases ha'eq : (a' == b') = true
+      · simp only [ha'eq, ↓reduceIte]
+        exact ⟨a', b', rfl, haa', ha'b', hb'b, hsign'⟩
+      simp only [ha'eq, Bool.false_eq_true, ↓reduceIte]
       set m' := (a' + b') / 2
       have hm'_int : a' ≤ m' ∧ m' ≤ b' := midpoint_between ha'b'
-      set fm' := fI (SInterval.point m')
-      have hfm' : SInterval.mem p (f (BinaryGrid.value p m')) fm' :=
-        hfI _ _ ((SInterval.mem_point_iff p (BinaryGrid.value p m') m').2 rfl)
+      set fm' := if m' == m then fI (SInterval.point m) else fI (SInterval.point m')
+      have hfm'_eq : fm' = fI (SInterval.point m') := by
+        dsimp [fm']; split_ifs with h
+        · rw [beq_iff_eq.mp h]
+        · rfl
+      have hfm' : SInterval.mem p (f (BinaryGrid.value p m')) fm' := by
+        rw [hfm'_eq]
+        exact hfI _ _ ((SInterval.mem_point_iff p (BinaryGrid.value p m') m').2 rfl)
       set next := if inc then
           if isStrictNeg fm' then (m', b')
           else if isStrictPos fm' then (a', m')
@@ -800,14 +815,23 @@ private theorem mem_cutRootLoop_of_monotone {p steps : Nat} {a b : Int} {r : ℝ
         Set.Icc_subset_Icc
           ((BinaryGrid.value_le_value_iff p a a').2 haa')
           ((BinaryGrid.value_le_value_iff p b' b).2 hb'b)
+      by_cases ha'eq : (a' == b') = true
+      · simp only [ha'eq, ↓reduceIte]
+        exact hrJ
+      simp only [ha'eq, Bool.false_eq_true, ↓reduceIte]
       set m' := (a' + b') / 2
       have hm'_int : a' ≤ m' ∧ m' ≤ b' := midpoint_between ha'b'
       have hm'_mem' : BinaryGrid.value p m' ∈ Set.Icc (BinaryGrid.value p a') (BinaryGrid.value p b') :=
         ⟨(BinaryGrid.value_le_value_iff p a' m').2 hm'_int.1,
          (BinaryGrid.value_le_value_iff p m' b').2 hm'_int.2⟩
-      set fm' := fI (SInterval.point m')
-      have hfm' : SInterval.mem p (f (BinaryGrid.value p m')) fm' :=
-        hfI _ _ ((SInterval.mem_point_iff p (BinaryGrid.value p m') m').2 rfl)
+      set fm' := if m' == m then fI (SInterval.point m) else fI (SInterval.point m')
+      have hfm'_eq : fm' = fI (SInterval.point m') := by
+        dsimp [fm']; split_ifs with h
+        · rw [beq_iff_eq.mp h]
+        · rfl
+      have hfm' : SInterval.mem p (f (BinaryGrid.value p m')) fm' := by
+        rw [hfm'_eq]
+        exact hfI _ _ ((SInterval.mem_point_iff p (BinaryGrid.value p m') m').2 rfl)
       set next := if inc then
           if isStrictNeg fm' then (m', b')
           else if isStrictPos fm' then (a', m')
@@ -1051,8 +1075,7 @@ def scanFirstRoot (p : Nat) (fI dfI : SInterval → SInterval) (refineSteps : Na
         .allPos
       else
         let fb := fI (SInterval.point b)
-        let dfBox := dfI box
-        if isNonposInterval fb && isStrictNeg dfBox then
+        if isNonposInterval fb && isStrictNeg (dfI box) then
           refineNegBracket p refineSteps fI dfI a b
         else
           match depth with

@@ -781,18 +781,23 @@ theorem mem_Icc_of_checkMin01InIcc {cert : Smooth.Cert.Max01Cert}
     (hreg : TermRegular { prec := cert.p } [] (negRealFn tf) (fun _ => .nil))
     (hchk : checkMax01InIcc cert (negRealFn tf) (-qHi) (-qLo) = true) :
     (Term.min01 tf).denote .nil ∈ Set.Icc (qLo : ℝ) (qHi : ℝ) := by
-  simp only [checkMax01InIcc, Smooth.Cert.checkMax01Cert, Bool.and_eq_true, List.all_eq_true,
+  simp only [checkMax01InIcc, Smooth.Cert.checkMax01Cert, Bool.and_eq_true,
     Int.ble'_eq_true, decide_eq_true_eq] at hchk
-  rcases hchk with ⟨⟨⟨⟨⟨⟨hcov, hall⟩, hw0⟩, hw1⟩, hlow⟩, hqlo_c⟩, hchi_q⟩
+  rcases hchk with ⟨⟨⟨⟨⟨hcov, hw0⟩, hw1⟩, hlow⟩, hqlo_c⟩, hchi_q⟩
   have hfI := mem_termFunI hreg
   have hden_neg : ∀ x : ℝ, (negRealFn tf).denote .nil x = -(tf.denote .nil x) := fun x => by
     simp [negRealFn, Term.denote, UnaryOp.denote, DenoteEnv.lookup, denote_wkClosed]
   have hlower : ∀ x ∈ Set.Icc (0 : ℝ) 1, (qLo : ℝ) ≤ tf.denote .nil x := by
     intro x hx
-    obtain ⟨c, hc_mem, _, hcx⟩ := Smooth.Optimize.isValidCover01_sound hcov hx.1 hx.2
+    have hx0 : BinaryGrid.value cert.p 0 ≤ x := by simpa [BinaryGrid.value_zero] using hx.1
+    have hx1 : x ≤ BinaryGrid.value cert.p (BinaryGrid.scale cert.p) := by
+      simpa [BinaryGrid.value_scale] using hx.2
+    obtain ⟨c, _, _, hcx, hc_up⟩ :=
+      Smooth.Cert.checkCoverFromPred_sound (BinaryGrid.scale_pos cert.p) hcov hx0 hx1
     have hmem := hfI (Smooth.Optimize.cellInterval c.1 c.2) x
       ((Smooth.Optimize.mem_cellInterval_iff cert.p x c.1 c.2).2 hcx)
-    have hle := Smooth.Cert.le_of_checkUpperRat (hall c hc_mem) hmem
+    rw [Smooth.Cert.checkUpperGrid_eq_checkUpperRat] at hc_up
+    have hle := Smooth.Cert.le_of_checkUpperRat hc_up hmem
     rw [hden_neg x] at hle
     have hchi_r : (cert.hi : ℝ) ≤ ((-qLo : Rat) : ℝ) := by exact_mod_cast hchi_q
     push_cast at hchi_r
