@@ -2,6 +2,7 @@ module
 
 public import Smooth.Dynamics.Lift
 public import Smooth.Dynamics.Lohner
+public import Smooth.Dynamics.Zonotope
 public import Smooth.Multi.ElemIntegral
 
 @[expose] public section
@@ -58,6 +59,23 @@ theorem lift_ode {F : Fin n → MExpr n} {atoms : List (Atom n)} {h : ℚ}
     fun a ha t ht => ?_⟩
   have hz' : IsSolOn (field F) z 0 (((rest.length + 1 : ℕ) : ℝ) * (((N + 1 : ℕ) : ℝ) * h)) := hz
   exact lift_sound hok hz' ha (hz0 ▸ hinit a ha) t (by exact_mod_cast ht)
+
+/-- A validated hinted-zonotope run of a lifted system, with the lifted identities at every time. -/
+theorem lift_ode_zono {F : Fin n → MExpr n} {atoms : List (Atom n)} {h : ℚ}
+    {order prec fuel maxGens K : ℕ} {c r lo hi tlo thi : Fin n → ℚ}
+    {hint : Zonotope.StepHint} {rest : List Zonotope.StepHint}
+    (x₀ : Fin n → ℝ) (hok : liftOk F atoms = true) (hh : 0 ≤ h) (hK : rest.length + 1 = K)
+    (hx : ∀ i, |x₀ i - (c i : ℝ)| ≤ (r i : ℝ))
+    (hc : Zonotope.zodeCheckHints F h order prec fuel maxGens lo hi tlo thi hint rest
+      (Zonotope.boxZ prec c r) = true)
+    (hinit : ∀ a ∈ atoms, Holds a x₀) :
+    ∃ z : ℝ → Fin n → ℝ, z 0 = x₀ ∧
+      IsSolOn (field F) z 0 ((K : ℝ) * h) ∧
+      (∀ t ∈ Icc (0 : ℝ) ((K : ℝ) * h), Within lo hi (z t)) ∧
+      Within tlo thi (z ((K : ℝ) * h)) ∧
+      ∀ a ∈ atoms, ∀ t ∈ Icc (0 : ℝ) ((K : ℝ) * h), Holds a (z t) := by
+  obtain ⟨z, hz0, hz, hW, hE⟩ := Zonotope.zode_box x₀ hh hK hx hc
+  exact ⟨z, hz0, hz, hW, hE, fun a ha t ht => lift_sound hok hz ha (hz0 ▸ hinit a ha) t ht⟩
 
 /-- A coordinate with derivative `1` that starts at `0` is the time. `smooth_ode` adds such a
 coordinate for a field that mentions `t`. -/

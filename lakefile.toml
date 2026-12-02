@@ -19,7 +19,7 @@ name = "Smooth"
 # Example proofs that `lake build` checks but `import Smooth` does not load.
 [[lean_lib]]
 name = "SmoothExamples"
-roots = ["Smooth.Examples.Showcase"]
+roots = ["Smooth.Examples.Showcase", "Smooth.Examples.LorenzZonotope"]
 
 # Kernel-heavy examples, each taking a minute or more. Check them with `lake build SmoothSlow`.
 [[lean_lib]]

@@ -5,6 +5,8 @@ public meta import Smooth.Tactic.Box
 public meta import Smooth.Dynamics.Flow
 public import Smooth.Dynamics.Lohner
 public meta import Smooth.Dynamics.Lohner
+public import Smooth.Dynamics.Zonotope
+public meta import Smooth.Dynamics.Zonotope
 public import Smooth.Dynamics.LiftOde
 public meta import Smooth.Dynamics.LiftOde
 public meta import Lean
@@ -37,9 +39,8 @@ example : ∃ y : ℝ → Fin 2 → ℝ, y 0 = ![1, 0] ∧
   smooth_ode
 ```
 
-Compiled code searches for a step count and Taylor order, then the kernel checks the chosen run.
-Short runs use plain boxes. Longer runs use Lohner's moving frame, split into checkpoints that
-compiled code computes and the kernel checks in one chain.
+Compiled code searches for a step count and Taylor order, then the kernel checks the chosen run
+using fixed-point dyadic zonotopes (`Smooth.Dynamics.Zonotope`) with untrusted per-step hints.
 -/
 
 namespace Smooth.Dynamics.Flow
@@ -370,14 +371,32 @@ def tryAttempt (attempt : TSyntax `tactic) : TacticM (Option String) := do
     dbgLog s!"attempt failed: {msg}"
     return some msg
 
-/-- Syntax for a Lohner state. -/
-def lstSyntax (S : Smooth.Dynamics.Lohner.LSt) : MetaM Term := do
-  let m ← S.m.toArray.mapM ratSyntax
-  let rows ← S.A.toArray.mapM fun r => do
-    let xs ← r.toArray.mapM ratSyntax
-    `([$xs,*])
-  let u ← S.u.toArray.mapM ratSyntax
-  `(({ m := [$m,*], A := [$rows,*], u := [$u,*] } : Smooth.Dynamics.Lohner.LSt))
+/-- Syntax for an integer literal. -/
+def intSyntax (z : Int) : MetaM Term := do
+  let n := Syntax.mkNumLit (toString z.natAbs)
+  if z < 0 then `(-($n : ℤ)) else `(($n : ℤ))
+
+/-- Syntax for a zonotope reduction operation. -/
+def reduceOpSyntax : Smooth.Dynamics.Zonotope.ReduceOp → MetaM Term
+  | .drop idx => `(Smooth.Dynamics.Zonotope.ReduceOp.drop $(Syntax.mkNumLit (toString idx)))
+  | .merge a b α => do
+      `(Smooth.Dynamics.Zonotope.ReduceOp.merge $(Syntax.mkNumLit (toString a))
+        $(Syntax.mkNumLit (toString b)) $(← intSyntax α))
+
+/-- Syntax for a per-step zonotope hint `(a, ops)`. -/
+def stepHintSyntax (h : Smooth.Dynamics.Zonotope.StepHint) : MetaM Term := do
+  let aLit := Syntax.mkNumLit (toString h.1)
+  let ops ← h.2.toArray.mapM reduceOpSyntax
+  `(($aLit, [$ops,*]))
+
+/-- Syntax for a zonotope state. -/
+def zstSyntax (S : Smooth.Dynamics.Zonotope.ZSt) : MetaM Term := do
+  let rows ← S.toArray.mapM fun a => do
+    let c ← intSyntax a.c
+    let gs ← a.g.toArray.mapM intSyntax
+    let r := Syntax.mkNumLit (toString a.r)
+    `(({ c := $c, g := [$gs,*], r := $r } : Smooth.Dynamics.Zonotope.Aff))
+  `([$rows,*])
 
 /-- Rational bounds from compiled interval evaluation. -/
 def evalBounds (stx : Term) : TacticM (Option (Rat × Rat)) := do
@@ -460,73 +479,71 @@ structure Diag where
 def Diag.best (a b : Diag) : Diag :=
   if b.isFalse || (!a.isFalse && b.score > a.score) then b else a
 
-/-- The coordinate enclosures of the first `n0` coordinates of a Lohner state. -/
-def lhull (N n0 : Nat) (S : Smooth.Dynamics.Lohner.LSt) : Array (Rat × Rat) :=
-  let r := Smooth.Dynamics.Lohner.hullR (n := N) (Smooth.Dynamics.Lohner.mat S.A)
-    (Smooth.Dynamics.Lohner.vec S.u)
-  (List.range n0).toArray.map fun i =>
-    if h : i < N then
-      let c := Smooth.Dynamics.Lohner.vec (n := N) S.m ⟨i, h⟩
-      (c - r ⟨i, h⟩, c + r ⟨i, h⟩)
-    else (0, 0)
+/-- The coordinate enclosures of the first `n0` coordinates of a zonotope state. -/
+def zhullArr (prec n0 : Nat) (S : Smooth.Dynamics.Zonotope.ZSt) : Array (Rat × Rat) :=
+  (Smooth.Dynamics.Zonotope.zhull prec n0 S).toArray
 
-/-- Runs up to `cnt` Lohner steps in compiled code, returning how many succeeded and the last state. -/
-def evalProgress (N : Nat) (F : Term) (h : Rat) (order prec : Nat) (lo hi : Term) (cnt : Nat)
-    (S : Term) : TacticM (Option (Nat × Smooth.Dynamics.Lohner.LSt)) := do
+/-- Runs up to `cnt` zonotope steps in compiled code, returning how many succeeded and the last state. -/
+def evalZProgress (N : Nat) (F : Term) (h : Rat) (order prec maxGens : Nat) (lo hi : Term)
+    (cnt : Nat) (S : Term) : TacticM (Option (Nat × Smooth.Dynamics.Zonotope.ZSt)) := do
   let NLit := Syntax.mkNumLit (toString N)
-  let stx ← `(Smooth.Dynamics.Lohner.lprogress ($F : Fin $NLit → Smooth.Multi.MExpr $NLit)
-    $(← ratSyntax h) $(Syntax.mkNumLit (toString order)) $(Syntax.mkNumLit (toString prec)) 24
-    $lo $hi $(Syntax.mkNumLit (toString cnt)) 0 $S)
-  let ty := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) (mkConst ``Smooth.Dynamics.Lohner.LSt)
+  let stx ← `(Smooth.Dynamics.Zonotope.zprogress
+    (Smooth.Dynamics.Zonotope.ZScheme.ofField ($F : Fin $NLit → Smooth.Multi.MExpr $NLit)
+      $(← ratSyntax h) $(Syntax.mkNumLit (toString order)) $(Syntax.mkNumLit (toString prec))
+      24 $(Syntax.mkNumLit (toString maxGens)) $lo $hi)
+    $(Syntax.mkNumLit (toString cnt)) 0 $S)
+  let ty := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) (mkConst ``Smooth.Dynamics.Zonotope.ZSt)
   try
     let e ← Term.withSynthesize <| Term.elabTermEnsuringType stx ty
     let e ← instantiateMVars e
-    unsafe evalExpr (Nat × Smooth.Dynamics.Lohner.LSt) ty e
+    unsafe evalExpr (Nat × Smooth.Dynamics.Zonotope.ZSt) ty e
   catch _ => return none
 
-/-- Runs up to `cnt` steps in the tube `[lo, hi]` in compiled code, returning the first state whose
-enclosure lies outside `[tlo, thi]`. -/
-def evalExit (N : Nat) (F : Term) (h : Rat) (order prec : Nat) (lo hi tlo thi : Term) (cnt : Nat)
-    (S : Term) : TacticM (Option (Nat × Smooth.Dynamics.Lohner.LSt)) := do
+/-- Runs up to `cnt` zonotope steps in the tube `[lo, hi]` in compiled code, returning the first
+state whose enclosure lies outside `[tlo, thi]`. -/
+def evalZExit (N : Nat) (F : Term) (h : Rat) (order prec maxGens : Nat) (lo hi tlo thi : Term)
+    (cnt : Nat) (S : Term) : TacticM (Option (Nat × Smooth.Dynamics.Zonotope.ZSt)) := do
   let NLit := Syntax.mkNumLit (toString N)
-  let stx ← `(Smooth.Dynamics.Lohner.lfindExit ($F : Fin $NLit → Smooth.Multi.MExpr $NLit)
-    $(← ratSyntax h) $(Syntax.mkNumLit (toString order)) $(Syntax.mkNumLit (toString prec)) 24
-    $lo $hi $tlo $thi $(Syntax.mkNumLit (toString cnt)) 0 $S)
-  let pr := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) (mkConst ``Smooth.Dynamics.Lohner.LSt)
+  let stx ← `(Smooth.Dynamics.Zonotope.zfindExit
+    (Smooth.Dynamics.Zonotope.ZScheme.ofField ($F : Fin $NLit → Smooth.Multi.MExpr $NLit)
+      $(← ratSyntax h) $(Syntax.mkNumLit (toString order)) $(Syntax.mkNumLit (toString prec))
+      24 $(Syntax.mkNumLit (toString maxGens)) $lo $hi)
+    $tlo $thi $(Syntax.mkNumLit (toString cnt)) 0 $S)
+  let pr := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) (mkConst ``Smooth.Dynamics.Zonotope.ZSt)
   let ty := mkApp (mkConst ``Option [0]) pr
   try
     let e ← Term.withSynthesize <| Term.elabTermEnsuringType stx ty
     let e ← instantiateMVars e
-    unsafe evalExpr (Option (Nat × Smooth.Dynamics.Lohner.LSt)) ty e
+    unsafe evalExpr (Option (Nat × Smooth.Dynamics.Zonotope.ZSt)) ty e
   catch _ => return none
 
-/-- Evaluates a traced checkpoint plan with compiled code. -/
-def evalTrace (stx : Term) :
-    TacticM (Option (List Smooth.Dynamics.Lohner.LSt × Nat × Smooth.Dynamics.Lohner.LSt)) := do
-  let lst := mkConst ``Smooth.Dynamics.Lohner.LSt
-  let ty := mkApp2 (mkConst ``Prod [0, 0]) (mkApp (mkConst ``List [0]) lst)
-    (mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) lst)
+/-- Evaluates a traced zonotope hint plan with compiled code. -/
+def evalZPlan (stx : Term) :
+    TacticM (Option (List Smooth.Dynamics.Zonotope.StepHint × Nat × Smooth.Dynamics.Zonotope.ZSt)) := do
+  let hint := mkConst ``Smooth.Dynamics.Zonotope.StepHint
+  let zst := mkConst ``Smooth.Dynamics.Zonotope.ZSt
+  let ty := mkApp2 (mkConst ``Prod [0, 0]) (mkApp (mkConst ``List [0]) hint)
+    (mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) zst)
   try
     let e ← Term.withSynthesize <| Term.elabTermEnsuringType stx ty
     let e ← instantiateMVars e
-    unsafe evalExpr (List Smooth.Dynamics.Lohner.LSt × Nat × Smooth.Dynamics.Lohner.LSt) ty e
+    unsafe evalExpr (List Smooth.Dynamics.Zonotope.StepHint × Nat × Smooth.Dynamics.Zonotope.ZSt) ty e
   catch _ => return none
 
-/-- Explains why the Lohner run with `steps` steps does not prove the goal. `F` is the field on `N`
+/-- Explains why the zonotope run with `steps` steps does not prove the goal. `F` is the field on `N`
 coordinates, of which the first `P.dim` are the goal's. The run made `k` steps and ended at `S`.
-`proofErr` is set when the numerical check
-passed but building the proof failed. -/
-def diagnoseLohner (P : Problem) (N : Nat) (F tloV thiV : Term) (steps order prec : Nat)
-    (k : Nat) (S : Smooth.Dynamics.Lohner.LSt) (proofErr : Option String := none) :
+`proofErr` is set when the numerical check passed but building the proof failed. -/
+def diagnoseZono (P : Problem) (N : Nat) (F tloV thiV : Term) (steps order prec maxGens : Nat)
+    (k : Nat) (S : Smooth.Dynamics.Zonotope.ZSt) (proofErr : Option String := none) :
     TacticM Diag := do
   let n0 := P.dim
   let B := tubeBound P
   let h : Rat := P.T / steps
-  let head := s!"Closest run: Lohner, {steps} steps of order {order}."
+  let head := s!"Closest run: zonotope, {steps} steps of order {order}."
   if k < steps then
     let tk := h * k
     let mut lines := #[head, s!"It stopped at t = {fmtQ tk} of {fmtQ P.T}, where:"]
-    for (a, b) in lhull N n0 S, i in [0:n0] do
+    for (a, b) in zhullArr prec n0 S, i in [0:n0] do
       lines := lines.push s!"  y {fmtQ tk} {i} ∈ {fmtI a b}"
     let mut isFalse := false
     let mut blocked := false
@@ -534,9 +551,9 @@ def diagnoseLohner (P : Problem) (N : Nat) (F tloV thiV : Term) (steps order pre
       -- Retry the failing step without the trajectory bounds, to see whether they blocked it.
       let bigV ← vecSyntax (← (List.range N).toArray.mapM fun _ => ratSyntax B)
       let negV ← vecSyntax (← (List.range N).toArray.mapM fun _ => ratSyntax (-B))
-      if let some (1, S') ← evalProgress N F h order prec negV bigV 1 (← lstSyntax S) then
+      if let some (1, S') ← evalZProgress N F h order prec maxGens negV bigV 1 (← zstSyntax S) then
         let t1 := h * (k + 1)
-        for (a, b) in lhull N n0 S', i in [0:n0] do
+        for (a, b) in zhullArr prec n0 S', i in [0:n0] do
           let l := P.tlo[i]!
           let u := P.thi[i]!
           let outside := (match l with | some l => b < l | none => false) ||
@@ -557,10 +574,10 @@ def diagnoseLohner (P : Problem) (N : Nat) (F tloV thiV : Term) (steps order pre
             The bound may be false, or too tight to verify."
         unless isFalse do
           -- Keep going without the trajectory bounds, looking for a rigorous counterexample.
-          if let some (k', S'') ← evalExit N F h order prec negV bigV tloV thiV (steps - k)
-              (← lstSyntax S) then
+          if let some (k', S'') ← evalZExit N F h order prec maxGens negV bigV tloV thiV (steps - k)
+              (← zstSyntax S) then
             let t' := h * (k + k')
-            for (a, b) in lhull N n0 S'', i in [0:n0] do
+            for (a, b) in zhullArr prec n0 S'', i in [0:n0] do
               let l := P.tlo[i]!
               let u := P.thi[i]!
               if (match l with | some l => b < l | none => false) ||
@@ -576,7 +593,7 @@ def diagnoseLohner (P : Problem) (N : Nat) (F tloV thiV : Term) (steps order pre
   let mut lines := #[head]
   let mut isFalse := false
   let mut excess : Rat := 0
-  for (a, b) in lhull N n0 S, i in [0:n0] do
+  for (a, b) in zhullArr prec n0 S, i in [0:n0] do
     let l := P.lo[i]!
     let u := P.hi[i]!
     if l.isNone && u.isNone then continue
@@ -768,47 +785,49 @@ def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Dia
   let factSeq ← seqTac factTacs
   let factLemmas : Array (TSyntax `Lean.Parser.Tactic.simpLemma) ← factNames.mapM fun n =>
     `(Lean.Parser.Tactic.simpLemma| $n:ident)
-  let mut best : Diag := { score := -2, lines := #["No Lohner run was tried."] }
-  for (steps, order, prec) in ([(16, 6, 40), (32, 6, 40), (64, 6, 40), (128, 6, 40),
+  let maxGens := N
+  let maxGLit := Syntax.mkNumLit (toString maxGens)
+  let mut best : Diag := { score := -2, lines := #["No zonotope run was tried."] }
+  for (steps, order, prec) in ([(8, 4, 40), (16, 6, 40), (32, 6, 40), (64, 6, 40), (128, 6, 40),
       (256, 6, 40), (256, 8, 48), (512, 8, 64)] : List (Nat × Nat × Nat)) do
-    let segs := steps / 16
     let h : Rat := P.T / steps
     let hSyn ← ratSyntax h
     let pLit := Syntax.mkNumLit (toString order)
     let precLit := Syntax.mkNumLit (toString prec)
-    let segLit := Syntax.mkNumLit (toString segs)
-    let planStx ← `(Smooth.Dynamics.Lohner.lplanTrace $F $hSyn $pLit $precLit 24
-      $tloV $thiV 15 $segLit 0 (Smooth.Dynamics.Lohner.boxL $cV $rV))
+    let stepsLit := Syntax.mkNumLit (toString steps)
+    let planStx ← `(Smooth.Dynamics.Zonotope.zplanTrace
+      (Smooth.Dynamics.Zonotope.ZScheme.ofField $F $hSyn $pLit $precLit 24 $maxGLit $tloV $thiV)
+      $stepsLit 0 [] (Smooth.Dynamics.Zonotope.boxZ $precLit $cV $rV))
     say s!"planning {steps} steps"
-    let some (plan, reached, last) ← evalTrace planStx | continue
+    let some (hints, reached, last) ← evalZPlan planStx | continue
     let diagnose (err : Option String := none) : TacticM Diag :=
-      diagnoseLohner P N F tloV thiV steps order prec reached last err
+      diagnoseZono P N F tloV thiV steps order prec maxGens reached last err
     if reached < steps then
       best := Diag.best best (← diagnose)
       bestRef.set (some best)
       if best.isFalse then return some best
       continue
     say "planned"
-    let some (first, rest) := (match plan with | a :: r => some (a, r) | [] => none) | continue
+    let some (first, rest) := (match hints with | a :: r => some (a, r) | [] => none) | continue
     let loQ := (P.lo.map (·.getD (-B)) ++ .replicate P.slots (-B))
     let hiQ := (P.hi.map (·.getD B) ++ .replicate P.slots B)
-    if !(Smooth.Dynamics.Lohner.lInBounds (n := N) (fun i => loQ[i]!) (fun i => hiQ[i]!)
-        (rest.getLastD first)) then
+    if !(Smooth.Dynamics.Zonotope.zInBounds (n := N) prec
+        (fun i => loQ[i]!) (fun i => hiQ[i]!) last) then
       best := Diag.best best (← diagnose)
       bestRef.set (some best)
       if best.isFalse then return some best
       continue
-    let firstSyn ← lstSyntax first
-    let restArr : Array Term ← rest.toArray.mapM fun S => (lstSyntax S : MetaM Term)
+    let firstSyn ← stepHintSyntax first
+    let restArr : Array Term ← rest.toArray.mapM fun h => (stepHintSyntax h : MetaM Term)
     let restSyn ← `([$restArr,*])
-    let check ← `(Smooth.Dynamics.Lohner.lodeCheck $F $hSyn $pLit $precLit 24
-      $tloV $thiV 15 (Smooth.Dynamics.Lohner.boxL $cV $rV) $firstSyn $restSyn $loV $hiV)
+    let check ← `(Smooth.Dynamics.Zonotope.zodeCheckHints $F $hSyn $pLit $precLit 24 $maxGLit
+      $tloV $thiV $loV $hiV $firstSyn $restSyn (Smooth.Dynamics.Zonotope.boxZ $precLit $cV $rV))
     let allBounds ← boundNames.mapM fun n => `(term| $n:ident)
     let attempt ← `(tactic| (
       $boundSeq:tactic
       have hsmoothcheck : $check = true := by decide +kernel
-      obtain ⟨z, hz0, hz, hW, hE, hL⟩ := Smooth.Dynamics.Lift.lift_ode
-        (atoms := $atomsL) (K := $segLit) $x0 (by decide +kernel) (by norm_num) rfl
+      obtain ⟨z, hz0, hz, hW, hE, hL⟩ := Smooth.Dynamics.Lift.lift_ode_zono
+        (atoms := $atomsL) (K := $stepsLit) $x0 (by decide +kernel) (by norm_num) rfl
         (by
           intro i
           fin_cases i <;> first
@@ -818,8 +837,7 @@ def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Dia
                constructor <;> linarith [$allBounds,*])
             | (rw [abs_le]; constructor <;> (try norm_num) <;> linarith))
         hsmoothcheck (by $holdsTac:tactic)
-      have htime : ((($segLit : ℕ) : ℝ) * (((15 + 1 : ℕ) : ℝ) * (($hSyn : ℚ) : ℝ))) = $T :=
-        (by norm_num)
+      have htime : ((($stepsLit : ℕ) : ℝ) * (($hSyn : ℚ) : ℝ)) = $T := (by norm_num)
       rw [htime] at hz hW hE hL
       refine ⟨fun t => $yV, ?_, fun t ht => ?_, ?_⟩
       · funext i
@@ -852,41 +870,17 @@ def runLift (P : Problem) (bestRef : IO.Ref (Option Diag)) : TacticM (Option Dia
       bestRef.set (some best)
   return some best
 
-/-- Tries one validated run on the main goal. Returns `false`, leaving the goal unchanged, if no
-run proves it. -/
+/-- Tries one validated run on the main goal. Returns `none` on success, or the closest diagnosis
+leaving the goal unchanged. -/
 def runOnce (bestRef : IO.Ref (Option Diag)) : TacticM (Option Diag) := withMainContext do
   let P ← parseGoal (← getMainTarget)
   if !P.atoms.isEmpty || P.timeSlot.isSome then return ← runLift P bestRef
   let B := tubeBound P
   let nLit := Syntax.mkNumLit (toString P.dim)
   let F ← vecSyntax P.field
-  let bSyn ← ratSyntax B
   let loV ← vecSyntax (← P.lo.mapM fun q => ratSyntax (q.getD (-B)))
   let hiV ← vecSyntax (← P.hi.mapM fun q => ratSyntax (q.getD B))
   let T ← Term.exprToSyntax P.timeExpr
-  let pointStart := P.startLo == P.startHi
-  if pointStart && !P.hasSafety then
-    let startV ← vecSyntax (← P.startLo.mapM fun q => ratSyntax q)
-    for steps in [8, 16, 32] do
-      for order in [4, 6, 8] do
-        let h : Rat := P.T / steps
-        let hSyn ← ratSyntax h
-        let pLit := Syntax.mkNumLit (toString order)
-        let nStep := Syntax.mkNumLit (toString (steps - 1))
-        let check ← `(Smooth.Dynamics.Flow.odeCheck
-          ($F : Fin $nLit → Smooth.Multi.MExpr $nLit) $hSyn $pLit 40 24 $nStep
-          (Smooth.Dynamics.Flow.startSt $startV) (fun _ => -$bSyn) (fun _ => $bSyn) $loV $hiV)
-        let checkE ← Term.withSynthesize <| Term.elabTermEnsuringType check (mkConst ``Bool)
-        let checkE ← instantiateMVars checkE
-        let passes ← try evalBool checkE catch _ => pure true
-        unless passes do continue
-        let fin ← finishTac
-        let attempt ← `(tactic| (
-          have hsmoothcheck : $check = true := by decide +kernel
-          obtain ⟨y, hy0, hy, hE⟩ := Smooth.Dynamics.Flow.ode_explicit hsmoothcheck
-          have htime : ((($nStep + 1 : ℕ) : ℝ) * (($hSyn : ℚ) : ℝ)) = $T := (by norm_num)
-          $fin))
-        if (← tryAttempt attempt).isNone then return none
   let center := (List.range P.dim).toArray.map fun i => (P.startLo[i]! + P.startHi[i]!) / 2
   let radius := (List.range P.dim).toArray.map fun i => (P.startHi[i]! - P.startLo[i]!) / 2
   let cV ← vecSyntax (← center.mapM fun q => (ratSyntax q : MetaM Term))
@@ -894,51 +888,50 @@ def runOnce (bestRef : IO.Ref (Option Diag)) : TacticM (Option Diag) := withMain
   let tloV ← vecSyntax (← P.tlo.mapM fun q => ratSyntax (q.getD (-B)))
   let thiV ← vecSyntax (← P.thi.mapM fun q => ratSyntax (q.getD B))
   let x0 ← Term.exprToSyntax P.startExpr
-  let mut best : Diag := { score := -2, lines := #["No Lohner run was tried."] }
-  for (steps, order, prec) in ([(16, 6, 40), (32, 6, 40), (64, 6, 40), (128, 6, 40),
+  let maxGens := P.dim
+  let maxGLit := Syntax.mkNumLit (toString maxGens)
+  let FT ← `(($F : Fin $nLit → Smooth.Multi.MExpr $nLit))
+  let mut best : Diag := { score := -2, lines := #["No zonotope run was tried."] }
+  for (steps, order, prec) in ([(8, 4, 40), (16, 6, 40), (32, 6, 40), (64, 6, 40), (128, 6, 40),
       (256, 6, 40), (256, 8, 48), (512, 8, 64)] : List (Nat × Nat × Nat)) do
-    let segs := steps / 16
     let h : Rat := P.T / steps
     let hSyn ← ratSyntax h
     let pLit := Syntax.mkNumLit (toString order)
     let precLit := Syntax.mkNumLit (toString prec)
-    let segLit := Syntax.mkNumLit (toString segs)
-    let planStx ← `(Smooth.Dynamics.Lohner.lplanTrace
-      ($F : Fin $nLit → Smooth.Multi.MExpr $nLit) $hSyn $pLit $precLit 24
-      $tloV $thiV 15 $segLit 0 (Smooth.Dynamics.Lohner.boxL $cV $rV))
-    let FT ← `(($F : Fin $nLit → Smooth.Multi.MExpr $nLit))
-    let some (plan, reached, last) ← evalTrace planStx | continue
+    let stepsLit := Syntax.mkNumLit (toString steps)
+    let planStx ← `(Smooth.Dynamics.Zonotope.zplanTrace
+      (Smooth.Dynamics.Zonotope.ZScheme.ofField $FT $hSyn $pLit $precLit 24 $maxGLit $tloV $thiV)
+      $stepsLit 0 [] (Smooth.Dynamics.Zonotope.boxZ $precLit $cV $rV))
+    let some (hints, reached, last) ← evalZPlan planStx | continue
     let diagnose (err : Option String := none) : TacticM Diag :=
-      diagnoseLohner P P.dim FT tloV thiV steps order prec reached last err
+      diagnoseZono P P.dim FT tloV thiV steps order prec maxGens reached last err
     if reached < steps then
       best := Diag.best best (← diagnose)
       bestRef.set (some best)
       if best.isFalse then return some best
       continue
-    let some (first, rest) := (match plan with | a :: r => some (a, r) | [] => none) | continue
-    if !(Smooth.Dynamics.Lohner.lInBounds (n := P.dim)
-        (fun i => (P.lo[i]!).getD (-B)) (fun i => (P.hi[i]!).getD B) (rest.getLastD first)) then
+    let some (first, rest) := (match hints with | a :: r => some (a, r) | [] => none) | continue
+    if !(Smooth.Dynamics.Zonotope.zInBounds (n := P.dim) prec
+        (fun i => (P.lo[i]!).getD (-B)) (fun i => (P.hi[i]!).getD B) last) then
       best := Diag.best best (← diagnose)
       bestRef.set (some best)
       if best.isFalse then return some best
       continue
-    let firstSyn ← lstSyntax first
-    let restArr : Array Term ← rest.toArray.mapM fun S => (lstSyntax S : MetaM Term)
+    let firstSyn ← stepHintSyntax first
+    let restArr : Array Term ← rest.toArray.mapM fun h => (stepHintSyntax h : MetaM Term)
     let restSyn ← `([$restArr,*])
-    let check ← `(Smooth.Dynamics.Lohner.lodeCheck
-      ($F : Fin $nLit → Smooth.Multi.MExpr $nLit) $hSyn $pLit $precLit 24
-      $tloV $thiV 15 (Smooth.Dynamics.Lohner.boxL $cV $rV) $firstSyn $restSyn $loV $hiV)
+    let check ← `(Smooth.Dynamics.Zonotope.zodeCheckHints $FT $hSyn $pLit $precLit 24 $maxGLit
+      $tloV $thiV $loV $hiV $firstSyn $restSyn (Smooth.Dynamics.Zonotope.boxZ $precLit $cV $rV))
     let fin ← finishLohner
     let attempt ← `(tactic| (
       have hsmoothcheck : $check = true := by decide +kernel
-      obtain ⟨y, hy0, hy, hW, hE⟩ := Smooth.Dynamics.Lohner.lode_box (K := $segLit) $x0
+      obtain ⟨y, hy0, hy, hW, hE⟩ := Smooth.Dynamics.Zonotope.zode_box (K := $stepsLit) $x0
         (by norm_num) rfl
         (by
           intro i
           fin_cases i <;> (rw [abs_le]; constructor <;> (try norm_num) <;> linarith))
         hsmoothcheck
-      have htime : ((($segLit : ℕ) : ℝ) * (((15 + 1 : ℕ) : ℝ) * (($hSyn : ℚ) : ℝ))) = $T :=
-        (by norm_num)
+      have htime : ((($stepsLit : ℕ) : ℝ) * (($hSyn : ℚ) : ℝ)) = $T := (by norm_num)
       $fin))
     match ← tryAttempt attempt with
     | none => return none
@@ -969,8 +962,8 @@ def failReport (P : Problem) (d : Diag) (splits : Nat) : MetaM MessageData := do
   for l in d.lines do
     msg := msg ++ m!"\n{l}"
   unless d.isFalse || d.timedOut || d.score < 0 do
-    msg := msg ++ m!"\nTried box runs up to 32 steps and Lohner runs up to 512 steps of order up \
-      to 8. Set the environment variable SMOOTH_ODE_LOG to a file path to log each attempt."
+    msg := msg ++ m!"\nTried zonotope runs up to 512 steps of order up to 8. \
+      Set the environment variable SMOOTH_ODE_LOG to a file path to log each attempt."
   return msg
 
 /-- Proves the main goal, splitting the widest uncertain start coordinate in half when no single

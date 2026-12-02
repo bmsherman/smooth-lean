@@ -30,6 +30,7 @@ public import Smooth.Dynamics.LyapunovN
 public import Smooth.Dynamics.Flow
 public import Smooth.Dynamics.Attract
 public import Smooth.Dynamics.Lohner
+public import Smooth.Dynamics.Zonotope
 public import Smooth.Dynamics.Lift
 public import Smooth.Dynamics.LiftOde
 public import Smooth.Lang.Optimize
