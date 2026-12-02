@@ -8,6 +8,7 @@ public import Smooth.Primitives.Probability
 public import Smooth.Lang.Syntax
 public import Smooth.Lang.Denote
 public import Smooth.Cert.Basic
+import Mathlib.Analysis.Calculus.ParametricIntervalIntegral
 
 @[expose] public section
 

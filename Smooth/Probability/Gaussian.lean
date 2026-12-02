@@ -2,8 +2,8 @@ module
 
 public import Smooth.Probability.Erf
 public import Mathlib.Probability.Distributions.Gaussian.Real
-public import Mathlib.Analysis.SpecialFunctions.Integrals.Basic
-public import Mathlib.Data.Nat.Factorial.DoubleFactorial
+import Mathlib.Analysis.SpecialFunctions.Integrals.Basic
+import Mathlib.Data.Nat.Factorial.DoubleFactorial
 
 @[expose] public section
 

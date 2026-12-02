@@ -2,10 +2,10 @@ module
 
 public import Smooth.Core.JetElementary
 public import Smooth.Primitives.Integral
-public import Mathlib.Analysis.Calculus.Taylor
-public import Mathlib.Analysis.SpecialFunctions.Gaussian.GaussianIntegral
-public import Mathlib.Analysis.Real.Pi.Bounds
-public import Mathlib.MeasureTheory.Integral.IntervalIntegral.FundThmCalculus
+import Mathlib.Analysis.Calculus.Taylor
+import Mathlib.Analysis.SpecialFunctions.Gaussian.GaussianIntegral
+import Mathlib.Analysis.Real.Pi.Bounds
+import Mathlib.MeasureTheory.Integral.IntervalIntegral.FundThmCalculus
 
 @[expose] public section
 

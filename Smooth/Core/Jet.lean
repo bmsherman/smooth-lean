@@ -2,7 +2,7 @@ module
 
 public import Smooth.Interval.Basic
 public import Mathlib.Analysis.Calculus.IteratedDeriv.Lemmas
-public import Mathlib.Analysis.Calculus.ContDiff.Operations
+import Mathlib.Analysis.Calculus.ContDiff.Operations
 
 @[expose] public section
 

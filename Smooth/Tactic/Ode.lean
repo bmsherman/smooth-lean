@@ -6,6 +6,7 @@ public import Smooth.Dynamics.Zonotope
 public meta import Smooth.Dynamics.Zonotope
 public import Smooth.Dynamics.LiftOde
 public meta import Smooth.Dynamics.LiftOde
+public import Mathlib.Analysis.Calculus.Deriv.Prod
 public meta import Lean
 
 @[expose] public section

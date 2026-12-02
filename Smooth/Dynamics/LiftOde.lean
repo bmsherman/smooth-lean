@@ -2,6 +2,7 @@ module
 
 public import Smooth.Dynamics.Lift
 public import Smooth.Dynamics.Zonotope
+import Mathlib.Analysis.Calculus.Deriv.Prod
 public import Smooth.Multi.ElemIntegral
 
 @[expose] public section

@@ -1,8 +1,8 @@
 module
 
 public import Smooth.Primitives.Integral.Scalar
-public import Mathlib.Analysis.Calculus.ParametricIntervalIntegral
-public import Mathlib.Analysis.Calculus.FDeriv.Symmetric
+import Mathlib.Analysis.Calculus.ParametricIntervalIntegral
+import Mathlib.Analysis.Calculus.FDeriv.Symmetric
 
 @[expose] public section
 

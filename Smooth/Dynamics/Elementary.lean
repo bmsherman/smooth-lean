@@ -3,6 +3,7 @@ module
 public import Smooth.Tactic.Ode
 public meta import Smooth.Tactic.Ode
 public import Smooth.Dynamics.Lift
+import Mathlib.Analysis.Calculus.Deriv.Prod
 
 @[expose] public section
 

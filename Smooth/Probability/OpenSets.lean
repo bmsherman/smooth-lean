@@ -2,10 +2,10 @@ module
 
 public import Smooth.Lang.Eval
 public import Mathlib.MeasureTheory.Measure.Lebesgue.Basic
-public import Mathlib.MeasureTheory.Measure.Restrict
+import Mathlib.MeasureTheory.Measure.Restrict
 public import Mathlib.MeasureTheory.Constructions.BorelSpace.Basic
 
-@[expose] public section
+public section
 
 /-!
 # Valuations on Open Sets and One-Sided Event Probabilities (`Smooth.Probability.OpenSets`)
@@ -15,15 +15,16 @@ Probability is presented as a *valuation* on the lattice of opens. A smooth Bool
 open events, `{x | 0 < p x}` and `{x | p x < 0}`. Their common complement `{x | p x = 0}` is the
 boundary, which no check in this file ever decides.
 
-- `Valuation`, `Valuation.ofMeasure`: valuations, and the one induced by a Borel measure on a
-  second-countable space (second countability is what gives Scott continuity for uncountable
-  directed families).
+- `Valuation`, `Valuation.ofMeasure`, `Valuation.map`: valuations, the one induced by a Borel
+  measure on a second-countable space (second countability gives Scott continuity for uncountable
+  directed families), and pushforward along continuous maps.
 - `trueEvent`, `falseEvent`, `compl_trueEvent_sup_falseEvent`: the events of a smooth Boolean.
 - `checkEventLower`, `checkEventUpper`: kernel-reducible checkers. The first certifies `p > 0`
   on sorted grid cells and yields a lower bound on the event's mass. The second certifies
   `p < 0` on cells and yields an upper bound. Cells only ever witness a strict sign.
-- `pushforward_event_lower`, `pushforward_event_upper`: the same bounds for the law of `f U`,
-  with `U` uniform on `[0, 1]`.
+- `unitValuation_event_lower`, `unitValuation_event_upper`, `pushforward_valuation_lower`,
+  `pushforward_valuation_upper`, `pushforward_event_lower`, `pushforward_event_upper`:
+  one-sided valuation and measure bounds for `U ~ Uniform[0, 1]` and pushforward laws `f U`.
 -/
 
 namespace Smooth.Probability.OpenSets
@@ -109,7 +110,47 @@ noncomputable def Valuation.ofMeasure {X : Type*} [TopologicalSpace X]
 
 @[simp] theorem Valuation.ofMeasure_apply {X : Type*} [TopologicalSpace X]
     [SecondCountableTopology X] [MeasurableSpace X] [OpensMeasurableSpace X]
-    (μ : Measure X) (U : Opens X) : Valuation.ofMeasure μ U = μ (U : Set X) := rfl
+    (μ : Measure X) (U : Opens X) : Valuation.ofMeasure μ U = μ (U : Set X) := by
+  rfl
+
+/-- Pushforward of a valuation along a continuous map `f : X → Y`. -/
+noncomputable def Valuation.map {X Y : Type*} [TopologicalSpace X] [TopologicalSpace Y]
+    (ν : Valuation X) (f : X → Y) (hf : Continuous f) : Valuation Y where
+  toFun U := ν ⟨f ⁻¹' (U : Set Y), U.isOpen.preimage hf⟩
+  strict := by simpa using ν.strict
+  mono U V h := ν.mono (fun _ hx => h hx)
+  modular U V := by
+    have hsup : (⟨f ⁻¹' ((U ⊔ V : Opens Y) : Set Y), (U ⊔ V).isOpen.preimage hf⟩ : Opens X) =
+        ⟨f ⁻¹' (U : Set Y), U.isOpen.preimage hf⟩ ⊔ ⟨f ⁻¹' (V : Set Y), V.isOpen.preimage hf⟩ := by
+      ext x; simp
+    have hinf : (⟨f ⁻¹' ((U ⊓ V : Opens Y) : Set Y), (U ⊓ V).isOpen.preimage hf⟩ : Opens X) =
+        ⟨f ⁻¹' (U : Set Y), U.isOpen.preimage hf⟩ ⊓ ⟨f ⁻¹' (V : Set Y), V.isOpen.preimage hf⟩ := by
+      ext x; simp
+    rw [hsup, hinf]
+    exact ν.modular _ _
+  scott S hS := by
+    let g : Opens Y → Opens X := fun U => ⟨f ⁻¹' (U : Set Y), U.isOpen.preimage hf⟩
+    have hg_mono : Monotone g := fun _ _ h _ hx => h hx
+    have hdir : DirectedOn (· ≤ ·) (g '' S) := by
+      rintro _ ⟨U, hU, rfl⟩ _ ⟨V, hV, rfl⟩
+      obtain ⟨W, hW, hUW, hVW⟩ := hS U hU V hV
+      exact ⟨g W, ⟨W, hW, rfl⟩, hg_mono hUW, hg_mono hVW⟩
+    have hsup : g (sSup S) = sSup (g '' S) := by
+      ext x
+      change f x ∈ ((sSup S : Opens Y) : Set Y) ↔ x ∈ ((sSup (g '' S) : Opens X) : Set X)
+      simp only [Opens.coe_sSup, mem_iUnion, SetLike.mem_coe]
+      constructor
+      · rintro ⟨U, hU, hx⟩
+        exact ⟨g U, ⟨U, hU, rfl⟩, hx⟩
+      · rintro ⟨_, ⟨U, hU, rfl⟩, hx⟩
+        exact ⟨U, hU, hx⟩
+    change ν (g (sSup S)) = _
+    rw [hsup, ν.scott (g '' S) hdir, iSup_image]
+
+@[simp] theorem Valuation.map_apply {X Y : Type*} [TopologicalSpace X] [TopologicalSpace Y]
+    (ν : Valuation X) (f : X → Y) (hf : Continuous f) (U : Opens Y) :
+    ν.map f hf U = ν ⟨f ⁻¹' (U : Set Y), U.isOpen.preimage hf⟩ := by
+  rfl
 
 /-- Uniform law on `[0, 1]`, as a measure on `ℝ`. -/
 noncomputable def unitLaw : Measure ℝ := volume.restrict (Icc (0 : ℝ) 1)
@@ -158,21 +199,21 @@ theorem compl_trueEvent_sup_falseEvent (p : Term [] (.fn .real .sbool))
 /-! ### Grid Cells -/
 
 /-- Cells are sorted, have `a ≤ b`, do not overlap, and lie in `[cur, hi]`. -/
-def cellChain (cur hi : Int) : List (Int × Int) → Bool
+@[expose] def cellChain (cur hi : Int) : List (Int × Int) → Bool
   | [] => decide (cur ≤ hi)
   | (a, b) :: rest => decide (cur ≤ a) && decide (a ≤ b) && cellChain b hi rest
 
 /-- Total integer length of the cells, in units of `2^(-p)`. -/
-def cellMass : List (Int × Int) → Int
+@[expose] def cellMass : List (Int × Int) → Int
   | [] => 0
   | (a, b) :: rest => (b - a) + cellMass rest
 
 /-- The union of the half-open cells `(a / 2^p, b / 2^p]`. -/
-noncomputable def cellSet (p : Nat) : List (Int × Int) → Set ℝ
+private noncomputable def cellSet (p : Nat) : List (Int × Int) → Set ℝ
   | [] => ∅
   | (a, b) :: rest => Ioc (BinaryGrid.value p a) (BinaryGrid.value p b) ∪ cellSet p rest
 
-theorem measurableSet_cellSet (p : Nat) (cells : List (Int × Int)) :
+private theorem measurableSet_cellSet (p : Nat) (cells : List (Int × Int)) :
     MeasurableSet (cellSet p cells) := by
   induction cells with
   | nil => exact MeasurableSet.empty
@@ -180,7 +221,7 @@ theorem measurableSet_cellSet (p : Nat) (cells : List (Int × Int)) :
       rcases c with ⟨a, b⟩
       exact measurableSet_Ioc.union ih
 
-theorem exists_mem_of_mem_cellSet {p : Nat} {cells : List (Int × Int)} {x : ℝ}
+private theorem exists_mem_of_mem_cellSet {p : Nat} {cells : List (Int × Int)} {x : ℝ}
     (hx : x ∈ cellSet p cells) :
     ∃ c ∈ cells, x ∈ Icc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2) := by
   induction cells with
@@ -192,7 +233,7 @@ theorem exists_mem_of_mem_cellSet {p : Nat} {cells : List (Int × Int)} {x : ℝ
       · obtain ⟨c, hc, hxc⟩ := ih hx
         exact ⟨c, List.mem_cons_of_mem _ hc, hxc⟩
 
-theorem value_sub_value (p : Nat) (a b : Int) :
+private theorem value_sub_value (p : Nat) (a b : Int) :
     BinaryGrid.value p b - BinaryGrid.value p a =
       ((b - a : Int) : ℝ) / (BinaryGrid.scale p : ℝ) := by
   simp only [BinaryGrid.value]
@@ -200,7 +241,7 @@ theorem value_sub_value (p : Nat) (a b : Int) :
   ring
 
 /-- A valid chain lies in `(cur, hi]` and its Lebesgue measure is exactly its grid length. -/
-theorem cellChain_spec {p : Nat} {cur hi : Int} {cells : List (Int × Int)}
+private theorem cellChain_spec {p : Nat} {cur hi : Int} {cells : List (Int × Int)}
     (h : cellChain cur hi cells = true) :
     cur ≤ hi ∧ 0 ≤ cellMass cells ∧
       cellSet p cells ⊆ Ioc (BinaryGrid.value p cur) (BinaryGrid.value p hi) ∧
@@ -242,19 +283,19 @@ theorem cellChain_spec {p : Nat} {cur hi : Int} {cells : List (Int × Int)}
 /-! ### Interval Evaluation of a Predicate -/
 
 /-- Evaluate a closed predicate on an interval argument. -/
-def evalPred (cfg : EvalConfig) (p : Term [] (.fn .real .sbool)) (I : SInterval) : SInterval :=
+@[expose] def evalPred (cfg : EvalConfig) (p : Term [] (.fn .real .sbool)) (I : SInterval) : SInterval :=
   eval cfg [] p .nil [] I
 
-theorem evalPred_mem {cfg : EvalConfig} {p : Term [] (.fn .real .sbool)}
+private theorem evalPred_mem {cfg : EvalConfig} {p : Term [] (.fn .real .sbool)}
     (hreg : TermRegular cfg [] p (fun _ => .nil)) {I : SInterval} {x : ℝ}
     (hx : SInterval.mem cfg.prec x I) :
     SInterval.mem cfg.prec (predFn p x) (evalPred cfg p I) :=
   (eval_sound cfg [] p () .nil (fun _ => .nil) (EnvSound.nil _) hreg) [] () I (fun _ => x) rfl hx
 
 /-- Check that an interval is nonempty and strictly negative. -/
-def checkRealNeg (I : SInterval) : Bool := !I.isEmpty && I.isNeg
+@[expose] def checkRealNeg (I : SInterval) : Bool := !I.isEmpty && I.isNeg
 
-theorem neg_of_checkRealNeg {p : Nat} {x : ℝ} {I : SInterval}
+private theorem neg_of_checkRealNeg {p : Nat} {x : ℝ} {I : SInterval}
     (h : checkRealNeg I = true) (hx : SInterval.mem p x I) : x < 0 := by
   simp only [checkRealNeg, Bool.and_eq_true] at h
   exact SInterval.neg_of_isNeg h.2 hx
@@ -262,7 +303,7 @@ theorem neg_of_checkRealNeg {p : Nat} {x : ℝ} {I : SInterval}
 /-! ### One-Sided Checkers -/
 
 /-- Certify `p > 0` on sorted cells of `[0, 1]` whose total length is at least `q`. -/
-def checkEventLower (cfg : EvalConfig) (p : Term [] (.fn .real .sbool))
+@[expose] def checkEventLower (cfg : EvalConfig) (p : Term [] (.fn .real .sbool))
     (cells : List (Int × Int)) (q : Rat) : Bool :=
   cellChain 0 (BinaryGrid.scale cfg.prec) cells &&
     cells.all (fun c =>
@@ -270,7 +311,7 @@ def checkEventLower (cfg : EvalConfig) (p : Term [] (.fn .real .sbool))
     decide (q.num * BinaryGrid.scale cfg.prec ≤ cellMass cells * (q.den : Int))
 
 /-- Certify `p < 0` on sorted cells of `[0, 1]` whose uncovered length is at most `q`. -/
-def checkEventUpper (cfg : EvalConfig) (p : Term [] (.fn .real .sbool))
+@[expose] def checkEventUpper (cfg : EvalConfig) (p : Term [] (.fn .real .sbool))
     (cells : List (Int × Int)) (q : Rat) : Bool :=
   cellChain 0 (BinaryGrid.scale cfg.prec) cells &&
     cells.all (fun c =>
@@ -278,7 +319,7 @@ def checkEventUpper (cfg : EvalConfig) (p : Term [] (.fn .real .sbool))
     decide ((BinaryGrid.scale cfg.prec - cellMass cells) * (q.den : Int) ≤
       q.num * BinaryGrid.scale cfg.prec)
 
-theorem cellSet_subset_Icc {p : Nat} {cells : List (Int × Int)}
+private theorem cellSet_subset_Icc {p : Nat} {cells : List (Int × Int)}
     (h : cellChain 0 (BinaryGrid.scale p) cells = true) :
     cellSet p cells ⊆ Icc (0 : ℝ) 1 := by
   have hsub := (cellChain_spec (p := p) h).2.2.1
@@ -360,6 +401,26 @@ theorem unitValuation_trueEvent (p : Term [] (.fn .real .sbool)) (hc : Continuou
   ext x
   exact and_comm
 
+/-- Lower bound on `unitValuation (trueEvent p hc)` certified by `checkEventLower`. -/
+theorem unitValuation_event_lower {cfg : EvalConfig} {p : Term [] (.fn .real .sbool)}
+    {cells : List (Int × Int)} {q : Rat}
+    (hc : Continuous (predFn p))
+    (hreg : TermRegular cfg [] p (fun _ => .nil))
+    (hchk : checkEventLower cfg p cells q = true) :
+    ENNReal.ofReal (q : ℝ) ≤ unitValuation (trueEvent p hc) := by
+  rw [unitValuation_trueEvent]
+  exact event_lower hreg hchk
+
+/-- Upper bound on `unitValuation (trueEvent p hc)` certified by `checkEventUpper`. -/
+theorem unitValuation_event_upper {cfg : EvalConfig} {p : Term [] (.fn .real .sbool)}
+    {cells : List (Int × Int)} {q : Rat}
+    (hc : Continuous (predFn p))
+    (hreg : TermRegular cfg [] p (fun _ => .nil))
+    (hchk : checkEventUpper cfg p cells q = true) :
+    unitValuation (trueEvent p hc) ≤ ENNReal.ofReal (q : ℝ) := by
+  rw [unitValuation_trueEvent]
+  exact event_upper hreg hchk
+
 /-! ### Pushforward Laws -/
 
 /-- The event of `p` under the law of `f U` is the event of any term denoting `p ∘ f`. -/
@@ -374,6 +435,42 @@ theorem map_unitLaw_event {p pf : Term [] (.fn .real .sbool)} {f : ℝ → ℝ}
   ext x
   simp only [mem_inter_iff, mem_preimage, SetLike.mem_coe, mem_trueEvent, mem_ofPred_eq, hcomp]
   exact and_comm
+
+/-- The pushforward valuation of `unitValuation` along a continuous map agrees with `unitLaw.map`. -/
+theorem unitValuation_map_trueEvent {p pf : Term [] (.fn .real .sbool)} {f : ℝ → ℝ}
+    (hf : Continuous f) (hc : Continuous (predFn p))
+    (hcomp : ∀ x, predFn pf x = predFn p (f x)) :
+    unitValuation.map f hf (trueEvent p hc) =
+      volume {x : ℝ | x ∈ Icc (0 : ℝ) 1 ∧ 0 < predFn pf x} := by
+  rw [Valuation.map_apply, unitValuation, Valuation.ofMeasure_apply, unitLaw, Opens.coe_mk,
+    Measure.restrict_apply ((trueEvent p hc).isOpen.preimage hf).measurableSet]
+  congr 1
+  ext x
+  simp only [mem_inter_iff, mem_preimage, SetLike.mem_coe, mem_trueEvent,
+    mem_ofPred_eq, hcomp]
+  exact and_comm
+
+/-- Lower bound on an open event under the pushforward valuation of the uniform law. -/
+theorem pushforward_valuation_lower {cfg : EvalConfig} {p pf : Term [] (.fn .real .sbool)}
+    {f : ℝ → ℝ} {cells : List (Int × Int)} {q : Rat}
+    (hf : Continuous f) (hc : Continuous (predFn p))
+    (hcomp : ∀ x, predFn pf x = predFn p (f x))
+    (hreg : TermRegular cfg [] pf (fun _ => .nil))
+    (hchk : checkEventLower cfg pf cells q = true) :
+    ENNReal.ofReal (q : ℝ) ≤ unitValuation.map f hf (trueEvent p hc) := by
+  rw [unitValuation_map_trueEvent hf hc hcomp]
+  exact event_lower hreg hchk
+
+/-- Upper bound on an open event under the pushforward valuation of the uniform law. -/
+theorem pushforward_valuation_upper {cfg : EvalConfig} {p pf : Term [] (.fn .real .sbool)}
+    {f : ℝ → ℝ} {cells : List (Int × Int)} {q : Rat}
+    (hf : Continuous f) (hc : Continuous (predFn p))
+    (hcomp : ∀ x, predFn pf x = predFn p (f x))
+    (hreg : TermRegular cfg [] pf (fun _ => .nil))
+    (hchk : checkEventUpper cfg pf cells q = true) :
+    unitValuation.map f hf (trueEvent p hc) ≤ ENNReal.ofReal (q : ℝ) := by
+  rw [unitValuation_map_trueEvent hf hc hcomp]
+  exact event_upper hreg hchk
 
 /-- Lower bound on an open event under the pushforward of the uniform law. -/
 theorem pushforward_event_lower {cfg : EvalConfig} {p pf : Term [] (.fn .real .sbool)}

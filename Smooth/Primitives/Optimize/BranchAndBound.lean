@@ -1,8 +1,8 @@
 module
 
 public import Smooth.Primitives.Optimize.Quantify
-public import Mathlib.Analysis.Calculus.Deriv.MeanValue
-public import Mathlib.Analysis.Convex.Deriv
+import Mathlib.Analysis.Calculus.Deriv.MeanValue
+import Mathlib.Analysis.Convex.Deriv
 
 @[expose] public section
 

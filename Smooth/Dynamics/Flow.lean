@@ -2,10 +2,11 @@ module
 
 public import Smooth.Multi.Poly
 public import Smooth.Multi.SecondOrder
-public import Mathlib.Analysis.ODE.ExistUnique
-public import Mathlib.Analysis.Calculus.ContDiff.RCLike
-public import Mathlib.Analysis.Calculus.Deriv.MeanValue
-public import Mathlib.Analysis.Calculus.Deriv.Prod
+public import Mathlib.Analysis.Calculus.ContDiff.Defs
+import Mathlib.Analysis.ODE.ExistUnique
+import Mathlib.Analysis.Calculus.ContDiff.RCLike
+import Mathlib.Analysis.Calculus.Deriv.MeanValue
+import Mathlib.Analysis.Calculus.Deriv.Prod
 
 @[expose] public section
 

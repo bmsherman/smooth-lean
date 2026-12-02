@@ -1,11 +1,11 @@
 module
 
 public import Smooth.Core.JetElementary
-public import Mathlib.Analysis.Calculus.Deriv.MeanValue
-public import Mathlib.Analysis.Calculus.LocalExtr.Rolle
-public import Mathlib.Analysis.Calculus.ImplicitContDiff
-public import Mathlib.Topology.Order.IntermediateValue
-public import Mathlib.Topology.Order.Monotone
+import Mathlib.Analysis.Calculus.Deriv.MeanValue
+import Mathlib.Analysis.Calculus.LocalExtr.Rolle
+import Mathlib.Analysis.Calculus.ImplicitContDiff
+import Mathlib.Topology.Order.IntermediateValue
+import Mathlib.Topology.Order.Monotone
 
 @[expose] public section
 

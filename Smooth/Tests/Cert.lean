@@ -3,8 +3,8 @@ module
 public import Smooth.Cert.Basic
 public import Smooth.Cert.Generate
 public import Smooth.Cert.Probability
-public import Mathlib.Tactic.FunProp
-public import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.FunProp
+import Mathlib.Tactic.Linarith
 
 @[expose] public section
 

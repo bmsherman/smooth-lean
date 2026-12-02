@@ -1,6 +1,7 @@
 module
 
 public import Smooth.Lang.Eval
+import Mathlib.Analysis.Calculus.ParametricIntervalIntegral
 
 @[expose] public section
 

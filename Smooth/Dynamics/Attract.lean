@@ -2,8 +2,9 @@ module
 
 public import Smooth.Dynamics.Flow
 public import Smooth.Dynamics.LyapunovN
+import Mathlib.Analysis.Calculus.Deriv.Prod
 
-@[expose] public section
+public section
 
 /-!
 # From Finite-Time Enclosures to Infinite-Time Convergence (`Smooth.Dynamics.Attract`)
@@ -25,10 +26,10 @@ open Set Filter Topology Smooth.Multi Smooth.Dynamics.Flow Smooth.Dynamics.Lyapu
 variable {n : ℕ}
 
 /-- The trapped region: inside the box, at or below the level. -/
-def Inv (V : MExpr n) (level : ℚ) (ρ : Fin n → ℚ) (x : Fin n → ℝ) : Prop :=
+@[expose] def Inv (V : MExpr n) (level : ℚ) (ρ : Fin n → ℚ) (x : Fin n → ℝ) : Prop :=
   InBox (fun _ => 0) ρ x ∧ V.denote x ≤ level
 
-theorem IsSolOn.mono {F : (Fin n → ℝ) → Fin n → ℝ} {y : ℝ → Fin n → ℝ} {a b a' b' : ℝ}
+private theorem IsSolOn.mono {F : (Fin n → ℝ) → Fin n → ℝ} {y : ℝ → Fin n → ℝ} {a b a' b' : ℝ}
     (h : IsSolOn F y a b) (ha : a ≤ a') (hb : b' ≤ b) : IsSolOn F y a' b' := fun t ht =>
   (h t ⟨ha.trans ht.1, ht.2.trans hb⟩).mono (Icc_subset_Icc ha hb)
 
@@ -36,18 +37,18 @@ section Certificate
 
 variable {V : MExpr n} {f : Fin n → MExpr n} {α level : ℚ} {ρ : Fin n → ℚ} {fuel : ℕ}
 
-theorem alpha_nonneg (h : lyapunovCheck V f α level ρ fuel = true) : (0 : ℝ) ≤ α := by
+private theorem alpha_nonneg (h : lyapunovCheck V f α level ρ fuel = true) : (0 : ℝ) ≤ α := by
   simp only [lyapunovCheck, Bool.and_eq_true, decide_eq_true_eq] at h
   exact_mod_cast h.1.1.1.1
 
-theorem V_nonneg (h : lyapunovCheck V f α level ρ fuel = true) {x : Fin n → ℝ}
+private theorem V_nonneg (h : lyapunovCheck V f α level ρ fuel = true) {x : Fin n → ℝ}
     (hx : InBox (fun _ => 0) ρ x) : 0 ≤ V.denote x := by
   simp only [lyapunovCheck, Bool.and_eq_true, decide_eq_true_eq] at h
   have hq := quadOn_sound h.1.1.2 hx
   rwa [MExpr.denote_normalize] at hq
 
 /-- The certificate applied to a solution in the `IsSolOn` form. -/
-theorem certified_on (h : lyapunovCheck V f α level ρ fuel = true) {y : ℝ → Fin n → ℝ} {T : ℝ}
+private theorem certified_on (h : lyapunovCheck V f α level ρ fuel = true) {y : ℝ → Fin n → ℝ} {T : ℝ}
     (hy : IsSolOn (field f) y 0 T) (h0 : Inv V level ρ (y 0)) :
     ∀ t ∈ Icc 0 T, InBox (fun _ => 0) ρ (y t) ∧
       V.denote (y t) ≤ V.denote (y 0) * Real.exp (-((α : ℝ) * t)) :=
@@ -55,7 +56,7 @@ theorem certified_on (h : lyapunovCheck V f α level ρ fuel = true) {y : ℝ �
     (fun _ ht i => hasDerivAt_pi.mp (hy.hasDerivAt ht) i) h0.1 h0.2
 
 /-- The region is forward invariant. -/
-theorem inv_of_certified (h : lyapunovCheck V f α level ρ fuel = true) {y : ℝ → Fin n → ℝ}
+private theorem inv_of_certified (h : lyapunovCheck V f α level ρ fuel = true) {y : ℝ → Fin n → ℝ}
     {T : ℝ} (hy : IsSolOn (field f) y 0 T) (h0 : Inv V level ρ (y 0)) {t : ℝ}
     (ht : t ∈ Icc 0 T) : Inv V level ρ (y t) := by
   obtain ⟨hbox, hdec⟩ := certified_on h hy h0 t ht
@@ -67,14 +68,14 @@ theorem inv_of_certified (h : lyapunovCheck V f α level ρ fuel = true) {y : �
   have hV := V_nonneg h h0.1
   nlinarith [h0.2]
 
-theorem maxAbs_nonneg (f : Fin n → MExpr n) (c r : Fin n → ℚ) : 0 ≤ maxAbs f c r := by
+private theorem maxAbs_nonneg (f : Fin n → MExpr n) (c r : Fin n → ℚ) : 0 ≤ maxAbs f c r := by
   unfold maxAbs
   induction List.finRange n with
   | nil => simp
   | cons i l ih => exact ih.trans (le_max_right _ _)
 
 /-- A uniform step exists from every point of the region. -/
-theorem exists_uniform_step (h : lyapunovCheck V f α level ρ fuel = true) :
+private theorem exists_uniform_step (h : lyapunovCheck V f α level ρ fuel = true) :
     ∃ τ : ℚ, 0 < τ ∧ ∀ x₀, Inv V level ρ x₀ →
       ∃ z : ℝ → Fin n → ℝ, z 0 = x₀ ∧ IsSolOn (field f) z 0 τ ∧ Inv V level ρ (z τ) := by
   set M := maxAbs f (fun _ => 0) (fun i => ρ i + 1) with hMdef
@@ -98,7 +99,7 @@ theorem exists_uniform_step (h : lyapunovCheck V f α level ρ fuel = true) :
   exact_mod_cast hτ
 
 /-- From the region, solutions exist on every bounded interval. -/
-theorem exists_on (h : lyapunovCheck V f α level ρ fuel = true) {x₀ : Fin n → ℝ}
+private theorem exists_on (h : lyapunovCheck V f α level ρ fuel = true) {x₀ : Fin n → ℝ}
     (hx₀ : Inv V level ρ x₀) {T : ℝ} (_hT : 0 ≤ T) :
     ∃ y : ℝ → Fin n → ℝ, y 0 = x₀ ∧ IsSolOn (field f) y 0 T := by
   obtain ⟨τ, hτ, hstep⟩ := exists_uniform_step h
@@ -138,7 +139,7 @@ theorem exists_on (h : lyapunovCheck V f α level ρ fuel = true) {x₀ : Fin n 
 end Certificate
 
 /-- Solutions on every `[0, N]` assemble into one solution on `[0, ∞)`. -/
-theorem global_of_all {f : Fin n → MExpr n} {x₀ : Fin n → ℝ}
+private theorem global_of_all {f : Fin n → MExpr n} {x₀ : Fin n → ℝ}
     (H : ∀ N : ℕ, ∃ y : ℝ → Fin n → ℝ, y 0 = x₀ ∧ IsSolOn (field f) y 0 N) :
     ∃ Y : ℝ → Fin n → ℝ, Y 0 = x₀ ∧ ∀ T, IsSolOn (field f) Y 0 T := by
   choose y hy0 hy using H
@@ -196,7 +197,7 @@ theorem attract {V : MExpr n} {f : Fin n → MExpr n} {α level : ℚ} {ρ : Fin
 
 /-- Checks that an arbitrary box `(c, r)` lies inside the Lyapunov invariant region
     `∀ i, |x i| ≤ ρ i ∧ V(x) < level` (usable by both `Flow` and `Zonotope`). -/
-def entersBoxCheck (V : MExpr n) (level : ℚ) (ρ c r : Fin n → ℚ) (fuel : ℕ) : Bool :=
+@[expose] def entersBoxCheck (V : MExpr n) (level : ℚ) (ρ c r : Fin n → ℚ) (fuel : ℕ) : Bool :=
   inBounds (fun i => -ρ i) ρ c r && posBox (.sub (.const level) V) fuel c r
 
 theorem inv_of_entersBoxCheck {V : MExpr n} {level : ℚ} {ρ c r : Fin n → ℚ} {fuel : ℕ}
@@ -212,7 +213,7 @@ theorem inv_of_entersBoxCheck {V : MExpr n} {level : ℚ} {ρ c r : Fin n → �
     linarith
 
 /-- Checks that a `Flow.St` box lies in the region. -/
-def entersCheck (V : MExpr n) (level : ℚ) (ρ : Fin n → ℚ) (fuel : ℕ) (S : St) : Bool :=
+@[expose] def entersCheck (V : MExpr n) (level : ℚ) (ρ : Fin n → ℚ) (fuel : ℕ) (S : St) : Bool :=
   entersBoxCheck V level ρ (cOf S) (rOf S) fuel
 
 theorem inv_of_entersCheck {V : MExpr n} {level : ℚ} {ρ : Fin n → ℚ} {fuel : ℕ} {S : St}

@@ -1,7 +1,7 @@
 module
 
 public import Smooth.Probability.Erf
-public import Mathlib.Analysis.Calculus.SmoothSeries
+import Mathlib.Analysis.Calculus.SmoothSeries
 
 @[expose] public section
 

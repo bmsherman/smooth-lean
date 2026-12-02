@@ -1,11 +1,13 @@
 module
 
-public import Mathlib.Analysis.Calculus.Deriv.MeanValue
-public import Mathlib.Analysis.SpecialFunctions.ExpDeriv
-public import Mathlib.Tactic.Linarith
-public import Mathlib.Tactic.FunProp
+public import Mathlib.Analysis.Calculus.Deriv.Basic
+public import Mathlib.Analysis.SpecialFunctions.Exp
+import Mathlib.Analysis.Calculus.Deriv.MeanValue
+import Mathlib.Analysis.SpecialFunctions.ExpDeriv
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.FunProp
 
-@[expose] public section
+public section
 
 /-!
 # Lyapunov Trapping and Decay (`Smooth.Dynamics.Lyapunov`)
