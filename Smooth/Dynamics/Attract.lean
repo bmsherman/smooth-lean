@@ -1,6 +1,7 @@
 module
 
 public import Smooth.Dynamics.Flow
+public import Smooth.Dynamics.LyapunovN
 
 @[expose] public section
 

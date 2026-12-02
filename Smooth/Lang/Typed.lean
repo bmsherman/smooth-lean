@@ -1,6 +1,6 @@
 module
 
-public import Smooth.Tactic.Reflect
+public import Smooth.Lang.Eval
 
 @[expose] public section
 
@@ -27,7 +27,6 @@ are global facts about a function that this sort system does not track.
 namespace Smooth.Lang.Typed
 
 open Smooth
-open Smooth.Tactic
 open FloatLib.Numerics.Interval
 open MeasureTheory
 open scoped ContDiff
@@ -812,17 +811,6 @@ private instance finiteMember (Γ : List STy) : Finite (Member .real Γ) :=
   Finite.of_injective (fun m => (⟨memberToNat m, memberToNat_lt m⟩ : Fin Γ.length))
     (fun _ _ h => (memberToNat_inj (Fin.mk.inj_iff.1 h)).symm)
 
-private theorem top_eq (s : Shape) :
-    (Smooth.Integral.instNormedAddCommGroupDomPoint s).toUniformSpace.toTopologicalSpace =
-      instTopologicalSpaceDomPoint s := by
-  induction s with
-  | nil => rfl
-  | cons _ ds ih =>
-      change @instTopologicalSpaceProd ℝ (DomPoint ds) _
-        ((Smooth.Integral.instNormedAddCommGroupDomPoint ds).toUniformSpace.toTopologicalSpace) =
-        @instTopologicalSpaceProd ℝ (DomPoint ds) _ (instTopologicalSpaceDomPoint ds)
-      rw [ih]
-
 theorem smooth_var_of_integral {cfg : EvalConfig} {d : Nat} {ds : Shape} {Γ : List STy}
     {σ : RSort} {b : Term (.real :: Γ) .real} (hb : HasSort σ b)
     (env : EvalEnv cfg (d :: ds) Γ) (m : Member .real Γ)
@@ -853,7 +841,7 @@ theorem integralSmoothCond_of_hasSort {cfg : EvalConfig} {d : Nat} {ds : Shape}
       (fun q : ℝ × DomPoint (d :: ds) => ((Term.lam b).denote (envDen q.2)) q.1)
       (Set.Icc (0 : ℝ) 1) x₀ := by
   have hlocal : ∀ m : Member .real Γ,
-      ∃ U ∈ @nhds (DomPoint (d :: ds)) (instTopologicalSpaceDomPoint (d :: ds)) x₀,
+      ∃ U ∈ nhds x₀,
         usesDeep (.there m) b = true →
           ContDiffOn ℝ ∞ (fun y => (envDen y).lookup m) U := by
     intro m
@@ -863,24 +851,10 @@ theorem integralSmoothCond_of_hasSort {cfg : EvalConfig} {d : Nat} {ds : Shape}
       exact ⟨U, hU, fun _ => hcd⟩
     · exact ⟨Set.univ, Filter.univ_mem, fun h => absurd h huse⟩
   choose U hU hcd using hlocal
-  have hV : (⋂ m, U m) ∈ @nhds (DomPoint (d :: ds)) (instTopologicalSpaceDomPoint (d :: ds)) x₀ :=
-    Filter.iInter_mem.2 hU
-  have hV' := hV
-  rw [← top_eq (d :: ds)] at hV'
-  obtain ⟨W, hWsub, hWo, hxW⟩ :=
-    (@mem_nhds_iff (DomPoint (d :: ds))
-      ((Smooth.Integral.instNormedAddCommGroupDomPoint (d :: ds)).toUniformSpace.toTopologicalSpace)
-      x₀ _).1 hV'
-  have hWn : W ∈ @nhds (DomPoint (d :: ds)) (instTopologicalSpaceDomPoint (d :: ds)) x₀ := by
-    rw [← top_eq (d :: ds)]
-    exact @IsOpen.mem_nhds _
-      ((Smooth.Integral.instNormedAddCommGroupDomPoint (d :: ds)).toUniformSpace.toTopologicalSpace)
-      x₀ W hWo hxW
-  refine ⟨Set.univ, W, isOpen_univ, Set.subset_univ _, hWn, ?_⟩
-  refine hb.sem.2 (ℝ × DomPoint (d :: ds)) (Set.univ ×ˢ W)
-    (@IsOpen.prod ℝ (DomPoint (d :: ds)) _
-      ((Smooth.Integral.instNormedAddCommGroupDomPoint (d :: ds)).toUniformSpace.toTopologicalSpace)
-      _ _ isOpen_univ hWo)
+  have hV : (⋂ m, U m) ∈ nhds x₀ := Filter.iInter_mem.2 hU
+  obtain ⟨W, hWsub, hWo, hxW⟩ := mem_nhds_iff.1 hV
+  refine ⟨Set.univ, W, isOpen_univ, Set.subset_univ _, hWo.mem_nhds hxW, ?_⟩
+  refine hb.sem.2 (ℝ × DomPoint (d :: ds)) (Set.univ ×ˢ W) (isOpen_univ.prod hWo)
     (fun q => .cons q.1 (envDen q.2)) ?_
   intro m huse
   cases m with
@@ -1251,65 +1225,4 @@ theorem termRegular_of_checkReg {cfg : EvalConfig} {τ : STy} (t : Term [] τ)
   termRegular_closed_of_with t
     ((checkReg_sound t h).termRegularWith [] Unit.unit .nil _ (EnvSound.nil _))
 
-/-! ### Examples -/
-
-section Examples
-
-/-- `∫₀¹ log (1 + x²) dx`. Typing `log` requires a proof that its argument is positive. -/
-def logOnePlusSq : Term [] .real :=
-  .integral01 (.lam (.unaryOp .log
-    (.binaryOp .add (.ratLit 1) (.powNat 2 (.var .here)))))
-
-theorem logOnePlusSq_mem :
-    logOnePlusSq.denote .nil ∈ Set.Icc ((26 / 100 : Rat) : ℝ) ((27 / 100 : Rat) : ℝ) :=
-  mem_Icc_of_check_typed (cfg := { prec := 24, quadDepth := 3, quadOrder := 4 })
-    (checkReg_sound _ (by decide +kernel)) (by decide +kernel)
-
-/-- A two-level integral whose inner integrand captures the outer variable. -/
-def nestedExpProd : Term [] .real :=
-  .integral01 (.lam (.integral01 (.lam
-    (.unaryOp .exp (.binaryOp .mul (.var (.there .here)) (.var .here))))))
-
-theorem nestedExpProd_mem :
-    nestedExpProd.denote .nil ∈ Set.Icc ((13 / 10 : Rat) : ℝ) ((14 / 10 : Rat) : ℝ) :=
-  mem_Icc_of_check_typed (cfg := { prec := 20, quadDepth := 2, quadOrder := 2 })
-    (checkReg_sound _ (by decide +kernel)) (by decide +kernel)
-
-/-- A log-partition function. Positivity flows through the integral into `log`. -/
-def logPartition : Term [] .real :=
-  .unaryOp .log (.integral01 (.lam (.unaryOp .exp (.unaryOp .sin (.var .here)))))
-
-theorem logPartition_reg : Reg logPartition := checkReg_sound _ (by decide +kernel)
-
-/-- A variable has no positivity refinement. -/
-theorem not_pos_var {Γ : List STy} (m : Member .real Γ) : ¬ HasSort .pos (.var m) := by
-  intro h
-  cases h
-
-/-- `log x` for an unconstrained `x` is rejected. -/
-theorem log_var_untypable {Γ : List STy} {σ : RSort} (m : Member .real Γ) :
-    inferSort (.unaryOp .log (.var m)) ≠ some σ := by
-  simp [inferSort, inferUnary]
-
-end Examples
-
 end Smooth.Lang.Typed
-
-namespace Smooth.Lang
-
-/-- Second derivative of a parametric integral. Its regularity follows from typing. -/
-theorem termSecondDerivIntegralExpMul_mem_Icc :
-    iteratedDeriv 2 (fun t => ∫ x in (0 : ℝ)..1, Real.exp (t * x)) 1 ∈
-      Set.Icc (718 / 1000 : ℝ) (719 / 1000) := by
-  have hmem := Typed.mem_Icc_of_check_typed
-    (Typed.checkReg_sound termSecondDerivIntegralExpMul (by decide +kernel))
-    check_termSecondDerivIntegralExpMul
-  have hden : termSecondDerivIntegralExpMul.denote .nil =
-      iteratedDeriv 2 (fun t => ∫ x in (0 : ℝ)..1, Real.exp (t * x)) 1 := by
-    simp [termSecondDerivIntegralExpMul, Term.denote, UnaryOp.denote, BinaryOp.denote,
-      DenoteEnv.lookup]
-  rw [hden] at hmem
-  norm_num at hmem ⊢
-  exact hmem
-
-end Smooth.Lang

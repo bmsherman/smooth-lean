@@ -92,21 +92,6 @@ structure DerivBoundCert where
 
 /-! ### Basic Interval and Real-Bound Checkers -/
 
-/-- Check that every element of `I` lies in `target` (vacuously true when `I` is empty). -/
-def checkIntervalSubset (I target : SInterval) : Bool :=
-  I.isEmpty || (target.lo.ble I.lo && I.hi.ble target.hi)
-
-theorem mem_of_checkIntervalSubset {p : Nat} {x : ℝ} {I target : SInterval}
-    (hsub : checkIntervalSubset I target = true) (hx : SInterval.mem p x I) :
-    SInterval.mem p x target := by
-  unfold checkIntervalSubset at hsub
-  rcases Bool.or_eq_true_iff.1 hsub with hemp | hbounds
-  · exact False.elim (SInterval.not_mem_of_isEmpty hemp hx)
-  · rcases Bool.and_eq_true_iff.1 hbounds with ⟨hlo, hhi⟩
-    have hlo' := (EBound.ble_iff p target.lo I.lo).1 hlo
-    have hhi' := (EBound.ble_iff p I.hi target.hi).1 hhi
-    exact ⟨hlo'.trans hx.1, hx.2.trans hhi'⟩
-
 /-- Check that `valI` is a nonempty finite binary-grid interval contained in `[lo, hi]`. -/
 def checkRealBound (p : Nat) (valI : SInterval) (lo hi : Rat) : Bool :=
   match valI with
@@ -665,56 +650,5 @@ theorem soundAt_varBox_1d {p d : Nat} {I : SInterval} {x : ℝ} (hx : SInterval.
     SoundAt p [d] (Carrier.varBox p d I) (x, ()) (fun q => q.1) := by
   refine soundAt_congr (Filter.EventuallyEq.of_eq ?_) (Carrier.soundAt_varBox d hx)
   funext ⟨t, u⟩; cases u; rfl
-
-private def sqrt2Cert : PointBoundCert := ⟨16, 1414 / 1000, 1415 / 1000⟩
-
-theorem sqrt_two_mem_Icc_cert :
-    Real.sqrt 2 ∈ Set.Icc (1414 / 1000 : ℝ) (1415 / 1000) := by
-  simpa [sqrt2Cert] using checkPointBoundCert_sound (cert := sqrt2Cert)
-    (valI := SInterval.sqrt 16 (SInterval.ofInt 16 2))
-    (by decide +kernel) (SInterval.mem_sqrt (SInterval.mem_ofInt 16 2))
-
-private def expSubIdCert : Forall01Cert := ⟨8, [(0, 128), (128, 256)]⟩
-
-theorem exp_sub_id_pos_on_Icc01_cert :
-    ∀ x ∈ Set.Icc (0 : ℝ) 1, 0 < Real.exp x - x := by
-  refine checkForall01Cert_sound (cert := expSubIdCert)
-    (fI := fun I => SInterval.sub (SInterval.exp 8 12 I) I) ?_ ?_
-  · intro I x hx
-    exact SInterval.mem_sub (SInterval.mem_exp hx) hx
-  · decide +kernel
-
-theorem iteratedDeriv_3_sin_exp_at_zero_cert :
-    iteratedDeriv 3 (fun x => Real.sin (Real.exp x)) 0 ∈
-      Set.Icc (-253 / 100 : ℝ) (-252 / 100) := by
-  have hchk : checkNthDerivBoundCert ⟨16, 3, 0, -253 / 100, -252 / 100⟩
-      (fun I => Carrier.sin 16 14 [3] (Carrier.exp 16 14 [3] (Carrier.varBox 16 3 I))) = true := by
-    decide +kernel
-  have hres := checkNthDerivBoundCert_sound
-    (cert := ⟨16, 3, 0, -253 / 100, -252 / 100⟩)
-    (f := fun x => Real.sin (Real.exp x))
-    (fJet := fun I => Carrier.sin 16 14 [3] (Carrier.exp 16 14 [3] (Carrier.varBox 16 3 I)))
-    (fun I x hx => Carrier.soundAt_sin (Carrier.soundAt_exp (soundAt_varBox_1d hx)))
-    hchk
-  norm_num at hres ⊢
-  exact hres
-
-theorem integral01_exp_neg_sq_cert :
-    (∫ x in (0 : ℝ)..1, Real.exp (-x ^ 2)) ∈ Set.Icc (74 / 100 : ℝ) (75 / 100) := by
-  have hchk : checkIntegral01TaylorCert ⟨12, 4, [(0, 2048), (2048, 4096)], 74 / 100, 75 / 100⟩
-      (fun I => Carrier.exp 12 12 [4] (Carrier.neg [4] (Carrier.pow 12 [4] (Carrier.varBox 12 4 I) 2)))
-      (fun I => Carrier.exp 12 12 [5] (Carrier.neg [5] (Carrier.pow 12 [5] (Carrier.varBox 12 5 I) 2))) = true := by
-    decide +kernel
-  have hres := checkIntegral01TaylorCert_sound
-    (cert := ⟨12, 4, [(0, 2048), (2048, 4096)], 74 / 100, 75 / 100⟩)
-    (f := fun x => Real.exp (-x ^ 2))
-    (fMid := fun I => Carrier.exp 12 12 [4] (Carrier.neg [4] (Carrier.pow 12 [4] (Carrier.varBox 12 4 I) 2)))
-    (fCell := fun I => Carrier.exp 12 12 [5] (Carrier.neg [5] (Carrier.pow 12 [5] (Carrier.varBox 12 5 I) 2)))
-    (fun I x hx => Carrier.soundAt_exp (Carrier.soundAt_neg (Carrier.soundAt_pow (soundAt_varBox_1d hx) 2)))
-    (fun I x hx => Carrier.soundAt_exp (Carrier.soundAt_neg (Carrier.soundAt_pow (soundAt_varBox_1d hx) 2)))
-    (by fun_prop)
-    hchk
-  norm_num at hres ⊢
-  exact hres
 
 end Smooth.Cert

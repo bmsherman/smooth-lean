@@ -1164,5 +1164,44 @@ theorem mem_mulPow2 {p : Nat} {x : ℝ} {I : SInterval} (k : Int) (hx : mem p x 
             rw [hval] at hc
             exact (div_le_div_of_nonneg_right hxb hpos.le).trans hc.2
 
+/-- Coarsen an `SInterval` from precision `p + k` down to `p`, rounding outward. -/
+def coarsen (k : Nat) (I : SInterval) : SInterval :=
+  let lo := match I.lo with
+    | .negInf => .negInf
+    | .finite z => .finite (BinaryGrid.roundDown k z)
+    | .posInf => .posInf
+  let hi := match I.hi with
+    | .negInf => .negInf
+    | .finite z => .finite (BinaryGrid.roundUp k z)
+    | .posInf => .posInf
+  ⟨lo, hi⟩
+
+theorem mem_coarsen {p k : Nat} {x : ℝ} {I : SInterval} (hx : SInterval.mem (p + k) x I) :
+    SInterval.mem p x (coarsen k I) := by
+  rcases hx with ⟨hlo, hhi⟩
+  refine ⟨?_, ?_⟩
+  · cases hIlo : I.lo with
+    | negInf => simp [coarsen, hIlo]
+    | posInf => simp [hIlo] at hlo
+    | finite a =>
+        simp only [coarsen, hIlo, EBound.toEReal_finite, EReal.coe_le_coe_iff]
+        simp only [hIlo, EBound.toEReal_finite, EReal.coe_le_coe_iff] at hlo
+        have hc := BinaryGrid.containsReal_coarsen (shift := k) (precision := p)
+          (I := FloatLib.Numerics.Interval.point a) (x := BinaryGrid.value (p + k) a)
+          (by simp [BinaryGrid.containsReal_iff, FloatLib.Numerics.Interval.point])
+        rw [BinaryGrid.containsReal_iff] at hc
+        exact hc.1.trans hlo
+  · cases hIhi : I.hi with
+    | posInf => simp [coarsen, hIhi]
+    | negInf => simp [hIhi] at hhi
+    | finite b =>
+        simp only [coarsen, hIhi, EBound.toEReal_finite, EReal.coe_le_coe_iff]
+        simp only [hIhi, EBound.toEReal_finite, EReal.coe_le_coe_iff] at hhi
+        have hc := BinaryGrid.containsReal_coarsen (shift := k) (precision := p)
+          (I := FloatLib.Numerics.Interval.point b) (x := BinaryGrid.value (p + k) b)
+          (by simp [BinaryGrid.containsReal_iff, FloatLib.Numerics.Interval.point])
+        rw [BinaryGrid.containsReal_iff] at hc
+        exact hhi.trans hc.2
+
 end SInterval
 end Smooth

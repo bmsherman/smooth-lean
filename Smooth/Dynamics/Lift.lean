@@ -1,6 +1,5 @@
 module
 
-public import Smooth.Dynamics.LyapunovN
 public import Smooth.Dynamics.Flow
 public import Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv
 public import Mathlib.Analysis.SpecialFunctions.ExpDeriv
@@ -160,7 +159,7 @@ end Smooth.Dynamics.Elementary
 
 namespace Smooth.Dynamics.Lift
 
-open Set Smooth.Multi Smooth.Dynamics.Flow Smooth.Dynamics.LyapunovN Smooth.Dynamics.Elementary
+open Set Smooth.Multi Smooth.Dynamics.Flow Smooth.Dynamics.Elementary
 
 variable {n : ℕ}
 
@@ -218,18 +217,6 @@ theorem diff_eq_zero {i : Fin n} {e : MExpr n} (he : usesVar i e = false) (x : F
 of `e` give the same restriction, so rows built from a partial field pass the check. -/
 def mask (e : MExpr n) (F : Fin n → MExpr n) (i : Fin n) : MExpr n :=
   if usesVar i e then F i else .const 0
-
-/-- Substitutes polynomials for the coordinates of a polynomial. -/
-def _root_.Smooth.Multi.MExpr.subst {m : ℕ} (σ : Fin m → MExpr n) : MExpr m → MExpr n
-  | .const q => .const q
-  | .var i => σ i
-  | .add a b => .add (a.subst σ) (b.subst σ)
-  | .sub a b => .sub (a.subst σ) (b.subst σ)
-  | .mul a b => .mul (a.subst σ) (b.subst σ)
-
-@[simp] theorem _root_.Smooth.Multi.MExpr.denote_subst {m : ℕ} (σ : Fin m → MExpr n)
-    (e : MExpr m) (x : Fin n → ℝ) : (e.subst σ).denote x = e.denote fun i => (σ i).denote x := by
-  induction e <;> simp_all [MExpr.subst, MExpr.denote]
 
 /-! ### Rules -/
 
@@ -325,7 +312,7 @@ directly leaves indices of type `Fin rule.m`, which `simp` cannot reduce. -/
 added coordinates too, so atoms can nest: `sin (exp x)` adds `e = exp x`, then `sin e` and
 `cos e`. -/
 def rows (F : Fin n → MExpr n) (a : Atom n) (j : Fin a.rule.m) : MExpr n :=
-  .mul ((a.rule.der j).subst fun l => .var (a.ks l)) (vdot a.g (mask a.g F)).normalize
+  .mul ((a.rule.der j).subst fun l => .var (a.ks l)) (MExpr.vdot a.g (mask a.g F)).normalize
 
 /-- An atom's rows in order. -/
 def rowList (F : Fin n → MExpr n) (a : Atom n) : List (MExpr n) :=
@@ -341,26 +328,6 @@ def liftOk (F : Fin n → MExpr n) (atoms : List (Atom n)) : Bool :=
 
 /-! ### Soundness -/
 
-/-- The chain rule for a polynomial along a curve, within a set. -/
-theorem hasDerivWithinAt_comp (e : MExpr n) {z : ℝ → Fin n → ℝ} {z' : Fin n → ℝ} {s : Set ℝ}
-    {t : ℝ} (hz : ∀ i, HasDerivWithinAt (fun u => z u i) (z' i) s t) :
-    HasDerivWithinAt (fun u => e.denote (z u)) (∑ i, (e.diff i).denote (z t) * z' i) s t := by
-  induction e with
-  | const q => simpa [MExpr.denote, MExpr.diff] using hasDerivWithinAt_const t s (q : ℝ)
-  | var j => simpa only [MExpr.denote, MExpr.diff, MExpr.sum_indicator] using hz j
-  | add a b iha ihb =>
-      refine (iha.add ihb).congr_deriv ?_
-      simp only [MExpr.denote, MExpr.diff, add_mul, Finset.sum_add_distrib]
-  | sub a b iha ihb =>
-      refine (iha.sub ihb).congr_deriv ?_
-      simp only [MExpr.denote, MExpr.diff, sub_mul, Finset.sum_sub_distrib]
-  | mul a b iha ihb =>
-      refine (iha.mul ihb).congr_deriv ?_
-      simp only [MExpr.denote, MExpr.diff, add_mul, Finset.sum_add_distrib, Finset.sum_mul,
-        Finset.mul_sum]
-      refine congrArg₂ (· + ·) (Finset.sum_congr rfl fun i _ => by ring)
-        (Finset.sum_congr rfl fun i _ => by ring)
-
 theorem lift_sound {F : Fin n → MExpr n} {atoms : List (Atom n)}
     (hok : liftOk F atoms = true) {z : ℝ → Fin n → ℝ} {T : ℝ} (hz : IsSolOn (field F) z 0 T)
     {a : Atom n} (ha : a ∈ atoms) (h0 : Holds a (z 0)) : ∀ t ∈ Icc 0 T, Holds a (z t) := by
@@ -370,11 +337,11 @@ theorem lift_sound {F : Fin n → MExpr n} {atoms : List (Atom n)}
   have hcomp : ∀ i, ∀ t ∈ Icc 0 T,
       HasDerivWithinAt (fun s => z s i) ((F i).denote (z t)) (Icc 0 T) t :=
     fun i t ht => hasDerivWithinAt_pi.mp (hz t ht) i
-  let w : ℝ → ℝ := fun t => (vdot a.g (mask a.g F)).denote (z t)
+  let w : ℝ → ℝ := fun t => (MExpr.vdot a.g (mask a.g F)).denote (z t)
   have hθ : ∀ t ∈ Icc 0 T, HasDerivWithinAt (fun s => a.g.denote (z s)) (w t) (Icc 0 T) t := by
     intro t ht
-    refine (hasDerivWithinAt_comp a.g fun i => hcomp i t ht).congr_deriv ?_
-    simp only [w, denote_vdot]
+    refine (a.g.hasDerivWithinAt_comp fun i => hcomp i t ht).congr_deriv ?_
+    simp only [w, MExpr.denote_vdot]
     refine Finset.sum_congr rfl fun i _ => ?_
     cases hi : usesVar i a.g
     · rw [diff_eq_zero hi, zero_mul, zero_mul]

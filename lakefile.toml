@@ -1,7 +1,7 @@
 name = "smooth"
 version = "0.1.0"
 keywords = ["math", "real-analysis", "differentiable-programming", "interval-arithmetic"]
-defaultTargets = ["Smooth", "SmoothExamples"]
+defaultTargets = ["Smooth", "SmoothExamples", "SmoothTests"]
 
 [leanOptions]
 pp.unicode.fun = true
@@ -19,7 +19,24 @@ name = "Smooth"
 # Example proofs that `lake build` checks but `import Smooth` does not load.
 [[lean_lib]]
 name = "SmoothExamples"
-roots = ["Smooth.Examples.Showcase", "Smooth.Examples.LorenzZonotope"]
+roots = [
+  "Smooth.Examples.Showcase",
+  "Smooth.Examples.LorenzZonotope",
+  "Smooth.Examples.SpringSafety",
+  "Smooth.Dynamics.Elementary",
+]
+
+# Extracted smoke tests and kernel-checked examples, run by default `lake build` without bloating `import Smooth`.
+[[lean_lib]]
+name = "SmoothTests"
+roots = [
+  "Smooth.Tests.Cert",
+  "Smooth.Tests.Lang",
+  "Smooth.Tests.MultiDynamics",
+  "Smooth.Tests.Reify",
+  "Smooth.Tests.SmoothDecide",
+  "Smooth.Tests.BoxOde",
+]
 
 # Kernel-heavy examples, each taking a minute or more. Check them with `lake build SmoothSlow`.
 [[lean_lib]]
@@ -28,6 +45,5 @@ roots = [
   "Smooth.Examples.LorenzFlow",
   "Smooth.Examples.LorenzLohner",
   "Smooth.Examples.OptimizerFlagship",
-  "Smooth.Examples.SpringSafety",
   "Smooth.Examples.VanDerPolAttract",
 ]

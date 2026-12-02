@@ -1,6 +1,6 @@
 module
 
-public import Smooth.Dynamics.LyapunovN
+public import Smooth.Multi.Poly
 public import Smooth.Multi.SecondOrder
 public import Mathlib.Analysis.ODE.ExistUnique
 public import Mathlib.Analysis.Calculus.ContDiff.RCLike
@@ -27,7 +27,7 @@ Each step has two parts:
 
 namespace Smooth.Dynamics.Flow
 
-open Set Metric Smooth.Multi Smooth.Dynamics.LyapunovN
+open Set Metric Smooth.Multi
 open scoped Nat NNReal Topology
 
 variable {n : ℕ}
@@ -790,40 +790,5 @@ theorem reach_of_segCheck {f : Fin n → MExpr n} {h : ℚ} {p prec fuel N : ℕ
       simp only [hr] at hm
       obtain ⟨y, hy0, hy, hyB, hyE⟩ := run_sound hh N hr hx₀
       exact ⟨y, hy0, hy, hyB, inSt_of_stSubset hm hyE⟩
-
-/-! ### Example -/
-
-/-- The harmonic oscillator `x' = y`, `y' = -x`. -/
-def oscillator : Fin 2 → MExpr 2 := ![.var 1, .sub (.const 0) (.var 0)]
-
-theorem field_oscillator (x : Fin 2 → ℝ) : field oscillator x = ![x 1, -x 0] := by
-  ext i
-  fin_cases i <;> simp [field, oscillator, MExpr.denote]
-
-/-- From `(1, 0)`, the solution of `x' = y`, `y' = -x` exists on `[0, 1]` and ends within `10⁻⁴`
-of `(cos 1, -sin 1)`. -/
-theorem oscillator_certified :
-    ∃ y : ℝ → Fin 2 → ℝ, y 0 = ![1, 0] ∧
-      (∀ t ∈ Icc (0 : ℝ) 1, HasDerivWithinAt y ![y t 1, -y t 0] (Icc 0 1) t) ∧
-      (5402 / 10000 ≤ y 1 0 ∧ y 1 0 ≤ 5404 / 10000) ∧
-      (-8416 / 10000 ≤ y 1 1 ∧ y 1 1 ≤ -8414 / 10000) := by
-  have hc : odeCheck oscillator (1 / 32) 4 40 24 31 [(1, 0), (0, 0)]
-      (fun _ => -2) (fun _ => 2)
-      ![5402 / 10000, -8416 / 10000] ![5404 / 10000, -8414 / 10000] = true := by
-    decide +kernel
-  have hx : InBox (cOf (n := 2) [(1, 0), (0, 0)]) (rOf [(1, 0), (0, 0)]) ![1, 0] := by
-    intro i
-    fin_cases i <;> simp [cOf, rOf]
-  obtain ⟨y, hy0, hy, _, hE⟩ := ode_certified hc hx
-  have ht : (((31 + 1 : ℕ) : ℝ) * ((1 / 32 : ℚ) : ℝ)) = 1 := by norm_num
-  rw [ht] at hy hE
-  refine ⟨y, hy0, fun t ht' => ?_, ?_, ?_⟩
-  · simpa only [field_oscillator] using hy t ht'
-  · have := hE 0
-    norm_num at this ⊢
-    exact this
-  · have := hE 1
-    norm_num at this ⊢
-    exact this
 
 end Smooth.Dynamics.Flow

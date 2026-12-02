@@ -1,6 +1,6 @@
 module
 
-public import Smooth.Dynamics.Attract
+public import Smooth.Dynamics.Flow
 
 @[expose] public section
 
@@ -18,7 +18,7 @@ exact identity `B * C = 1`, so a bad inverse makes the check fail and cannot mak
 
 namespace Smooth.Dynamics.Lohner
 
-open Set Smooth.Multi Smooth.Dynamics.Flow Smooth.Dynamics.LyapunovN
+open Set Smooth.Multi Smooth.Dynamics.Flow
 
 variable {n : ℕ}
 
@@ -498,88 +498,6 @@ theorem reach_of_lsegCheck {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ}
         simp_all
       exact lrun_reach hh N (hr.trans (congrArg some hRT))
 
-/-- Checks a chain of checkpoints, each `N + 1` steps after the previous one. -/
-def lchain (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) (lo hi : Fin n → ℚ) (N : ℕ) :
-    LSt → List LSt → Bool
-  | _, [] => true
-  | S, T :: rest => lsegCheck f h p prec fuel lo hi N S T && lchain f h p prec fuel lo hi N T rest
-
-theorem reach_of_lchain {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi : Fin n → ℚ}
-    {N : ℕ} (hh : 0 ≤ h) (rest : List LSt) :
-    ∀ {S T : LSt}, lchain f h p prec fuel lo hi N S (T :: rest) = true →
-      Reach f (((rest.length + 1 : ℕ) : ℝ) * (((N + 1 : ℕ) : ℝ) * h)) lo hi (InL S)
-        (InL (rest.getLastD T)) := by
-  have hh' : (0 : ℝ) ≤ h := by exact_mod_cast hh
-  have hτ : (0 : ℝ) ≤ ((N + 1 : ℕ) : ℝ) * h := mul_nonneg (Nat.cast_nonneg _) hh'
-  induction rest with
-  | nil =>
-      intro S T hc
-      simp only [lchain, Bool.and_true] at hc
-      simpa using reach_of_lsegCheck hh hc
-  | cons U rest ih =>
-      intro S T hc
-      simp only [lchain, Bool.and_eq_true] at hc
-      have h₂ := ih (S := T) (T := U) (by simpa only [lchain, Bool.and_eq_true] using hc.2)
-      have h₁ := reach_of_lsegCheck hh hc.1
-      have hR := Reach.trans hτ (mul_nonneg (Nat.cast_nonneg _) hτ) h₁ h₂
-      have ht : ((N + 1 : ℕ) : ℝ) * h + ((rest.length + 1 : ℕ) : ℝ) * (((N + 1 : ℕ) : ℝ) * h) =
-          (((U :: rest).length + 1 : ℕ) : ℝ) * (((N + 1 : ℕ) : ℝ) * h) := by
-        simp only [List.length_cons]
-        push_cast
-        ring
-      rw [ht] at hR
-      rw [List.getLastD_cons]
-      exact hR
-
-/-- Untrusted search for `K` checkpoints, each `N + 1` steps apart. -/
-def lplan (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) (lo hi : Fin n → ℚ) (N : ℕ) :
-    ℕ → LSt → Option (List LSt)
-  | 0, _ => some []
-  | K + 1, S =>
-      match lrun (Scheme.ofField f h p prec fuel) lo hi N S with
-      | none => none
-      | some T => (lplan f h p prec fuel lo hi N K T).map (T :: ·)
-
-/-- Untrusted progress report for failure messages: runs up to `N` steps from `S` and returns how
-many succeeded, counting from `k`, with the last state reached. -/
-def lprogress (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) (lo hi : Fin n → ℚ) :
-    ℕ → ℕ → LSt → ℕ × LSt
-  | 0, k, S => (k, S)
-  | N + 1, k, S =>
-      match lstep (Scheme.ofField f h p prec fuel) lo hi S with
-      | some S' => lprogress f h p prec fuel lo hi N (k + 1) S'
-      | none => (k, S)
-
-/-- Untrusted search for `K` checkpoints, each `N + 1` steps apart, that also reports how far it got:
-the checkpoints found, the number of steps that succeeded, and the last state reached. -/
-def lplanTrace (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) (lo hi : Fin n → ℚ) (N : ℕ) :
-    ℕ → ℕ → LSt → List LSt × ℕ × LSt
-  | 0, k, S => ([], k, S)
-  | K + 1, k, S =>
-      match lprogress f h p prec fuel lo hi (N + 1) 0 S with
-      | (j, T) =>
-          if j = N + 1 then
-            match lplanTrace f h p prec fuel lo hi N K (k + j) T with
-            | (l, k', U) => (T :: l, k', U)
-          else ([], k + j, T)
-
-/-- Whether some coordinate's bounding interval lies entirely outside `[lo, hi]`. -/
-def lOutside (lo hi : Fin n → ℚ) (S : LSt) : Bool :=
-  let r := hullR (mat S.A) (vec S.u)
-  (List.finRange n).any fun i => decide (vec S.m i + r i < lo i) || decide (hi i < vec S.m i - r i)
-
-/-- Untrusted search for a rigorous counterexample to trajectory bounds `[tlo, thi]`: runs up to `N`
-steps inside the tube `[lo, hi]` and returns the first step, counting from `k`, whose enclosure lies
-outside `[tlo, thi]` in some coordinate. -/
-def lfindExit (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) (lo hi tlo thi : Fin n → ℚ) :
-    ℕ → ℕ → LSt → Option (ℕ × LSt)
-  | 0, _, _ => none
-  | N + 1, k, S =>
-      match lstep (Scheme.ofField f h p prec fuel) lo hi S with
-      | some S' => if lOutside tlo thi S' then some (k + 1, S')
-          else lfindExit f h p prec fuel lo hi tlo thi N (k + 1) S'
-      | none => none
-
 /-- The bounding box of a Lohner state lies in `[lo, hi]`. -/
 def lInBounds (lo hi : Fin n → ℚ) (S : LSt) : Bool :=
   inBounds lo hi (vec S.m) (hullR (mat S.A) (vec S.u))
@@ -587,45 +505,5 @@ def lInBounds (lo hi : Fin n → ℚ) (S : LSt) : Bool :=
 theorem within_of_lInBounds {lo hi : Fin n → ℚ} {S : LSt} (h : lInBounds lo hi S = true)
     {x : Fin n → ℝ} (hx : InL S x) : Within lo hi x :=
   within_of_inBounds h (inBox_hull hx)
-
-/-- Checks a checkpoint chain and its final enclosure. -/
-def lodeCheck (f : Fin n → MExpr n) (h : ℚ) (p prec fuel : ℕ) (lo hi : Fin n → ℚ) (N : ℕ)
-    (S T : LSt) (rest : List LSt) (tlo thi : Fin n → ℚ) : Bool :=
-  lchain f h p prec fuel lo hi N S (T :: rest) && lInBounds tlo thi (rest.getLastD T)
-
-theorem lode_certified {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi tlo thi : Fin n → ℚ}
-    {N : ℕ} {S T : LSt} {rest : List LSt} (hh : 0 ≤ h)
-    (hc : lodeCheck f h p prec fuel lo hi N S T rest tlo thi = true) {x₀ : Fin n → ℝ}
-    (hx : InL S x₀) :
-    ∃ y : ℝ → Fin n → ℝ, y 0 = x₀ ∧
-      IsSolOn (field f) y 0 (((rest.length + 1 : ℕ) : ℝ) * (((N + 1 : ℕ) : ℝ) * h)) ∧
-      (∀ t ∈ Icc (0 : ℝ) (((rest.length + 1 : ℕ) : ℝ) * (((N + 1 : ℕ) : ℝ) * h)),
-        Within lo hi (y t)) ∧
-      Within tlo thi (y (((rest.length + 1 : ℕ) : ℝ) * (((N + 1 : ℕ) : ℝ) * h))) := by
-  simp only [lodeCheck, Bool.and_eq_true] at hc
-  obtain ⟨y, hy0, hy, hW, hE⟩ := reach_of_lchain hh rest hc.1 x₀ hx
-  exact ⟨y, hy0, hy, hW, within_of_lInBounds hc.2 hE⟩
-
-/-- The box with center `c` and radius `r`, as a Lohner state. -/
-def boxL (c r : Fin n → ℚ) : LSt where
-  m := List.ofFn c
-  A := List.ofFn fun i : Fin n => List.ofFn fun j : Fin n => if i = j then (1 : ℚ) else 0
-  u := List.ofFn r
-
-theorem mem_boxL {c r : Fin n → ℚ} {x : Fin n → ℝ} (hx : ∀ i, |x i - (c i : ℝ)| ≤ (r i : ℝ)) :
-    InL (boxL c r) x := by
-  refine ⟨fun i => x i - (c i : ℝ), fun j => ?_, fun i => ?_⟩
-  · rw [show vec (boxL c r).u j = r j from vec_ofFn _ j]
-    exact hx j
-  · rw [show vec (boxL c r).m i = c i from vec_ofFn _ i]
-    have hA : ∀ j, mat (boxL c r).A i j = if i = j then (1 : ℚ) else 0 := fun j =>
-      mat_ofFn (fun i j : Fin n => if i = j then (1 : ℚ) else 0) i j
-    rw [Finset.sum_eq_single i]
-    · rw [hA]
-      simp
-    · intro j _ hj
-      rw [hA]
-      simp [Ne.symm hj]
-    · simp
 
 end Smooth.Dynamics.Lohner

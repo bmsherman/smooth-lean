@@ -1,6 +1,9 @@
 module
 
 public import Smooth.Multi.Box
+public import Mathlib.MeasureTheory.Group.Integral
+public import Mathlib.MeasureTheory.Measure.Lebesgue.EqHaar
+public import Mathlib.MeasureTheory.Measure.Haar.Unique
 
 @[expose] public section
 
@@ -375,20 +378,5 @@ theorem checkIntegral_sound {e : MExpr n} {tol : ℚ} {k : ℕ} {c r : Fin n →
   obtain ⟨a, b, hI, hlo, hhi⟩ := enclosedIn_sound h
   have hab := integrate_sound e tol k hr hI
   exact ⟨(Rat.cast_le (K := ℝ).mpr hlo).trans hab.1, hab.2.trans (Rat.cast_le (K := ℝ).mpr hhi)⟩
-
-/-! ### Example -/
-
-/-- `∫_{[0, 1]³} x y z = 1/8`, enclosed to within `±0.015` using at most 128 cells. -/
-theorem integral_xyz_tight :
-    (11 / 100 : ℝ) ≤ ∫ x in cell (fun _ : Fin 3 => (1 / 2 : ℚ)) (fun _ => 1 / 2),
-        x 0 * x 1 * x 2 ∧
-      ∫ x in cell (fun _ : Fin 3 => (1 / 2 : ℚ)) (fun _ => 1 / 2), x 0 * x 1 * x 2 ≤
-        (14 / 100 : ℝ) := by
-  let e : MExpr 3 := .mul (.mul (.var 0) (.var 1)) (.var 2)
-  have hc : checkIntegral e 0 7 (fun _ => 1 / 2) (fun _ => 1 / 2) (11 / 100) (14 / 100) = true := by
-    decide +kernel
-  have h := checkIntegral_sound (fun _ => by norm_num) hc
-  norm_num [e, MExpr.denote] at h ⊢
-  exact h
 
 end Smooth.Multi

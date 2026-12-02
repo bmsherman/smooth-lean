@@ -130,11 +130,11 @@ theorem mem_gammaEulerOn12 {pWork n0 terms order depth rCut : Nat} (hR : 1 ≤ r
 
 def gammaKernelBase (p terms : Nat) (x : Rat) : SInterval :=
   let shift := 22 - p
-  coarsen shift (gammaEulerOn12 (p + shift) (max terms 12) (max terms 14) 4 4 13 x)
+  SInterval.coarsen shift (gammaEulerOn12 (p + shift) (max terms 12) (max terms 14) 4 4 13 x)
 
 private theorem mem_gammaKernelBase {p terms : Nat} {x : Rat} (hx1 : 1 ≤ x) (hx2 : x ≤ 2) :
     SInterval.mem p (Real.Gamma (x : ℝ)) (gammaKernelBase p terms x) :=
-  mem_coarsen (mem_gammaEulerOn12 (by omega) hx1 hx2)
+  SInterval.mem_coarsen (mem_gammaEulerOn12 (by omega) hx1 hx2)
 
 def gammaKernelAboveOne (p terms : Nat) (q : Rat) : Nat → SInterval
   | 0 => gammaKernelBase p terms q
@@ -654,103 +654,5 @@ theorem checkGammaExpCert_sound {cert : GammaExpCert} {C : ℝ} {cI : SInterval}
           (mem_midpointInterval pWork c.1 c.2))
         (fun c _ t ht => heval (cert.terms + 1) ⟨.finite c.1, .finite c.2⟩ t (mem_cellSInterval ht))
       exact ⟨hint, mem_Icc_of_checkRealBound hchk hmem⟩
-
-/-! ### 6. Concrete Kernel-Verified Tier 6 Mathlib `ℝ` Theorems (`decide +kernel`) -/
-
-/-- 4th standard normal moment `E[X^4] ∈ [2999/1000, 3001/1000]` via exact polynomial fast path. -/
-theorem gaussian_fourth_moment_cert :
-    (∫ x : ℝ, (x : ℝ) ^ 4 ∂(ProbabilityTheory.gaussianReal 0 1)) ∈
-      Set.Icc (2999 / 1000 : ℝ) (3001 / 1000) := by
-  have hchk : checkGaussianMomentCert ⟨8, 5, 2999 / 1000, 3001 / 1000⟩
-      (fun I => Carrier.pow (8 + 32) [5] (Carrier.varBox (8 + 32) 5 I) 4) = true := by
-    decide +kernel
-  have hres := (checkGaussianMomentCert_sound
-    (cert := ⟨8, 5, 2999 / 1000, 3001 / 1000⟩) (f := fun x : ℝ => x ^ 4)
-    (fun I x hx => Carrier.soundAt_pow (soundAt_varBox_1d hx) 4) hchk).2
-  simpa using hres
-
-/-- `E[cos X] ∈ [606/1000, 607/1000]` for `X ~ N(0, 1)`. -/
-theorem gaussian_cos_expectation_cert :
-    (∫ x : ℝ, Real.cos x ∂(ProbabilityTheory.gaussianReal 0 1)) ∈
-      Set.Icc (606 / 1000 : ℝ) (607 / 1000) := by
-  have hchk : checkGaussianIntCert ⟨12, 6, 4, 4, 606 / 1000, 607 / 1000⟩
-      (fun d x => Carrier.cos (12 + 32) 18 [d] x) = true := by
-    decide +kernel
-  have hres := (checkGaussianIntCert_sound
-    (cert := ⟨12, 6, 4, 4, 606 / 1000, 607 / 1000⟩) (f := Real.cos)
-    (fun d I x hx => Carrier.soundAt_cos (soundAt_varBox_1d hx)) hchk).2
-  simpa using hres
-
-/-- `E[(1 + K)⁻¹] ∈ [432/1000, 433/1000]` for `K ~ Poisson(2)`. -/
-theorem poisson_inv_expectation_cert :
-    (∑' k : ℕ, Real.exp (-2) * 2 ^ k / (k.factorial : ℝ) * (1 / (1 + (k : ℝ)))) ∈
-      Set.Icc (432 / 1000 : ℝ) (433 / 1000) := by
-  have hchk : checkPoissonExpCert ⟨12, 14, 0, 2, 432 / 1000, 433 / 1000⟩
-      (SInterval.ofInt (12 + 32) 1)
-      (fun I => SInterval.div (12 + 32) (SInterval.ofInt (12 + 32) 1)
-        (SInterval.add (SInterval.ofInt (12 + 32) 1) I)) = true := by
-    decide +kernel
-  have hres := checkPoissonExpCert_sound
-    (cert := ⟨12, 14, 0, 2, 432 / 1000, 433 / 1000⟩)
-    (C := (1 : ℝ)) (cI := SInterval.ofInt (12 + 32) 1)
-    (f := fun x : ℝ => 1 / (1 + x))
-    (fI := fun I => SInterval.div (12 + 32) (SInterval.ofInt (12 + 32) 1)
-      (SInterval.add (SInterval.ofInt (12 + 32) 1) I))
-    (by simpa using SInterval.mem_ofInt (12 + 32) 1)
-    (fun I x hx => SInterval.mem_div
-      (by simpa using SInterval.mem_ofInt (12 + 32) 1)
-      (SInterval.mem_add (by simpa using SInterval.mem_ofInt (12 + 32) 1) hx))
-    (fun k => by
-      rw [pow_zero, mul_one, abs_of_pos (by positivity)]
-      exact div_le_one_of_le₀ (by linarith) (by positivity))
-    hchk
-  simpa using hres.2
-
-/-- `erf(1) ∈ [842/1000, 843/1000]`. -/
-theorem erf_one_cert :
-    erfReal 1 ∈ Set.Icc (842 / 1000 : ℝ) (843 / 1000) := by
-  have hchk : checkErfBoundCert ⟨12, 4, 1, 842 / 1000, 843 / 1000⟩ = true := by
-    decide +kernel
-  simpa using checkErfBoundCert_sound hchk
-
-/-- `Γ(3/2) ∈ [886/1000, 887/1000]` proved via `checkGammaFnBoundCert` and `decide +kernel`. -/
-theorem gamma_three_halves_cert :
-    Real.Gamma (3 / 2 : ℝ) ∈ Set.Icc (886 / 1000 : ℝ) (887 / 1000) := by
-  have hchk : checkGammaFnBoundCert ⟨16, 14, 3 / 2, 886 / 1000, 887 / 1000⟩ = true := by
-    decide +kernel
-  simpa using checkGammaFnBoundCert_sound hchk
-
-/-! ### 7. Axiom Hygiene Verification (`Lean.collectAxioms`) -/
-
-section AxiomCheck
-
-private meta def assertStandardAxioms (thmNames : List Lean.Name) :
-    Lean.Elab.Command.CommandElabM Unit := do
-  for nm in thmNames do
-    let axs ← Lean.Elab.Command.liftCoreM (Lean.collectAxioms nm)
-    for ax in axs do
-      if ax != ``propext && ax != ``Classical.choice && ax != ``Quot.sound then
-        throwError "theorem '{nm}' depends on non-standard axiom '{ax}'"
-
-local elab "#check_prob_cert_axioms" : command =>
-  assertStandardAxioms [
-    ``Smooth.Cert.checkErfBoundCert_sound,
-    ``Smooth.Cert.checkGammaFnBoundCert_sound,
-    ``Smooth.Cert.checkGaussianMomentCert_sound,
-    ``Smooth.Cert.checkGaussianIntCert_sound,
-    ``Smooth.Cert.checkPoissonExpCert_sound,
-    ``Smooth.Cert.checkGammaExpCert_sound,
-    ``Smooth.Cert.mem_gammaEulerOn12,
-    ``Smooth.Cert.mem_gammaKernelPoint,
-    ``Smooth.Cert.gaussian_fourth_moment_cert,
-    ``Smooth.Cert.gaussian_cos_expectation_cert,
-    ``Smooth.Cert.poisson_inv_expectation_cert,
-    ``Smooth.Cert.erf_one_cert,
-    ``Smooth.Cert.gamma_three_halves_cert
-  ]
-
-#check_prob_cert_axioms
-
-end AxiomCheck
 
 end Smooth.Cert

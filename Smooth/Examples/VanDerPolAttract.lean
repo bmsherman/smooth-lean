@@ -23,6 +23,19 @@ namespace Smooth.Examples.VanDerPolAttract
 open Set Filter Topology Smooth.Multi Smooth.Dynamics.Flow Smooth.Dynamics.LyapunovN
 open Smooth.Dynamics.Attract
 
+/-- The reversed Van der Pol Lyapunov candidate. -/
+def vdpV : MExpr 2 :=
+  .add (.sub (.mul (.const (3 / 2)) (.mul (.var 0) (.var 0))) (.mul (.var 0) (.var 1)))
+    (.mul (.var 1) (.var 1))
+
+/-- The reversed Van der Pol vector field. -/
+def vdpF : Fin 2 → MExpr 2 := ![
+  .sub (.const 0) (.var 1),
+  .add (.var 0) (.mul (.sub (.mul (.var 0) (.var 0)) (.const 1)) (.var 1))]
+
+theorem vdp_check : lyapunovCheck vdpV vdpF (1 / 40) (1 / 4) ![14 / 25, 14 / 25] 8 = true := by
+  decide +kernel
+
 /-- The start state. -/
 def start : St := [(3 / 2, 0), (0, 0)]
 

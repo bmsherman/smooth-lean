@@ -162,21 +162,6 @@ theorem denote_toPoly? {e : FExpr n} {p : MExpr n} (h : e.toPoly? = some p) :
       simp [denote, ih hp']
   | sin | cos | exp | log => simp [toPoly?] at h
 
-/-- A polynomial as an elementary expression. -/
-def _root_.Smooth.Multi.MExpr.toF : MExpr n → FExpr n
-  | .const q => .const q
-  | .var i => .var i
-  | .add a b => .add a.toF b.toF
-  | .sub a b => .sub a.toF b.toF
-  | .mul a b => .mul a.toF b.toF
-
-@[simp] theorem _root_.Smooth.Multi.MExpr.denote_toF (e : MExpr n) (x : Fin n → ℝ) :
-    e.toF.denote x = e.denote x := by
-  induction e <;> simp_all [MExpr.toF, denote, MExpr.denote]
-
-@[simp] theorem toPoly?_toF (e : MExpr n) : e.toF.toPoly? = some e := by
-  induction e <;> simp_all [MExpr.toF, toPoly?]
-
 end FExpr
 
 variable {n : ℕ}

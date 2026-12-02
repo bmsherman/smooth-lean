@@ -353,38 +353,3 @@ non-strict goal is proved by establishing the strict inequality. -/
 elab "smooth_box" : tactic => runBox
 
 end Smooth.Tactic.BoxTactic
-
-section Examples
-
-example (x y : ℝ) (hx : x ∈ Set.Icc (-1) 1) (hy : |y| ≤ 1) : x * y < 2 + x ^ 2 := by
-  smooth_box
-
-example : ∀ x y z : ℝ, -1 ≤ x → x ≤ 1 → -1 ≤ y → y ≤ 1 → |z| ≤ 1 →
-    x * y + y * z < x ^ 2 + y ^ 2 + z ^ 2 + 1 / 2 := by
-  smooth_box
-
-example (a b : ℝ) (ha : 0 ≤ a) (ha' : a ≤ 2) (hb : 1 / 2 ≤ b) (hb' : b ≤ 3 / 2) :
-    a * b - a ^ 2 / 4 ≤ 4 := by
-  smooth_box
-
-example (x y : ℝ) (hx : |x| ≤ 1) (hy : y ∈ Set.Icc 0 1) :
-    Real.sin x * y < 1 + Real.exp (x - 2) := by
-  smooth_box
-
-example (x : ℝ) (hx : 0 ≤ x) (hx' : x ≤ 2) : x / (1 + x ^ 2) < 3 / 5 := by
-  smooth_box
-
-example (t : ℝ) (ht : |t| ≤ 1) : Real.cos t + t ^ 2 / 4 > 1 / 2 := by
-  smooth_box
-
-example (x : ℝ) (hx : 0 ≤ x) (hx' : x ≤ 1) : Real.log (1 + x) < x + 1 / 100 := by
-  smooth_box
-
--- Negation, a zeroth power, and division by a constant stay in the polynomial engine.
-example (x : ℝ) (hx : -1 ≤ x) (hx' : x ≤ 1) : -(x ^ 3) / 3 + x ^ 0 > 1 / 2 := by
-  smooth_box
-
-example (x y : ℝ) (hx : |x| ≤ 1) (hy : |y| ≤ 1) : -(x * y) ≤ 1 + (x - y) ^ 2 := by
-  smooth_box
-
-end Examples

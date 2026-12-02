@@ -450,36 +450,4 @@ theorem checkIntegral2F_sound {e : FExpr n} {p terms : ℕ} {tol : ℚ} {k : ℕ
       ∫ x in cell c r, e.denote x ≤ (hi : ℝ) :=
   intBound_of_enclosedIn h (integrate2F_sound k hr)
 
-/-! ### Examples -/
-
-/-- `∫₀¹ exp(-x²) ≈ 0.746824`, enclosed in `[0.7467, 0.7469]`. The first-order enclosure at the
-same depth is about 70 times wider. -/
-theorem integral_gaussian_tight :
-    (7467 / 10000 : ℝ) ≤ ∫ t in (0 : ℝ)..1, Real.exp (-t ^ 2) ∧
-      ∫ t in (0 : ℝ)..1, Real.exp (-t ^ 2) ≤ 7469 / 10000 := by
-  let e : FExpr 1 := .exp (.neg (.pow (.var 0) 2))
-  have hc : checkIntegral2F e 40 14 0 7 (fun _ => 1 / 2) (fun _ => 1 / 2) (7467 / 10000)
-      (7469 / 10000) = true := by
-    decide +kernel
-  obtain ⟨_, h₁, h₂⟩ := checkIntegral2F_sound (fun _ => by norm_num) hc
-  have hI := integral_cell_one (fun t => Real.exp (-t ^ 2)) (1 / 2) (1 / 2) (by norm_num)
-  simp only [e, FExpr.denote] at h₁ h₂
-  rw [hI] at h₁ h₂
-  norm_num at h₁ h₂ ⊢
-  exact ⟨h₁, h₂⟩
-
-/-- `∫_{[0,1]²} sin(x y) ≈ 0.2398`, enclosed in `[0.239, 0.241]`. -/
-theorem integral_sin_xy_tight :
-    (239 / 1000 : ℝ) ≤ ∫ x in cell (fun _ : Fin 2 => (1 / 2 : ℚ)) (fun _ => 1 / 2),
-        Real.sin (x 0 * x 1) ∧
-      ∫ x in cell (fun _ : Fin 2 => (1 / 2 : ℚ)) (fun _ => 1 / 2), Real.sin (x 0 * x 1) ≤
-        (241 / 1000 : ℝ) := by
-  let e : FExpr 2 := .sin (.mul (.var 0) (.var 1))
-  have hc : checkIntegral2F e 40 14 0 10 (fun _ => 1 / 2) (fun _ => 1 / 2) (239 / 1000)
-      (241 / 1000) = true := by
-    decide +kernel
-  obtain ⟨_, h₁, h₂⟩ := checkIntegral2F_sound (fun _ => by norm_num) hc
-  norm_num [e, FExpr.denote] at h₁ h₂ ⊢
-  exact ⟨h₁, h₂⟩
-
 end Smooth.Multi

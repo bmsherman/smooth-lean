@@ -16,11 +16,12 @@ public import Smooth.Cert.Basic
 public import Smooth.Cert.Generate
 public import Smooth.Cert.Probability
 public import Smooth.Lang.Eval
+public import Smooth.Lang.Typed
 public import Smooth.Tactic.Reify
 public import Smooth.Tactic.Reflect
-public import Smooth.Lang.Typed
 public import Smooth.Probability.OpenSets
 public import Smooth.Multi.Box
+public import Smooth.Multi.Poly
 public import Smooth.Multi.SecondOrder
 public import Smooth.Multi.Elementary
 public import Smooth.Multi.ElemIntegral
@@ -37,7 +38,6 @@ public import Smooth.Lang.Optimize
 public import Smooth.Tactic.SmoothDecide
 public import Smooth.Tactic.Box
 public import Smooth.Tactic.Ode
-public import Smooth.Dynamics.Elementary
 
 @[expose] public section
 

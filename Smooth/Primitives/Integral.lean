@@ -1060,31 +1060,6 @@ theorem valInterval_riemannCellCarrier (p : Nat) (s : Shape) (a b : Int) (c : Ca
       simp only [Carrier.valInterval, riemannCellCarrier, Jet.get_ofFn]
       exact ih (c.get ⟨0, Nat.zero_lt_succ d⟩)
 
-/-- Canonical `NormedAddCommGroup` structure on `DomPoint s`, agreeing topologically with
-    `instTopologicalSpaceDomPoint s`. -/
-noncomputable instance instNormedAddCommGroupDomPoint : (s : Shape) → NormedAddCommGroup (DomPoint s)
-  | [] => inferInstanceAs (NormedAddCommGroup Unit)
-  | _ :: ds => @Prod.normedAddCommGroup ℝ (DomPoint ds) _ (instNormedAddCommGroupDomPoint ds)
-
-/-- Canonical `NormedSpace ℝ` structure on `DomPoint s`. -/
-noncomputable instance instNormedSpaceDomPoint : (s : Shape) → NormedSpace ℝ (DomPoint s)
-  | [] => inferInstanceAs (NormedSpace ℝ Unit)
-  | _ :: ds =>
-      letI := instNormedAddCommGroupDomPoint ds
-      letI := instNormedSpaceDomPoint ds
-      inferInstanceAs (NormedSpace ℝ (ℝ × DomPoint ds))
-
-private theorem topologicalSpace_domPoint_eq (s : Shape) :
-    (instNormedAddCommGroupDomPoint s).toUniformSpace.toTopologicalSpace =
-      instTopologicalSpaceDomPoint s := by
-  induction s with
-  | nil => rfl
-  | cons _ ds ih =>
-      change @instTopologicalSpaceProd ℝ (DomPoint ds) _
-        ((instNormedAddCommGroupDomPoint ds).toUniformSpace.toTopologicalSpace) =
-        @instTopologicalSpaceProd ℝ (DomPoint ds) _ (instTopologicalSpaceDomPoint ds)
-      rw [ih]
-
 /-- Uniform local parametric smoothness on `A : Set ℝ` around `y₀ : DomPoint s` matching the
     nested differentiation axes of `s`. -/
 def ParamSmoothOn : (s : Shape) → (ℝ × DomPoint s → ℝ) → Set ℝ → DomPoint s → Prop
@@ -1127,17 +1102,6 @@ private theorem ParamSmoothOn.eventually_continuousOn {s : Shape} {f : ℝ × Do
       simp only [iteratedDeriv_zero] at h0
       exact h0.comp (continuousOn_id.prodMk continuousOn_const) (fun x hx => ⟨hx, hy⟩)
 
-private theorem continuousOn_to_domPoint {ds : Shape} {f : ℝ × ℝ × DomPoint ds → ℝ}
-    {S : Set (ℝ × ℝ × DomPoint ds)}
-    (h : @ContinuousOn (ℝ × ℝ × DomPoint ds) ℝ
-      (@instTopologicalSpaceProd ℝ (ℝ × DomPoint ds) _
-        (@instTopologicalSpaceProd ℝ (DomPoint ds) _
-          (instNormedAddCommGroupDomPoint ds).toUniformSpace.toTopologicalSpace))
-      _ f S) :
-    ContinuousOn f S := by
-  rw [topologicalSpace_domPoint_eq ds] at h
-  exact h
-
 /-- Any `C^∞` function on `A ×ˢ U` (for a neighborhood `U` of `y₀`) satisfies `ParamSmoothOn`. -/
 theorem paramSmoothOn_of_contDiffOn {s : Shape} {f : ℝ × DomPoint s → ℝ}
     {A : Set ℝ} {U : Set (DomPoint s)} {y₀ : DomPoint s}
@@ -1152,7 +1116,7 @@ theorem paramSmoothOn_of_contDiffOn {s : Shape} {f : ℝ × DomPoint s → ℝ}
       exact hcont
   | cons d ds ih =>
       rcases y₀ with ⟨t₀, z₀⟩
-      have hU' : U ∈ @nhds ℝ _ t₀ ×ˢ @nhds (DomPoint ds) (instTopologicalSpaceDomPoint ds) z₀ := by
+      have hU' : U ∈ nhds t₀ ×ˢ nhds z₀ := by
         rw [← nhds_prod_eq]
         exact hU
       obtain ⟨U_t', hUt', U_z', hUz', hsub'⟩ := Filter.mem_prod_iff.mp hU'
@@ -1196,7 +1160,7 @@ theorem paramSmoothOn_of_contDiffOn {s : Shape} {f : ℝ × DomPoint s → ℝ}
           refine (hiter k).comp ((contDiff_fst.prodMk contDiff_snd.snd).prodMk contDiff_snd.fst).contDiffOn ?_
           rintro ⟨x, t, z⟩ ⟨hx, ht, hz⟩
           exact ⟨⟨hx, hz⟩, ht⟩
-        exact continuousOn_to_domPoint hcomp.continuousOn
+        exact hcomp.continuousOn
       · intro k _
         have hslice : ContDiffOn ℝ ∞
             (fun p : ℝ × DomPoint ds => ((k.factorial : ℝ))⁻¹ *
@@ -1903,22 +1867,6 @@ theorem ParamTaylorSmoothOn.mono {n : Nat} {s : Shape} {f : ℝ × DomPoint s �
       rcases y₀ with ⟨t₀, z₀⟩
       exact ⟨h.1.mono hsub, fun j hj => ih (h.2.1 j hj), fun j hj x hx => h.2.2 j hj x (hsub hx)⟩
 
-private theorem contDiffOn_to_domPoint {s : Shape} {f : ℝ × DomPoint s → ℝ}
-    {U_x : Set ℝ} {U : Set (DomPoint s)} (hUx : IsOpen U_x) (hU : IsOpen U)
-    (hf : ContDiffOn ℝ ∞ f (U_x ×ˢ U)) :
-    @ContinuousOn (ℝ × DomPoint s) ℝ
-      (@instTopologicalSpaceProd ℝ (DomPoint s) _ (instTopologicalSpaceDomPoint s))
-      _ f (U_x ×ˢ U) := by
-  let _ := hUx
-  let _ := hU
-  rw [← topologicalSpace_domPoint_eq s]
-  exact hf.continuousOn
-
-private theorem nhds_domPoint_eq (s : Shape) (y₀ : DomPoint s) :
-    @nhds (DomPoint s) (instNormedAddCommGroupDomPoint s).toUniformSpace.toTopologicalSpace y₀ =
-      @nhds (DomPoint s) (instTopologicalSpaceDomPoint s) y₀ := by
-  rw [topologicalSpace_domPoint_eq s]
-
 /-- Any function that is `C^∞` on an open product `U_x ×ˢ U` (`A ⊆ U_x`, `U ∈ nhds y₀`)
     satisfies `ParamTaylorSmoothOn n s f A y₀` for every quadrature order `n`. -/
 theorem paramTaylorSmoothOn_of_contDiffOn {n : Nat} {s : Shape} {f : ℝ × DomPoint s → ℝ}
@@ -1935,7 +1883,7 @@ theorem paramTaylorSmoothOn_of_contDiffOn {n : Nat} {s : Shape} {f : ℝ × DomP
         (fun x hx => ⟨hAx hx, hmem⟩))
   | cons d ds ih =>
       rcases y₀ with ⟨t₀, z₀⟩
-      have hU' : U ∈ @nhds ℝ _ t₀ ×ˢ @nhds (DomPoint ds) (instTopologicalSpaceDomPoint ds) z₀ := by
+      have hU' : U ∈ nhds t₀ ×ˢ nhds z₀ := by
         rw [← nhds_prod_eq]
         exact hU
       obtain ⟨U_t', hUt', U_z', hUz', hsub'⟩ := Filter.mem_prod_iff.mp hU'
@@ -1983,13 +1931,10 @@ theorem paramTaylorSmoothOn_of_contDiffOn {n : Nat} {s : Shape} {f : ℝ × DomP
       · intro j _
         exact ih (hUz_open.mem_nhds hz₀) (hcd_tc j)
       · intro j _ x hx
-        have hcont_gj : @ContinuousOn (ℝ × DomPoint ds) ℝ
-            (@instTopologicalSpaceProd ℝ (DomPoint ds) _ (instTopologicalSpaceDomPoint ds))
-            _ (fun q => taylorCoeff j (fun σ => f (q.1, (σ, q.2))) t₀) (U_x ×ˢ U_z) :=
-          contDiffOn_to_domPoint hUx hUz_open (hcd_tc j)
-        have hopen_xz : @IsOpen (ℝ × DomPoint ds)
-            (@instTopologicalSpaceProd ℝ (DomPoint ds) _ (instTopologicalSpaceDomPoint ds))
-            (U_x ×ˢ U_z) := hUx.prod hUz_open
+        have hcont_gj : ContinuousOn
+            (fun q : ℝ × DomPoint ds => taylorCoeff j (fun σ => f (q.1, (σ, q.2))) t₀) (U_x ×ˢ U_z) :=
+          (hcd_tc j).continuousOn
+        have hopen_xz : IsOpen (U_x ×ˢ U_z) := hUx.prod hUz_open
         refine ⟨hcont_gj.continuousAt (hopen_xz.mem_nhds ⟨hAx hx, hz₀⟩), ?_⟩
         filter_upwards [hUz_open.mem_nhds hz₀] with z hz
         have hFz : ContDiffOn ℝ ∞ (fun q : ℝ × ℝ => f (q.1, (q.2, z))) (U_x ×ˢ U_t) := by

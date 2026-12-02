@@ -3,7 +3,6 @@ module
 public import Smooth.Lang.Eval
 public import Smooth.Cert.Basic
 public import Smooth.Cert.Generate
-public import Smooth.Cert.Probability
 public import Smooth.Tactic.Reify
 
 /-!
@@ -248,22 +247,6 @@ theorem continuousOn_integral01_param {F : ℝ → ℝ → ℝ}
   rw [Real.norm_eq_abs, sub_zero, abs_one, mul_one] at hle
   exact lt_of_le_of_lt hle (half_lt_self hε)
 
-theorem termRegular_closed_of_with {cfg : EvalConfig} {τ : STy} (t : Term [] τ)
-    (h : TermRegularWith cfg [] Unit.unit t .nil (fun _ => .nil)) :
-    TermRegular cfg [] t (fun _ => .nil) := by
-  unfold TermRegular
-  split
-  · trivial
-  · intro x₀ env _
-    cases x₀
-    cases env
-    exact h
-
-theorem termRegularWith_closed_of_reg {cfg : EvalConfig} {τ : STy} (t : Term [] τ)
-    (h : TermRegular cfg [] t (fun _ => .nil)) :
-    TermRegularWith cfg [] Unit.unit t .nil (fun _ => .nil) :=
-  termRegularWith_of_termRegular (EnvSound.nil _) h
-
 theorem termRegularWith_integral01_nil {cfg : EvalConfig} {Γ : List STy}
     (f : Term Γ (.fn .real .real)) (env : EvalEnv cfg [] Γ) (envDen : DomPoint [] → DenoteEnv Γ)
     (hf : TermRegularWith cfg [] Unit.unit f env envDen)
@@ -302,49 +285,6 @@ theorem termRegularWith_ifBool_both {cfg : EvalConfig} {s : Shape} {x₀ : DomPo
     TermRegularWith cfg s x₀ (.ifBool c t e) env envDen := by
   refine ⟨hc_reg, ?_⟩
   split_ifs <;> assumption
-
-theorem termRegular_integral01_closed' {cfg : EvalConfig} (f : Term [] (.fn .real .real))
-    (hf : TermRegular cfg [] f (fun _ => .nil))
-    (hcont : ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.integral01 f) (fun _ => .nil) :=
-  termRegular_closed_of_with _
-    (termRegularWith_integral01_nil f .nil (fun _ => .nil) (termRegularWith_closed_of_reg f hf) hcont)
-
-theorem termRegular_forall01_closed' {cfg : EvalConfig} (p : Term [] (.fn .real .sbool))
-    (hp : TermRegular cfg [] p (fun _ => .nil))
-    (hcont : ContinuousOn (p.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.forall01 p) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg p hp, hcont⟩
-
-theorem termRegular_exists01_closed' {cfg : EvalConfig} (p : Term [] (.fn .real .sbool))
-    (hp : TermRegular cfg [] p (fun _ => .nil))
-    (hcont : ContinuousOn (p.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.exists01 p) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg p hp, hcont⟩
-
-theorem termRegular_max01_closed' {cfg : EvalConfig} (f : Term [] (.fn .real .real))
-    (hf : TermRegular cfg [] f (fun _ => .nil))
-    (hcont : ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.max01 f) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg f hf, hcont⟩
-
-theorem termRegular_min01_closed' {cfg : EvalConfig} (f : Term [] (.fn .real .real))
-    (hf : TermRegular cfg [] f (fun _ => .nil))
-    (hcont : ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.min01 f) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg f hf, hcont⟩
-
-theorem termRegular_argmax01_closed' {cfg : EvalConfig} (f : Term [] (.fn .real .real))
-    (hf : TermRegular cfg [] f (fun _ => .nil))
-    (hcont : ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.argmax01 f) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg f hf, hcont⟩
-
-theorem termRegular_argmin01_closed' {cfg : EvalConfig} (f : Term [] (.fn .real .real))
-    (hf : TermRegular cfg [] f (fun _ => .nil))
-    (hcont : ContinuousOn (f.denote .nil) (Set.Icc (0 : ℝ) 1)) :
-    TermRegular cfg [] (.argmin01 f) (fun _ => .nil) :=
-  termRegular_closed_of_with _ ⟨termRegularWith_closed_of_reg f hf, hcont⟩
 
 /-! ### Dynamic Certificate Verification Helpers (`MetaM`-synthesized certs) -/
 
@@ -1403,33 +1343,6 @@ private theorem isFullySmooth_liftPrefix' (ext s : Shape) (c : Carrier s)
         have hs0 := Carrier.isSmooth_of_isFullySmooth h
         simp [Carrier.isSmooth, Jet.smooth_ofFn] at hs0
 
-/-- De Bruijn numeric index of a variable `Member τ Γ`. -/
-def memberToNat : {τ : STy} → {Γ : List STy} → Member τ Γ → Nat
-  | _, _, .here => 0
-  | _, _, .there m => memberToNat m + 1
-
-theorem memberToNat_inj {Γ : List STy} {m m' : Member .real Γ}
-    (h : memberToNat m = memberToNat m') : m' = m := by
-  induction m with
-  | here =>
-      cases m' with
-      | here => rfl
-      | there _ => simp [memberToNat] at h
-  | there m₁ ih =>
-      cases m' with
-      | here => simp [memberToNat] at h
-      | there m'₁ =>
-          simp only [memberToNat, Nat.add_right_cancel_iff] at h
-          exact congrArg Member.there (ih h)
-
-/-- Check variable identity against a target `.real` de Bruijn variable `m`. -/
-def isSameRealVar {Γ : List STy} (m m' : Member .real Γ) : Bool :=
-  memberToNat m == memberToNat m'
-
-theorem isSameRealVar_eq {Γ : List STy} {m m' : Member .real Γ}
-    (h : isSameRealVar m m' = true) : m' = m :=
-  memberToNat_inj (beq_iff_eq.mp h)
-
 /-- Boolean check whether `m : Member .real Γ` appears in a strict nonsmoothness-propagating
     subposition of `t : Term Γ .real`. -/
 def usesVarStrictly : {Γ : List STy} → Member .real Γ → Term Γ .real → Bool
@@ -1686,27 +1599,6 @@ theorem smooth_var_of_integral01Raw {cfg : EvalConfig} {d : Nat} {ds : Shape}
   rw [hres_sm] at hs0
   exact Bool.noConfusion hs0
 
-theorem termRegularWith_integral01_of_smoothCond {cfg : EvalConfig} :
-    {s : Shape} → {x₀ : DomPoint s} → {Γ : List STy} →
-    {f : Term Γ (.fn .real .real)} →
-    {env : EvalEnv cfg s Γ} → {envDen : DomPoint s → DenoteEnv Γ} →
-    TermRegularWith cfg s x₀ f env envDen →
-    ContinuousOn (fun t => (f.denote (envDen x₀)) t) (Set.Icc (0 : ℝ) 1) →
-    ((d : Nat) → (ds : Shape) → (x₀' : DomPoint (d :: ds)) →
-      (env' : EvalEnv cfg (d :: ds) Γ) → (envDen' : DomPoint (d :: ds) → DenoteEnv Γ) →
-      EnvSound cfg cfg.prec (d :: ds) x₀' env' envDen' →
-      Carrier.isFullySmooth (d :: ds) (evalIntegral01Raw cfg (d :: ds) (eval cfg (d :: ds) f env')) = true →
-      IntegralSmoothCond (d :: ds)
-        (fun q : ℝ × DomPoint (d :: ds) => (f.denote (envDen' q.2)) q.1)
-        (Set.Icc (0 : ℝ) 1) x₀') →
-    EnvSound cfg cfg.prec s x₀ env envDen →
-    TermRegularWith cfg s x₀ (.integral01 f) env envDen
-  | [], x₀, _, _, _, _, hf, hcont, _, _ => by
-      cases x₀
-      exact ⟨.of_with hf, hcont, fun _ => by simpa [IntegralSmoothCond] using hcont⟩
-  | d :: ds, x₀, _, _, env, envDen, hf, hcont, hsmooth, henv =>
-      ⟨.of_with hf, hcont, hsmooth d ds x₀ env envDen henv⟩
-
 /-! ### Domain-Restricted Regularity for Nested Integrals -/
 
 open scoped ContDiff
@@ -1755,7 +1647,7 @@ theorem integralSmoothCond_of_regularOnSquare {cfg : EvalConfig} {d : Nat} {ds :
       rintro ⟨t, y⟩ ⟨ht, rfl⟩
       exact hsq ⟨ht, hin⟩)
   obtain ⟨U₀, hU₀, hcdA⟩ := hv.2 hsm
-  have hcA : @ContinuousAt _ _ (instTopologicalSpaceDomPoint (d :: ds)) _ argDen y₀ := by
+  have hcA : ContinuousAt argDen y₀ := by
     rcases y₀ with ⟨t₀, z₀⟩
     exact (hv.1.2 (Carrier.isSmooth_of_isFullySmooth hsm)).1
   refine ⟨u, U₀ ∩ argDen ⁻¹' v, hu, hKu,
@@ -1829,8 +1721,8 @@ theorem regularOnSquare_of_check {p : Nat} {cells : List (Int × Int)} {b : Nest
       (fun y : DomPoint [1, 1] => y.1) rfl harg
     obtain ⟨U, hU, hcd⟩ := hj.2 hs
     let ψ : ℝ × ℝ → DomPoint [1, 1] := fun q => (q.1, (q.2, Unit.unit))
-    have hψc : @Continuous _ _ _ (instTopologicalSpaceDomPoint [1, 1]) ψ := by
-      change @Continuous (ℝ × ℝ) (ℝ × (ℝ × Unit)) _ _ (fun q => (q.1, (q.2, Unit.unit)))
+    have hψc : Continuous ψ := by
+      change Continuous (fun q : ℝ × ℝ => (q.1, (q.2, Unit.unit)))
       fun_prop
     have hψd : ContDiff ℝ ∞ ψ :=
       contDiff_fst.prodMk (contDiff_snd.prodMk contDiff_const)
@@ -1878,12 +1770,6 @@ theorem termRegularWith_nested_of_check {cfg : EvalConfig} {p : Nat} {cells : Li
         smooth_var_of_integral01Raw (cfg := cfg) (d := d) (ds := ds ++ []) body envInner
           .here hsm' huse hnv
       exact integralSmoothCond_of_regularOnSquare hsq hv hin' hvsm
-
-theorem localContDiff_snd_prod_univ {d : Nat} {ds : Shape}
-    {U : Set (DomPoint (d :: ds))} {g : DomPoint (d :: ds) → ℝ}
-    (hg : ContDiffOn ℝ (⊤ : ℕ∞) g U) :
-    ContDiffOn ℝ (⊤ : ℕ∞) (fun q : ℝ × DomPoint (d :: ds) => g q.2) (Set.univ ×ˢ U) :=
-  hg.comp contDiffOn_snd (fun _ h => h.2)
 
 end
 

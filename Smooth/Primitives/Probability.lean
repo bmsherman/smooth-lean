@@ -47,46 +47,7 @@ open FloatLib.Numerics.Interval
 open MeasureTheory
 open scoped Nat Topology
 
-/-! ### Grid Coarsening, Partitions, and Local Taylor Quadrature -/
-
-/-- Coarsen an `SInterval` from precision `p + k` down to `p`, rounding outward. -/
-def coarsen (k : Nat) (I : SInterval) : SInterval :=
-  let lo := match I.lo with
-    | .negInf => .negInf
-    | .finite z => .finite (BinaryGrid.roundDown k z)
-    | .posInf => .posInf
-  let hi := match I.hi with
-    | .negInf => .negInf
-    | .finite z => .finite (BinaryGrid.roundUp k z)
-    | .posInf => .posInf
-  ⟨lo, hi⟩
-
-theorem mem_coarsen {p k : Nat} {x : ℝ} {I : SInterval} (hx : SInterval.mem (p + k) x I) :
-    SInterval.mem p x (coarsen k I) := by
-  rcases hx with ⟨hlo, hhi⟩
-  refine ⟨?_, ?_⟩
-  · cases hIlo : I.lo with
-    | negInf => simp [coarsen, hIlo]
-    | posInf => simp [hIlo] at hlo
-    | finite a =>
-        simp only [coarsen, hIlo, EBound.toEReal_finite, EReal.coe_le_coe_iff]
-        simp only [hIlo, EBound.toEReal_finite, EReal.coe_le_coe_iff] at hlo
-        have hc := BinaryGrid.containsReal_coarsen (shift := k) (precision := p)
-          (I := FloatLib.Numerics.Interval.point a) (x := BinaryGrid.value (p + k) a)
-          (by simp [BinaryGrid.containsReal_iff, FloatLib.Numerics.Interval.point])
-        rw [BinaryGrid.containsReal_iff] at hc
-        exact hc.1.trans hlo
-  · cases hIhi : I.hi with
-    | posInf => simp [coarsen, hIhi]
-    | negInf => simp [hIhi] at hhi
-    | finite b =>
-        simp only [coarsen, hIhi, EBound.toEReal_finite, EReal.coe_le_coe_iff]
-        simp only [hIhi, EBound.toEReal_finite, EReal.coe_le_coe_iff] at hhi
-        have hc := BinaryGrid.containsReal_coarsen (shift := k) (precision := p)
-          (I := FloatLib.Numerics.Interval.point b) (x := BinaryGrid.value (p + k) b)
-          (by simp [BinaryGrid.containsReal_iff, FloatLib.Numerics.Interval.point])
-        rw [BinaryGrid.containsReal_iff] at hc
-        exact hhi.trans hc.2
+/-! ### Partitions and Local Taylor Quadrature -/
 
 /-- Check that `cells` is an adjacent, non-decreasing grid partition of `[lo, hi]`. -/
 def isValidPartition (lo hi : Int) : List (Int × Int) → Bool
@@ -761,156 +722,6 @@ theorem expNegResidual_sign_and_abs {N : ℕ} {u : ℝ} (hu : 0 ≤ u) :
           push_cast; ring
         exact hle1.trans (hle2.trans_eq hpow)
 
-/-! ### 1A. `positivePow` (`x ^ a = exp (a * log x)` for `x > 0`) -/
-
-private def HasSmoothImp : (s : Shape) → Carrier s → Carrier s → Prop
-  | [], _, _ => True
-  | d :: ds, x, c =>
-      (c.smooth = true → x.smooth = true) ∧
-      HasSmoothImp ds (x.get ⟨0, Nat.zero_lt_succ d⟩) (c.get ⟨0, Nat.zero_lt_succ d⟩)
-
-private theorem hasSmoothImp_log {p terms : Nat} {s : Shape} (x : Carrier s) :
-    HasSmoothImp s x (Carrier.log p terms s x) := by
-  induction s with
-  | nil => trivial
-  | cons d ds ih =>
-      unfold Carrier.log
-      dsimp only
-      set v0 := Carrier.valInterval ds (x.get ⟨0, Nat.zero_lt_succ d⟩)
-      by_cases hok : (x.smooth && v0.isPos) = true
-      · simp only [hok, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-        refine ⟨fun _ => (Bool.and_eq_true_iff.1 hok).1, ?_⟩
-        let step : (k : Nat) → (hk : k ≤ d) → (prev : Array (Carrier ds)) →
-            prev.size = k → Carrier ds :=
-          fun k hk prev hsz =>
-            match k with
-            | 0 => Carrier.log p terms ds (x.get ⟨0, Nat.zero_lt_succ d⟩)
-            | m + 1 =>
-                Carrier.mul p ds (Carrier.recip p ds (x.get ⟨0, Nat.zero_lt_succ d⟩))
-                  (Carrier.sub ds (x.get ⟨m + 1, by omega⟩)
-                    (Carrier.scaleRat p ds (1 / (m + 1 : ℚ))
-                      (Carrier.sumRange ds m fun j hj =>
-                        Carrier.mul p ds
-                          (Carrier.scaleInterval p ds (SInterval.ofInt p ((j + 1 : Nat) : Int))
-                            (prev[j + 1]'(by omega)))
-                          (x.get ⟨m - j, by omega⟩))))
-        obtain ⟨_, _, _, hval⟩ := Jet.get_build true step ⟨0, Nat.zero_lt_succ d⟩
-        change HasSmoothImp ds (x.get ⟨0, Nat.zero_lt_succ d⟩)
-          ((Jet.build true step).get ⟨0, Nat.zero_lt_succ d⟩)
-        rw [hval]
-        exact ih (x.get ⟨0, Nat.zero_lt_succ d⟩)
-      · simp only [hok, Bool.not_false, ↓reduceIte]
-        refine ⟨fun h => by simp at h, ?_⟩
-        simpa using ih (x.get ⟨0, Nat.zero_lt_succ d⟩)
-
-private theorem hasSmoothImp_add_zero {s : Shape} {x u : Carrier s}
-    (hu : HasSmoothImp s x u) : HasSmoothImp s x (Carrier.add s (Carrier.zero s) u) := by
-  induction s with
-  | nil => trivial
-  | cons d ds ih =>
-      simp only [HasSmoothImp, Carrier.add, Carrier.zero, Carrier.ofSInterval, Jet.smooth_ofFn,
-        Jet.get_ofFn, Bool.true_and, ↓reduceIte]
-      exact ⟨fun h => hu.1 h, ih hu.2⟩
-
-private theorem hasSmoothImp_mul_right {p : Nat} {s : Shape} {x a b : Carrier s}
-    (hb : HasSmoothImp s x b) : HasSmoothImp s x (Carrier.mul p s a b) := by
-  induction s with
-  | nil => trivial
-  | cons d ds ih =>
-      unfold Carrier.mul
-      dsimp only
-      by_cases hsm : (a.smooth && b.smooth) = true
-      · simp only [hsm, ↓reduceIte]
-        have ⟨_, hsb⟩ : a.smooth = true ∧ b.smooth = true := by simpa [Bool.and_eq_true] using hsm
-        exact ⟨fun _ => hb.1 hsb, by simpa [Jet.get_ofFn, Carrier.sumRange] using ih hb.2⟩
-      · simp only [hsm, Bool.false_eq_true, ↓reduceIte]
-        exact ⟨fun h => by simp [Jet.smooth_ofFn] at h, by simpa [Jet.get_ofFn] using ih hb.2⟩
-
-private theorem hasSmoothImp_exp {p terms : Nat} {s : Shape} {x u : Carrier s}
-    (hu : HasSmoothImp s x u) : HasSmoothImp s x (Carrier.exp p terms s u) := by
-  induction s with
-  | nil => trivial
-  | cons d ds ih =>
-      unfold Carrier.exp
-      dsimp only
-      by_cases hsm : u.smooth = true
-      · simp only [hsm, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-        refine ⟨fun _ => hu.1 hsm, ?_⟩
-        let step : (k : Nat) → (hk : k ≤ d) → (prev : Array (Carrier ds)) →
-            prev.size = k → Carrier ds :=
-          fun k hk prev hsz =>
-            match k with
-            | 0 => Carrier.exp p terms ds (u.get ⟨0, Nat.zero_lt_succ d⟩)
-            | m + 1 =>
-                Carrier.scaleRat p ds (1 / (m + 1 : ℚ))
-                  (Carrier.sumRange ds (m + 1) fun j hj =>
-                    Carrier.mul p ds
-                      (Carrier.scaleInterval p ds (SInterval.ofInt p ((j + 1 : Nat) : Int))
-                        (u.get ⟨j + 1, by omega⟩))
-                      (prev[m - j]'(by omega)))
-        obtain ⟨_, _, _, hval⟩ := Jet.get_build true step ⟨0, Nat.zero_lt_succ d⟩
-        change HasSmoothImp ds (x.get ⟨0, Nat.zero_lt_succ d⟩)
-          ((Jet.build true step).get ⟨0, Nat.zero_lt_succ d⟩)
-        rw [hval]
-        exact ih hu.2
-      · simp only [hsm, Bool.not_false, ↓reduceIte]
-        refine ⟨fun h => by simp at h, ?_⟩
-        simpa using ih hu.2
-
-private theorem soundAt_rpow_of_hasSmoothImp {p : Nat} {s : Shape} {x c : Carrier s}
-    {x₀ : DomPoint s} {f g : DomPoint s → ℝ}
-    (hx : SoundAt p s x x₀ f)
-    (himp : HasSmoothImp s x c)
-    (hpos : 0 < f x₀)
-    (hc : SoundAt p s c x₀ (fun z => Real.exp (g z * Real.log (f z)))) :
-    SoundAt p s c x₀ (fun z => (f z) ^ (g z)) := by
-  induction s with
-  | nil =>
-      cases x₀
-      have heq : Real.exp (g () * Real.log (f ())) = (f ()) ^ (g ()) := by
-        rw [Real.rpow_def_of_pos hpos, mul_comm]
-      simpa [SoundAt, heq] using hc
-  | cons d ds ih =>
-      rcases x₀ with ⟨t₀, y₀⟩
-      by_cases hsm : c.smooth = true
-      · have hxsm : x.smooth = true := himp.1 hsm
-        have hcont : ContinuousAt f (t₀, y₀) := (hx.2 hxsm).1
-        have hpos_ev : ∀ᶠ z in nhds (t₀, y₀), 0 < f z :=
-          continuousAt_const.eventually_lt hcont hpos
-        have hev : (fun z => Real.exp (g z * Real.log (f z))) =ᶠ[nhds (t₀, y₀)]
-            (fun z => (f z) ^ (g z)) := by
-          filter_upwards [hpos_ev] with z hz
-          rw [Real.rpow_def_of_pos hz, mul_comm]
-        exact soundAt_congr hev hc
-      · refine ⟨ih hx.1 himp.2 hpos hc.1, fun h => by simp [hsm] at h⟩
-
-/-- Verified real power `x ^ a = exp (a * log x)` on `Carrier s` when `valInterval s x` is
-    strictly positive; falls back to `Carrier.realLine s` otherwise. -/
-def positivePow (p : Nat) (s : Shape) (x a : Carrier s) : Carrier s :=
-  if (Carrier.valInterval s x).isPos then
-    let terms := SInterval.defaultTerms p
-    Carrier.exp p terms s (Carrier.mul p s a (Carrier.log p terms s x))
-  else
-    Carrier.realLine s
-
-theorem soundAt_positivePow {p : Nat} {s : Shape} {x a : Carrier s} {x₀ : DomPoint s}
-    {f g : DomPoint s → ℝ}
-    (hx : SoundAt p s x x₀ f) (ha : SoundAt p s a x₀ g) :
-    SoundAt p s (positivePow p s x a) x₀ (fun z => (f z) ^ (g z)) := by
-  unfold positivePow
-  by_cases hpos : (Carrier.valInterval s x).isPos = true
-  · simp only [hpos, ↓reduceIte]
-    set terms := SInterval.defaultTerms p
-    have hfx : 0 < f x₀ := SInterval.pos_of_isPos hpos (Carrier.mem_valInterval hx)
-    have hexp := Carrier.soundAt_exp (terms := terms)
-      (Carrier.soundAt_mul ha (Carrier.soundAt_log (terms := terms) hx))
-    have himp : HasSmoothImp s x
-        (Carrier.exp p terms s (Carrier.mul p s a (Carrier.log p terms s x))) :=
-      hasSmoothImp_exp (hasSmoothImp_mul_right (hasSmoothImp_log x))
-    exact soundAt_rpow_of_hasSmoothImp hx himp hfx hexp
-  · simp only [hpos, Bool.false_eq_true, ↓reduceIte]
-    exact Carrier.soundAt_realLine p s x₀ _
-
 /-! ### 1B. Error Function `erf` (`SInterval` + arbitrary-order `Carrier s`) -/
 
 /-- Helper: symmetric enclosure `I ∪ (-I)` contains any `y` with `|y| ≤ R` when `R ∈ I`. -/
@@ -1315,7 +1126,7 @@ def erfPointNonneg (p terms : Nat) (q : ℚ) : SInterval :=
         let nTerms := terms + 5 * q.ceil.toNat ^ 2 + 12
         SInterval.join (erfTaylorEncl pWork nTerms q) tail
       else tail
-    coarsen 48 (SInterval.join raw (SInterval.unitInterval pWork))
+    SInterval.coarsen 48 (SInterval.join raw (SInterval.unitInterval pWork))
 
 theorem mem_erfPointNonneg (p terms : Nat) {q : ℚ} (hq : 0 ≤ q) :
     SInterval.mem p (erfReal (q : ℝ)) (erfPointNonneg p terms q) := by
@@ -1328,7 +1139,7 @@ theorem mem_erfPointNonneg (p terms : Nat) {q : ℚ} (hq : 0 ≤ q) :
   simp only [hq0, ↓reduceIte]
   have hqpos : 0 < q := lt_of_not_ge hq0
   have hqr : (0 : ℝ) ≤ (q : ℝ) := by exact_mod_cast hq
-  apply mem_coarsen
+  apply SInterval.mem_coarsen
   apply SInterval.mem_join _ (SInterval.mem_unitInterval (erfReal_nonneg hqr)
     ((abs_le.mp (abs_erfReal_le_one _)).2))
   have htail := mem_erfTailNonneg (pWork := p + 48) hqpos
@@ -1914,7 +1725,7 @@ def gammaIntegrandJet (pWork terms d : Nat) (xI : SInterval) (tJet : Carrier [d]
     Carrier [d] :=
   let expNegT := Carrier.exp pWork terms [d] (Carrier.neg [d] tJet)
   let xMinusOne := Carrier.ofSInterval [d] (SInterval.sub xI (SInterval.ofInt pWork 1))
-  let tPow := positivePow pWork [d] tJet xMinusOne
+  let tPow := Carrier.positivePow pWork [d] tJet xMinusOne
   Carrier.mul pWork [d] expNegT tPow
 
 theorem soundAt_gammaIntegrandJet {pWork terms d : Nat} {x : ℝ} {xI : SInterval}
@@ -1930,7 +1741,7 @@ theorem soundAt_gammaIntegrandJet {pWork terms d : Nat} {x : ℝ} {xI : SInterva
       ((t₀, ()) : DomPoint [d]) (fun _ => x - 1) :=
     Carrier.soundAt_ofSInterval (s := [d])
       (SInterval.mem_sub hx (by simpa using SInterval.mem_ofInt pWork 1)) (t₀, ())
-  have hpow := soundAt_positivePow ht hx1
+  have hpow := Carrier.soundAt_positivePow ht hx1
   exact Carrier.soundAt_mul hexp hpow
 
 /-- Midpoint jet for `gammaMidEncl`. -/
@@ -2084,7 +1895,7 @@ def gammaOn12Cell (p terms : Nat) (I : SInterval) : SInterval :=
   let pMid := gammaMidEncl pWork terms 7 depth rCut xI
   let pTail := gammaTailUpper pWork rCut
   let total := SInterval.add p01 (SInterval.add pMid pTail)
-  coarsen 32 (SInterval.join total (SInterval.unitInterval pWork))
+  SInterval.coarsen 32 (SInterval.join total (SInterval.unitInterval pWork))
 
 theorem mem_gammaOn12Cell {p terms : Nat} {x : ℝ} {I : SInterval}
     (hx12 : x ∈ Set.Icc 1 2) (hx : SInterval.mem p x I) :
@@ -2125,7 +1936,7 @@ theorem mem_gammaOn12Cell {p terms : Nat} {x : ℝ} {I : SInterval}
     SInterval.mem_unitInterval (Real.Gamma_pos_of_pos hxpos).le (Gamma_le_one_on_Icc_one_two hx12)
   unfold gammaOn12Cell
   dsimp only
-  exact mem_coarsen (SInterval.mem_join htot h01_gam)
+  exact SInterval.mem_coarsen (SInterval.mem_join htot h01_gam)
 
 /-- Verified `Real.Gamma` enclosure on `[1, 2]` with 3-level adaptive bisection for wide intervals. -/
 def gammaOn12 (p terms : Nat) (I : SInterval) : SInterval :=
@@ -3558,7 +3369,7 @@ def gaussianIntegralWith (p n order depth rCut : Nat) (j0 : Carrier [n]) (dN : S
     (fMid : Int → Int → Carrier [order]) (fCell : Int → Int → Carrier [order + 1]) : SInterval :=
   let pWork := p + 32
   if dN.isExactZero && (n == 0 || j0.smooth) then
-    coarsen 32 (gaussianExactMomentSum pWork n j0)
+    SInterval.coarsen 32 (gaussianExactMomentSum pWork n j0)
   else if !(n == 0 || j0.smooth) || !dN.isBounded || rCut == 0 then
     SInterval.realLine
   else
@@ -3573,7 +3384,7 @@ def gaussianIntegralWith (p n order depth rCut : Nat) (j0 : Carrier [n]) (dN : S
     let central := sumTaylorCells pWork order jMid jCell cells
     let tailRad := gaussianTailBoundInterval pWork n rCut j0 dN
     let tailSym := SInterval.union tailRad tailRad.neg
-    coarsen 32 (SInterval.add central tailSym)
+    SInterval.coarsen 32 (SInterval.add central tailSym)
 
 theorem mem_gaussianIntegralWith {p n order depth rCut : Nat} {f : ℝ → ℝ}
     {j0 : Carrier [n]} {dN : SInterval}
@@ -3598,7 +3409,7 @@ theorem mem_gaussianIntegralWith {p n order depth rCut : Nat} {f : ℝ → ℝ}
   · simp only [hfast, ↓reduceIte]
     obtain ⟨hz_exact, hsm_b⟩ : dN.isExactZero = true ∧ (n == 0 || j0.smooth) = true := by
       simpa [Bool.and_eq_true] using hfast
-    apply mem_coarsen
+    apply SInterval.mem_coarsen
     have hz : ∀ t : ℝ, iteratedDeriv n f t = 0 := fun t =>
       SInterval.eq_zero_of_isExactZero hz_exact (hdN t)
     have hpoly : ∀ x : ℝ, f x = ∑ k ∈ Finset.range n, taylorCoeff k f 0 * x ^ k :=
@@ -3718,7 +3529,7 @@ theorem mem_gaussianIntegralWith {p n order depth rCut : Nat} {f : ℝ → ℝ}
           rw [hIic, intervalIntegral.integral_of_le (by linarith : -(rCut : ℝ) ≤ (rCut : ℝ))]
           ring
         rw [hsplit]
-        apply mem_coarsen
+        apply SInterval.mem_coarsen
         apply SInterval.mem_add
         · set s := BinaryGrid.scale pWork
           have hspos : 0 < s := BinaryGrid.scale_pos pWork
@@ -4202,7 +4013,7 @@ def poissonExpectationWith (p N : Nat) (lamI cI : SInterval) (m : Nat)
         (SInterval.mul pWork cI
           (SInterval.pow pWork (SInterval.ofInt pWork ((N : Int) + 2)) m))
       let tailRad := SInterval.div pWork tailNum oneMinusR
-      coarsen 32 (SInterval.add pref.1 (SInterval.union tailRad tailRad.neg))
+      SInterval.coarsen 32 (SInterval.add pref.1 (SInterval.union tailRad tailRad.neg))
 
 private theorem nonneg_of_isNonneg {p : Nat} {x : ℝ} {I : SInterval}
     (hnn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x :=
@@ -4260,7 +4071,7 @@ theorem mem_poissonExpectationWith {p N : Nat} {lam C : ℝ} {lamI cI : SInterva
     have hsum : Summable (fun k : ℕ => poissonPMF lam k * f k) :=
       summable_poisson_of_polyGrowth hlam_nn hC_nn hbound
     rw [← hsum.sum_add_tsum_nat_add (N + 1)]
-    apply mem_coarsen
+    apply SInterval.mem_coarsen
     refine SInterval.mem_add (mem_poissonStepPrefix hlam hfI).1 ?_
     have htail_rad : SInterval.mem pWork
         ((poissonPMF lam (N + 1) * (C * (1 + ((N + 1 : ℕ) : ℝ)) ^ m)) / (1 - r₁))
@@ -4991,7 +4802,7 @@ def gammaExpectationWith (p n0 order depth rCut : Nat) (epsGrid : Int)
       (gammaTailMomentInterval pWork rCut K)
     let iTail := SInterval.union tailRad tailRad.neg
     let total := SInterval.add iSmall (SInterval.add iMid iTail)
-    coarsen 32 (SInterval.div pWork total (gammaFnWithTerms pWork terms αI))
+    SInterval.coarsen 32 (SInterval.div pWork total (gammaFnWithTerms pWork terms αI))
 
 theorem mem_gammaExpectationWith {p n0 order depth rCut : Nat} {epsGrid : Int}
     {α C : ℝ} {αI cI : SInterval} {m K : Nat} {f : ℝ → ℝ}
@@ -5104,7 +4915,7 @@ theorem mem_gammaExpectationWith {p n0 order depth rCut : Nat} {epsGrid : Int}
       intervalIntegral.integral_of_le hεR]
     ring
   rw [hsplit]
-  apply mem_coarsen
+  apply SInterval.mem_coarsen
   rw [mul_comm, ← div_eq_mul_inv]
   refine SInterval.mem_div ?_ (mem_gammaFnWithTerms hα)
   refine SInterval.mem_add

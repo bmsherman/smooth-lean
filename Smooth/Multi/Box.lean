@@ -1,8 +1,10 @@
 module
 
-public import Smooth.Lang.Eval
 public import Mathlib.MeasureTheory.Measure.Lebesgue.Basic
 public import Mathlib.MeasureTheory.Integral.Bochner.Set
+public import Mathlib.Tactic.Linarith
+public import Mathlib.Tactic.Ring
+public import Mathlib.Tactic.Positivity
 
 @[expose] public section
 
@@ -521,17 +523,24 @@ theorem enclosedIn_sound {lo hi : ℚ} {I : Option (ℚ × ℚ)} (h : enclosedIn
       simp only [enclosedIn, Bool.and_eq_true, decide_eq_true_eq] at h
       exact ⟨a, b, rfl, h⟩
 
-/-! ### Example -/
+/-! ### Rational Matrix Table Freezing -/
 
-/-- `∀ x ∈ [-1, 1]³, x² + y² + z² - x y - y z + 1/2 > 0`. -/
-example (x : Fin 3 → ℝ) (hx : ∀ i, |x i| ≤ 1) :
-    0 < x 0 * x 0 + x 1 * x 1 + x 2 * x 2 - x 0 * x 1 - x 1 * x 2 + 1 / 2 := by
-  let e : MExpr 3 :=
-    .add (.sub (.sub (.add (.add (.mul (.var 0) (.var 0)) (.mul (.var 1) (.var 1)))
-      (.mul (.var 2) (.var 2))) (.mul (.var 0) (.var 1))) (.mul (.var 1) (.var 2)))
-      (.const (1 / 2))
-  have hc : posBox e 16 (fun _ => 0) (fun _ => 1) = true := by decide +kernel
-  have h := posBox_sound hc (x := x) (fun i => by simpa using hx i)
-  simpa [e, MExpr.denote] using h
+/-- Reads a matrix entry from a table of rows. -/
+@[noinline] def readRows {n : ℕ} (t : List (List ℚ)) (i j : Fin n) : ℚ := (t.getD i []).getD j 0
+
+/-- Evaluates a matrix into a table of rows. -/
+@[noinline] def buildRows {n : ℕ} (A : Fin n → Fin n → ℚ) : List (List ℚ) :=
+  List.ofFn fun i => List.ofFn fun j => A i j
+
+/-- Stores a matrix in a table for the kernel. Compiled code eta-expands this definition, so a
+caller that needs sharing there must bind `buildRows A` to a variable and use `readRows`. -/
+def freeze {n : ℕ} (A : Fin n → Fin n → ℚ) : Fin n → Fin n → ℚ :=
+  readRows (buildRows A)
+
+theorem readRows_buildRows {n : ℕ} (A : Fin n → Fin n → ℚ) : readRows (buildRows A) = freeze A := rfl
+
+theorem freeze_eq {n : ℕ} (A : Fin n → Fin n → ℚ) : freeze A = A := by
+  funext i j
+  simp [freeze, readRows, buildRows, List.getD_eq_getElem?_getD]
 
 end Smooth.Multi

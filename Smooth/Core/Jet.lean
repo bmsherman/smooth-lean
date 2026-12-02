@@ -149,10 +149,19 @@ def DomPoint : Shape → Type
   | [] => Unit
   | _ :: ds => ℝ × DomPoint ds
 
-/-- Canonical product topology on `DomPoint s`. -/
-instance instTopologicalSpaceDomPoint : (s : Shape) → TopologicalSpace (DomPoint s)
-  | [] => inferInstanceAs (TopologicalSpace Unit)
-  | _ :: ds => @instTopologicalSpaceProd ℝ (DomPoint ds) _ (instTopologicalSpaceDomPoint ds)
+/-- Canonical `NormedAddCommGroup` structure on `DomPoint s` (whose induced topology agrees
+    definitionally with the product topology on `ℝ × DomPoint ds`). -/
+noncomputable instance instNormedAddCommGroupDomPoint : (s : Shape) → NormedAddCommGroup (DomPoint s)
+  | [] => inferInstanceAs (NormedAddCommGroup Unit)
+  | _ :: ds => @Prod.normedAddCommGroup ℝ (DomPoint ds) _ (instNormedAddCommGroupDomPoint ds)
+
+/-- Canonical `NormedSpace ℝ` structure on `DomPoint s`. -/
+noncomputable instance instNormedSpaceDomPoint : (s : Shape) → NormedSpace ℝ (DomPoint s)
+  | [] => inferInstanceAs (NormedSpace ℝ Unit)
+  | _ :: ds =>
+      letI := instNormedAddCommGroupDomPoint ds
+      letI := instNormedSpaceDomPoint ds
+      inferInstanceAs (NormedSpace ℝ (ℝ × DomPoint ds))
 
 /-! ### Normalized Univariate Taylor Coefficient Lemmas -/
 

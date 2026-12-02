@@ -1,6 +1,9 @@
 module
 
-public import Smooth.Lang.Eval
+public import Mathlib.Analysis.Calculus.Deriv.MeanValue
+public import Mathlib.Analysis.SpecialFunctions.ExpDeriv
+public import Mathlib.Tactic.Linarith
+public import Mathlib.Tactic.FunProp
 
 @[expose] public section
 

@@ -10,7 +10,6 @@ public import Mathlib.Analysis.SpecialFunctions.Sqrt
 public import Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv
 public import Mathlib.Analysis.SpecialFunctions.Trigonometric.DerivHyp
 public import Mathlib.Analysis.SpecialFunctions.Trigonometric.ArctanDeriv
-public import Mathlib.Analysis.SpecialFunctions.Trigonometric.InverseDeriv
 
 @[expose] public section
 
@@ -1153,5 +1152,146 @@ theorem soundAt_atan {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoin
         exact Real.contDiff_arctan.contDiffAt.comp t₀ hya
       · simp only [hsa, Bool.not_false, ↓reduceIte]
         refine ⟨by simpa using ih ha.1, fun h => by simp at h⟩
+
+/-! ### `positivePow` (`x ^ a = exp (a * log x)` for `x > 0`) -/
+
+private def HasSmoothImp : (s : Shape) → Carrier s → Carrier s → Prop
+  | [], _, _ => True
+  | d :: ds, x, c =>
+      (c.smooth = true → x.smooth = true) ∧
+      HasSmoothImp ds (x.get ⟨0, Nat.zero_lt_succ d⟩) (c.get ⟨0, Nat.zero_lt_succ d⟩)
+
+private theorem hasSmoothImp_log {p terms : Nat} {s : Shape} (x : Carrier s) :
+    HasSmoothImp s x (log p terms s x) := by
+  induction s with
+  | nil => trivial
+  | cons d ds ih =>
+      unfold log
+      dsimp only
+      set v0 := valInterval ds (x.get ⟨0, Nat.zero_lt_succ d⟩)
+      by_cases hok : (x.smooth && v0.isPos) = true
+      · simp only [hok, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+        refine ⟨fun _ => (Bool.and_eq_true_iff.1 hok).1, ?_⟩
+        let step : (k : Nat) → (hk : k ≤ d) → (prev : Array (Carrier ds)) →
+            prev.size = k → Carrier ds :=
+          fun k hk prev hsz =>
+            match k with
+            | 0 => log p terms ds (x.get ⟨0, Nat.zero_lt_succ d⟩)
+            | m + 1 =>
+                mul p ds (recip p ds (x.get ⟨0, Nat.zero_lt_succ d⟩))
+                  (sub ds (x.get ⟨m + 1, by omega⟩)
+                    (scaleRat p ds (1 / (m + 1 : ℚ))
+                      (sumRange ds m fun j hj =>
+                        mul p ds
+                          (scaleInterval p ds (SInterval.ofInt p ((j + 1 : Nat) : Int))
+                            (prev[j + 1]'(by omega)))
+                          (x.get ⟨m - j, by omega⟩))))
+        obtain ⟨_, _, _, hval⟩ := Jet.get_build true step ⟨0, Nat.zero_lt_succ d⟩
+        change HasSmoothImp ds (x.get ⟨0, Nat.zero_lt_succ d⟩)
+          ((Jet.build true step).get ⟨0, Nat.zero_lt_succ d⟩)
+        rw [hval]
+        exact ih (x.get ⟨0, Nat.zero_lt_succ d⟩)
+      · simp only [hok, Bool.not_false, ↓reduceIte]
+        refine ⟨fun h => by simp at h, ?_⟩
+        simpa using ih (x.get ⟨0, Nat.zero_lt_succ d⟩)
+
+private theorem hasSmoothImp_mul_right {p : Nat} {s : Shape} {x a b : Carrier s}
+    (hb : HasSmoothImp s x b) : HasSmoothImp s x (mul p s a b) := by
+  induction s with
+  | nil => trivial
+  | cons d ds ih =>
+      unfold mul
+      dsimp only
+      by_cases hsm : (a.smooth && b.smooth) = true
+      · simp only [hsm, ↓reduceIte]
+        have ⟨_, hsb⟩ : a.smooth = true ∧ b.smooth = true := by simpa [Bool.and_eq_true] using hsm
+        exact ⟨fun _ => hb.1 hsb, by simpa [Jet.get_ofFn, sumRange] using ih hb.2⟩
+      · simp only [hsm, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨fun h => by simp [Jet.smooth_ofFn] at h, by simpa [Jet.get_ofFn] using ih hb.2⟩
+
+private theorem hasSmoothImp_exp {p terms : Nat} {s : Shape} {x u : Carrier s}
+    (hu : HasSmoothImp s x u) : HasSmoothImp s x (exp p terms s u) := by
+  induction s with
+  | nil => trivial
+  | cons d ds ih =>
+      unfold exp
+      dsimp only
+      by_cases hsm : u.smooth = true
+      · simp only [hsm, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+        refine ⟨fun _ => hu.1 hsm, ?_⟩
+        let step : (k : Nat) → (hk : k ≤ d) → (prev : Array (Carrier ds)) →
+            prev.size = k → Carrier ds :=
+          fun k hk prev hsz =>
+            match k with
+            | 0 => exp p terms ds (u.get ⟨0, Nat.zero_lt_succ d⟩)
+            | m + 1 =>
+                scaleRat p ds (1 / (m + 1 : ℚ))
+                  (sumRange ds (m + 1) fun j hj =>
+                    mul p ds
+                      (scaleInterval p ds (SInterval.ofInt p ((j + 1 : Nat) : Int))
+                        (u.get ⟨j + 1, by omega⟩))
+                      (prev[m - j]'(by omega)))
+        obtain ⟨_, _, _, hval⟩ := Jet.get_build true step ⟨0, Nat.zero_lt_succ d⟩
+        change HasSmoothImp ds (x.get ⟨0, Nat.zero_lt_succ d⟩)
+          ((Jet.build true step).get ⟨0, Nat.zero_lt_succ d⟩)
+        rw [hval]
+        exact ih hu.2
+      · simp only [hsm, Bool.not_false, ↓reduceIte]
+        refine ⟨fun h => by simp at h, ?_⟩
+        simpa using ih hu.2
+
+private theorem soundAt_rpow_of_hasSmoothImp {p : Nat} {s : Shape} {x c : Carrier s}
+    {x₀ : DomPoint s} {f g : DomPoint s → ℝ}
+    (hx : SoundAt p s x x₀ f)
+    (himp : HasSmoothImp s x c)
+    (hpos : 0 < f x₀)
+    (hc : SoundAt p s c x₀ (fun z => Real.exp (g z * Real.log (f z)))) :
+    SoundAt p s c x₀ (fun z => (f z) ^ (g z)) := by
+  induction s with
+  | nil =>
+      cases x₀
+      have heq : Real.exp (g () * Real.log (f ())) = (f ()) ^ (g ()) := by
+        rw [Real.rpow_def_of_pos hpos, mul_comm]
+      simpa [SoundAt, heq] using hc
+  | cons d ds ih =>
+      rcases x₀ with ⟨t₀, y₀⟩
+      by_cases hsm : c.smooth = true
+      · have hxsm : x.smooth = true := himp.1 hsm
+        have hcont : ContinuousAt f (t₀, y₀) := (hx.2 hxsm).1
+        have hpos_ev : ∀ᶠ z in nhds (t₀, y₀), 0 < f z :=
+          continuousAt_const.eventually_lt hcont hpos
+        have hev : (fun z => Real.exp (g z * Real.log (f z))) =ᶠ[nhds (t₀, y₀)]
+            (fun z => (f z) ^ (g z)) := by
+          filter_upwards [hpos_ev] with z hz
+          rw [Real.rpow_def_of_pos hz, mul_comm]
+        exact soundAt_congr hev hc
+      · refine ⟨ih hx.1 himp.2 hpos hc.1, fun h => by simp [hsm] at h⟩
+
+/-- Verified real power `x ^ a = exp (a * log x)` on `Carrier s` when `valInterval s x` is
+    strictly positive; falls back to `Carrier.realLine s` otherwise. -/
+def positivePow (p : Nat) (s : Shape) (x a : Carrier s) : Carrier s :=
+  if (valInterval s x).isPos then
+    let terms := SInterval.defaultTerms p
+    exp p terms s (mul p s a (log p terms s x))
+  else
+    realLine s
+
+theorem soundAt_positivePow {p : Nat} {s : Shape} {x a : Carrier s} {x₀ : DomPoint s}
+    {f g : DomPoint s → ℝ}
+    (hx : SoundAt p s x x₀ f) (ha : SoundAt p s a x₀ g) :
+    SoundAt p s (positivePow p s x a) x₀ (fun z => (f z) ^ (g z)) := by
+  unfold positivePow
+  by_cases hpos : (valInterval s x).isPos = true
+  · simp only [hpos, ↓reduceIte]
+    set terms := SInterval.defaultTerms p
+    have hfx : 0 < f x₀ := SInterval.pos_of_isPos hpos (mem_valInterval hx)
+    have hexp := soundAt_exp (terms := terms)
+      (soundAt_mul ha (soundAt_log (terms := terms) hx))
+    have himp : HasSmoothImp s x
+        (exp p terms s (mul p s a (log p terms s x))) :=
+      hasSmoothImp_exp (hasSmoothImp_mul_right (hasSmoothImp_log x))
+    exact soundAt_rpow_of_hasSmoothImp hx himp hfx hexp
+  · simp only [hpos, Bool.false_eq_true, ↓reduceIte]
+    exact soundAt_realLine p s x₀ _
 
 end Smooth.Carrier
