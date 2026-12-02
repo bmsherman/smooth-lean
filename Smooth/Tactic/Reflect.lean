@@ -1258,15 +1258,6 @@ def betaNormSigma {τ : STy} (n : Nat) (t : Term [] τ) : Sigma (Term []) :=
 
 /-! ### Parametric `IntegralSmoothCond` Helpers (`integral01` inside `deriv` / `nthDeriv`) -/
 
-private theorem uniformPartition_ne_nil' (p depth : Nat) :
-    Smooth.Integral.uniformPartition depth 0 (BinaryGrid.scale p) ≠ [] := by
-  have hpart := Smooth.Integral.isValidPartition_uniformPartition depth (BinaryGrid.scale_pos p).le
-  intro hemp
-  rw [hemp] at hpart
-  simp only [Smooth.Integral.isValidPartition, decide_eq_true_eq] at hpart
-  have hpos := BinaryGrid.scale_pos p
-  omega
-
 private theorem foldl_add_smooth_false_of_acc' {d : Nat} {ds : Shape} {α : Type}
     (step : α → Carrier (d :: ds)) (xs : List α) {acc : Carrier (d :: ds)}
     (hacc : acc.smooth = false) :
@@ -1307,46 +1298,7 @@ private theorem sumTaylorCellsCarrier_smooth_false' {p n d : Nat} {ds : Shape}
           Smooth.Integral.jetAndSubJetsSmooth (fCell c.1 c.2)) = false := by
         simp [Smooth.Integral.jetAndSubJetsSmooth, hmf]
       simp only [Carrier.add, Jet.smooth_ofFn, Smooth.Integral.taylorQuadCellCarrier, hjf,
-        Bool.false_eq_true, ↓reduceIte, hc0f, Smooth.Integral.nonsmoothCarrier, Bool.and_false]
-
-private theorem allUpTo_eq_true' (p : Nat → Bool) (n : Nat) :
-    allUpTo p n = true ↔ ∀ k : Nat, k < n → p k = true := by
-  induction n with
-  | zero => simp [allUpTo]
-  | succ n ih =>
-      simp only [allUpTo, Bool.and_eq_true, ih]
-      constructor
-      · rintro ⟨hn, hk⟩ k h
-        rcases Nat.lt_succ_iff_lt_or_eq.1 h with hlt | rfl
-        · exact hk k hlt
-        · exact hn
-      · intro h
-        exact ⟨h n (Nat.lt_succ_self n), fun k hk => h k (Nat.lt_succ_of_lt hk)⟩
-
-private theorem isFullySmooth_iff' {d : Nat} {ds : Shape} (j : Carrier (d :: ds)) :
-    Carrier.isFullySmooth (d :: ds) j = true ↔
-      j.smooth = true ∧
-      ∀ k : Fin (d + 1), Carrier.isFullySmooth ds (j.get k) = true :=
-  Carrier.isFullySmooth_iff j
-
-private theorem isFullySmooth_liftPrefix' (ext s : Shape) (c : Carrier s)
-    (h : Carrier.isFullySmooth (ext ++ s) (Carrier.liftPrefix ext s c) = true) :
-    Carrier.isFullySmooth s c = true := by
-  induction ext with
-  | nil => exact h
-  | cons d ds ih =>
-      unfold Carrier.liftPrefix at h
-      dsimp only at h
-      by_cases hsm : Carrier.isSmooth (ds ++ s) (Carrier.liftPrefix ds s c) = true
-      · simp only [hsm, ↓reduceIte] at h
-        have h0 := ((isFullySmooth_iff' _).1 h).2 ⟨0, Nat.zero_lt_succ d⟩
-        simp only [Carrier.lift, Jet.get_ofFn, ↓reduceIte] at h0
-        exact ih h0
-      · have hsm' : Carrier.isSmooth (ds ++ s) (Carrier.liftPrefix ds s c) = false :=
-          Bool.eq_false_iff.mpr hsm
-        simp only [hsm', Bool.false_eq_true, ↓reduceIte] at h
-        have hs0 := Carrier.isSmooth_of_isFullySmooth h
-        simp [Carrier.isSmooth, Jet.smooth_ofFn] at hs0
+        Bool.false_eq_true, ↓reduceIte, hc0f, Carrier.nonsmooth, Bool.and_false]
 
 /-- Boolean check whether `m : Member .real Γ` appears in a strict nonsmoothness-propagating
     subposition of `t : Term Γ .real`. -/
@@ -1381,18 +1333,6 @@ def isNonVarStrict : {Γ : List STy} → Term Γ .real → Bool
       | _ + 1 => true
   | _, _ => false
 
-private theorem nonsmoothValue_isFullySmooth_false (d : Nat) (ds : Shape) (I : SInterval) :
-    Carrier.isFullySmooth (d :: ds) (Smooth.Optimize.nonsmoothValue (d :: ds) I) = false := by
-  cases ds <;> simp [Carrier.isFullySmooth, Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn]
-
-private theorem nonsmoothValue_smooth_false (d : Nat) (ds : Shape) (I : SInterval) :
-    (Smooth.Optimize.nonsmoothValue (d :: ds) I).smooth = false := by
-  simp [Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn]
-
-private theorem nonsmoothValue_get0_smooth_false (m d : Nat) (ds : Shape) (I : SInterval) :
-    ((Smooth.Optimize.nonsmoothValue (m :: d :: ds) I).get ⟨0, Nat.zero_lt_succ m⟩).smooth = false := by
-  simp [Smooth.Optimize.nonsmoothValue, Jet.get_ofFn, Jet.smooth_ofFn]
-
 theorem eval_isFullySmooth_false_of_usesVarStrictly {cfg : EvalConfig} :
     {Γ : List STy} → {d : Nat} → {ds : Shape} →
     (m : Member .real Γ) → (t : Term Γ .real) → (env : EvalEnv cfg (d :: ds) Γ) →
@@ -1411,7 +1351,7 @@ theorem eval_isFullySmooth_false_of_usesVarStrictly {cfg : EvalConfig} :
       simp only [usesVarStrictly] at huse
       have he := eval_isFullySmooth_false_of_usesVarStrictly m e env hm huse
       simp only [eval, evalUnaryOp, he, Bool.false_eq_true, ↓reduceIte]
-      exact nonsmoothValue_isFullySmooth_false d ds _
+      exact Carrier.isFullySmooth_nonsmooth d ds _
   | _, d, ds, m, .binaryOp op a b, env, hm, huse => by
       cases op with
       | max => simp [usesVarStrictly] at huse
@@ -1424,7 +1364,7 @@ theorem eval_isFullySmooth_false_of_usesVarStrictly {cfg : EvalConfig} :
             · simp [eval_isFullySmooth_false_of_usesVarStrictly m a env hm ha]
             · simp [eval_isFullySmooth_false_of_usesVarStrictly m b env hm hb]
           simp only [eval, evalBinaryOp, hab, Bool.false_eq_true, ↓reduceIte]
-          exact nonsmoothValue_isFullySmooth_false d ds _
+          exact Carrier.isFullySmooth_nonsmooth d ds _
   | _, d, ds, m, .powNat n e, env, hm, huse => by
       cases n with
       | zero => simp [usesVarStrictly] at huse
@@ -1432,7 +1372,7 @@ theorem eval_isFullySmooth_false_of_usesVarStrictly {cfg : EvalConfig} :
           simp only [usesVarStrictly] at huse
           have he := eval_isFullySmooth_false_of_usesVarStrictly m e env hm huse
           simp only [eval, evalPowNat, he, Bool.false_eq_true, ↓reduceIte,
-            nonsmoothValue_isFullySmooth_false]
+            Carrier.isFullySmooth_nonsmooth]
   | _, _, _, _, .app _ _, _, _, huse => by simp [usesVarStrictly] at huse
   | _, _, _, _, .fst _, _, _, huse => by simp [usesVarStrictly] at huse
   | _, _, _, _, .snd _, _, _, huse => by simp [usesVarStrictly] at huse
@@ -1471,10 +1411,10 @@ theorem eval_nonsmooth_of_isNonVarStrict {cfg : EvalConfig} :
       simp only [usesVarStrictly] at huse
       have he := eval_isFullySmooth_false_of_usesVarStrictly m e env hm huse
       simp only [eval, evalUnaryOp, he, Bool.false_eq_true, ↓reduceIte]
-      refine ⟨nonsmoothValue_smooth_false d ds _, ?_⟩
+      refine ⟨Carrier.nonsmooth_smooth d ds _, ?_⟩
       intro d' ds' h
       subst h
-      exact nonsmoothValue_get0_smooth_false d d' ds' _
+      exact Carrier.nonsmooth_get0_smooth d d' ds' _
   | _, d, ds, m, .binaryOp op a b, env, hm, huse, hnv => by
       cases op with
       | max => simp [isNonVarStrict] at hnv
@@ -1487,10 +1427,10 @@ theorem eval_nonsmooth_of_isNonVarStrict {cfg : EvalConfig} :
             · simp [eval_isFullySmooth_false_of_usesVarStrictly m a env hm ha]
             · simp [eval_isFullySmooth_false_of_usesVarStrictly m b env hm hb]
           simp only [eval, evalBinaryOp, hab, Bool.false_eq_true, ↓reduceIte]
-          refine ⟨nonsmoothValue_smooth_false d ds _, ?_⟩
+          refine ⟨Carrier.nonsmooth_smooth d ds _, ?_⟩
           intro d' ds' h
           subst h
-          exact nonsmoothValue_get0_smooth_false d d' ds' _
+          exact Carrier.nonsmooth_get0_smooth d d' ds' _
   | _, d, ds, m, .powNat n e, env, hm, huse, hnv => by
       cases n with
       | zero => simp [isNonVarStrict] at hnv
@@ -1498,10 +1438,10 @@ theorem eval_nonsmooth_of_isNonVarStrict {cfg : EvalConfig} :
           simp only [usesVarStrictly] at huse
           have he := eval_isFullySmooth_false_of_usesVarStrictly m e env hm huse
           simp only [eval, evalPowNat, he, Bool.false_eq_true, ↓reduceIte]
-          refine ⟨nonsmoothValue_smooth_false d ds _, ?_⟩
+          refine ⟨Carrier.nonsmooth_smooth d ds _, ?_⟩
           intro d' ds' h
           subst h
-          exact nonsmoothValue_get0_smooth_false d d' ds' _
+          exact Carrier.nonsmooth_get0_smooth d d' ds' _
   | _, _, _, _, .var _, _, _, _, hnv => by simp [isNonVarStrict] at hnv
   | _, _, _, _, .app _ _, _, _, _, hnv => by simp [isNonVarStrict] at hnv
   | _, _, _, _, .fst _, _, _, _, hnv => by simp [isNonVarStrict] at hnv
@@ -1529,31 +1469,6 @@ private theorem valLiftPrefix_real {cfg : EvalConfig} (ext s : Shape) (c : Carri
       Carrier.liftPrefix ext s c :=
   rfl
 
-private theorem evalIntegral01Raw_zero' {cfg : EvalConfig} {s : Shape}
-    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
-    (h : cfg.quadOrder = 0) :
-    evalIntegral01Raw cfg s vf =
-      Smooth.Integral.integral01Carrier cfg.prec cfg.quadDepth s
-        (fun I => vf [] (Carrier.ofSInterval s I)) := by
-  rcases cfg with ⟨_, _, _, _, _, _, _, _, _, _, _⟩
-  simp only at h
-  subst h
-  rfl
-
-private theorem evalIntegral01Raw_succ' {cfg : EvalConfig} {s : Shape}
-    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)} {m : Nat}
-    (h : cfg.quadOrder = m + 1) :
-    evalIntegral01Raw cfg s vf =
-      Smooth.Integral.integral01TaylorCarrier cfg.prec (m + 1) cfg.quadDepth s
-        (fun a b => vf [m + 1]
-          (Carrier.varBox cfg.prec (m + 1) (Smooth.Integral.midInterval a b)))
-        (fun a b => vf [m + 1 + 1]
-          (Carrier.varBox cfg.prec (m + 1 + 1) ⟨.finite a, .finite b⟩)) := by
-  rcases cfg with ⟨_, _, _, _, _, _, _, _, _, _, _⟩
-  simp only at h
-  subst h
-  rfl
-
 private theorem isFullySmooth_cons_liftPrefix {cfg : EvalConfig} {d : Nat} {ds : Shape} {ext : Shape}
     {Γ : List STy} {m : Member .real Γ} {env : EvalEnv cfg (d :: ds) Γ}
     {a : Val cfg (ext ++ (d :: ds)) .real}
@@ -1562,7 +1477,7 @@ private theorem isFullySmooth_cons_liftPrefix {cfg : EvalConfig} {d : Nat} {ds :
       ((EvalEnv.cons a (env.liftPrefix ext (d :: ds))).lookup (.there m)) = false := by
   rw [EvalEnv.lookup, EvalEnv.lookup_liftPrefix, valLiftPrefix_real]
   by_contra hlt
-  have htr := isFullySmooth_liftPrefix' ext (d :: ds) (env.lookup m) (Bool.eq_true_of_not_eq_false hlt)
+  have htr := isFullySmooth_liftPrefix ext (d :: ds) (env.lookup m) (Bool.eq_true_of_not_eq_false hlt)
   rw [hm] at htr
   exact Bool.noConfusion htr
 
@@ -1576,18 +1491,18 @@ theorem smooth_var_of_integral01Raw {cfg : EvalConfig} {d : Nat} {ds : Shape}
     Carrier.isFullySmooth (d :: ds) (env.lookup m) = true := by
   by_contra hnot
   have hm : Carrier.isFullySmooth (d :: ds) (env.lookup m) = false := Bool.eq_false_iff.mpr hnot
-  have hpart_ne := uniformPartition_ne_nil' cfg.prec cfg.quadDepth
+  have hpart_ne := Smooth.Integral.uniformPartition_ne_nil cfg.quadDepth 0 (BinaryGrid.scale cfg.prec)
   have hs0 := Carrier.isSmooth_of_isFullySmooth hsm
   have hres_sm : (evalIntegral01Raw cfg (d :: ds) (eval cfg (d :: ds) (.lam body) env)).smooth = false := by
     cases hqo : cfg.quadOrder with
     | zero =>
-        rw [evalIntegral01Raw_zero' hqo]
+        rw [evalIntegral01Raw_zero hqo]
         refine sumRiemannCellsCarrier_smooth_false' hpart_ne (fun c _ => ?_)
         have hm0 := isFullySmooth_cons_liftPrefix (ext := [])
           (a := (Carrier.ofSInterval (d :: ds) ⟨.finite c.1, .finite c.2⟩ : Val cfg ([] ++ (d :: ds)) .real)) hm
         exact (eval_nonsmooth_of_isNonVarStrict (.there m) body _ hm0 huse hnv).1
     | succ q =>
-        rw [evalIntegral01Raw_succ' hqo]
+        rw [evalIntegral01Raw_succ hqo]
         dsimp only [Smooth.Integral.integral01TaylorCarrier]
         refine @sumTaylorCellsCarrier_smooth_false' cfg.prec (q + 1) d ds _ _ _ hpart_ne
           (fun c _ => ?_)

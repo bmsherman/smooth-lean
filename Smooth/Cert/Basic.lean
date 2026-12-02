@@ -272,32 +272,6 @@ theorem checkExists01Cert_sound {cert : Exists01Cert} {fI : SInterval → SInter
 
 /-! ### Integration Certificates on `[0, 1]` -/
 
-private theorem le_hi_of_isValidPartition {b hi : Int} {rest : List (Int × Int)}
-    (h : Smooth.Integral.isValidPartition b hi rest = true) : b ≤ hi := by
-  induction rest generalizing b with
-  | nil =>
-      simp only [Smooth.Integral.isValidPartition, decide_eq_true_eq] at h
-      omega
-  | cons c rest' ih =>
-      rcases c with ⟨u, v⟩
-      simp only [Smooth.Integral.isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at h
-      exact h.1.1 ▸ h.1.2.trans (ih h.2)
-
-private theorem mem_isValidPartition_bounds {lo hi : Int} {cells : List (Int × Int)}
-    (hpart : Smooth.Integral.isValidPartition lo hi cells = true) :
-    ∀ c ∈ cells, lo ≤ c.1 ∧ c.1 ≤ c.2 ∧ c.2 ≤ hi := by
-  induction cells generalizing lo with
-  | nil => intro c hc; simp at hc
-  | cons c0 rest ih =>
-      rcases c0 with ⟨a, b⟩
-      simp only [Smooth.Integral.isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at hpart
-      rcases hpart with ⟨⟨rfl, hab⟩, hrest⟩
-      intro c hc
-      rcases List.mem_cons.mp hc with rfl | hm
-      · exact ⟨le_rfl, hab, le_hi_of_isValidPartition hrest⟩
-      · obtain ⟨h1, h2, h3⟩ := ih hrest c hm
-        exact ⟨hab.trans h1, h2, h3⟩
-
 /-- Single-pass partition validator and cell-enclosure accumulator using `Int.ble'`. -/
 def sumValidPartition (cur hi : Int) (cells : List (Int × Int))
     (evalCell : Int → Int → SInterval) (acc : SInterval := SInterval.zero) : Option SInterval :=
@@ -355,7 +329,7 @@ theorem checkIntegral01RiemannCert_sound {cert : Integral01Cert} {f : ℝ → �
   | some total =>
       rw [hsum] at hchk
       obtain ⟨hpart, htot⟩ := sumValidPartition_eq_some_iff.mp hsum
-      have hb := mem_isValidPartition_bounds hpart
+      have hb := Smooth.Integral.mem_isValidPartition_bounds hpart
       have h01 : BinaryGrid.value cert.p 0 = 0 ∧ BinaryGrid.value cert.p (BinaryGrid.scale cert.p) = 1 :=
         ⟨BinaryGrid.value_zero cert.p, BinaryGrid.value_scale cert.p⟩
       have hmem := Smooth.Integral.mem_sumRiemannCells hpart hfI (fun c hc => by
@@ -399,7 +373,7 @@ theorem checkIntegral01TaylorCert_sound {cert : Integral01Cert} {f : ℝ → ℝ
   | some total =>
       rw [hsum] at hchk
       obtain ⟨hpart, htot⟩ := sumValidPartition_eq_some_iff.mp hsum
-      have hb := mem_isValidPartition_bounds hpart
+      have hb := Smooth.Integral.mem_isValidPartition_bounds hpart
       have h01 : BinaryGrid.value cert.p 0 = 0 ∧ BinaryGrid.value cert.p (BinaryGrid.scale cert.p) = 1 :=
         ⟨BinaryGrid.value_zero cert.p, BinaryGrid.value_scale cert.p⟩
       have hmem := Smooth.Integral.mem_sumTaylorCells (n := cert.order)
@@ -603,37 +577,8 @@ theorem mem_of_isValidCoverFrom {p : Nat} {cur hi : Int} {cells : List (Int × I
     (hlt : cur < hi) (hcov : Smooth.Optimize.isValidCoverFrom cur hi cells = true)
     {x : ℝ} (hx0 : BinaryGrid.value p cur ≤ x) (hx1 : x ≤ BinaryGrid.value p hi) :
     ∃ c ∈ cells, c.1 ≤ c.2 ∧
-      x ∈ Set.Icc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2) := by
-  induction cells generalizing cur x with
-  | nil =>
-      simp only [Smooth.Optimize.isValidCoverFrom, decide_eq_true_eq] at hcov
-      omega
-  | cons cell rest ih =>
-      rcases cell with ⟨a, b⟩
-      unfold Smooth.Optimize.isValidCoverFrom at hcov
-      by_cases h1 : (a ≤ cur && cur ≤ b) = true
-      · simp only [h1, ↓reduceIte] at hcov
-        rcases Bool.and_eq_true_iff.1 h1 with ⟨hac, hcb⟩
-        have h1' : a ≤ cur := by simpa using hac
-        have h2' : cur ≤ b := by simpa using hcb
-        by_cases hxb : x ≤ BinaryGrid.value p b
-        · refine ⟨(a, b), by simp, h1'.trans h2', ?_, hxb⟩
-          exact ((BinaryGrid.value_le_value_iff p a cur).2 h1').trans hx0
-        · have hxb' : BinaryGrid.value p b < x := lt_of_not_ge hxb
-          have hbh : b < hi := by
-            by_contra hnot
-            have hle : hi ≤ b := by omega
-            have hcontra : BinaryGrid.value p b < BinaryGrid.value p b :=
-              hxb'.trans_le (hx1.trans ((BinaryGrid.value_le_value_iff p hi b).2 hle))
-            exact lt_irrefl _ hcontra
-          obtain ⟨c, hc_mem, hc_le, hcx⟩ := ih hbh hcov hxb'.le hx1
-          exact ⟨c, by simp [hc_mem], hc_le, hcx⟩
-      · simp only [h1, Bool.false_eq_true, ↓reduceIte] at hcov
-        by_cases h2 : (a ≤ b && b ≤ cur) = true
-        · simp only [h2, ↓reduceIte] at hcov
-          obtain ⟨c, hc_mem, hc_le, hcx⟩ := ih hlt hcov hx0 hx1
-          exact ⟨c, by simp [hc_mem], hc_le, hcx⟩
-        · simp [h2] at hcov
+      x ∈ Set.Icc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2) :=
+  Smooth.Optimize.isValidCoverFrom_sound hlt hcov hx0 hx1
 
 /-- Endpoint enclosures certify a weak sign change, so an endpoint may be an exact root. -/
 def hasWeakSignChange (fa fb : SInterval) : Bool :=
@@ -760,44 +705,15 @@ theorem checkFirstRootCert_sound {cert : Root01Cert} {f : ℝ → ℝ}
   set S : Set ℝ := { x ∈ Set.Icc (0 : ℝ) 1 | f x ≤ 0 }
   set rStar : ℝ := sInf S
   have hS_ne : S.Nonempty := ⟨BinaryGrid.value p b, hb_01, hfb⟩
-  have hS_closed : IsClosed S := by
-    have hEq : S = Set.Icc (0 : ℝ) 1 ∩ f ⁻¹' Set.Iic 0 := by ext x; simp [S]
-    rw [hEq]
-    exact hcont.preimage_isClosed_of_isClosed isClosed_Icc isClosed_Iic
   have hS_bdd : BddBelow S := ⟨0, fun _ hx => hx.1.1⟩
-  have hr_mem_S : rStar ∈ S := hS_closed.csInf_mem hS_ne hS_bdd
-  have hr_icc : rStar ∈ Set.Icc (0 : ℝ) 1 := hr_mem_S.1
-  have hr_le : f rStar ≤ 0 := hr_mem_S.2
-  have hr_lt : ∀ x ∈ Set.Ico (0 : ℝ) rStar, 0 < f x := by
-    intro x hx
-    by_contra hnot
-    have hfx : f x ≤ 0 := not_lt.mp hnot
-    have hx_mem : x ∈ S := ⟨⟨hx.1, hx.2.le.trans hr_icc.2⟩, hfx⟩
-    have hle : rStar ≤ x := csInf_le hS_bdd hx_mem
-    linarith [hx.2]
-  have hr_pos : 0 < rStar := by
-    by_contra hnot
-    have hr0 : rStar = 0 := le_antisymm (not_lt.mp hnot) hr_icc.1
-    rw [hr0] at hr_le
-    linarith
-  have hr_ge : 0 ≤ f rStar := by
-    have hsub : nhdsWithin rStar (Set.Iio rStar) ≤ nhdsWithin rStar (Set.Icc (0 : ℝ) 1) := by
-      rw [nhdsWithin_le_iff]
-      exact Filter.mem_of_superset (Ioo_mem_nhdsLT hr_pos)
-        (fun x hx => ⟨hx.1.le, hx.2.le.trans hr_icc.2⟩)
-    have htend : Filter.Tendsto f (nhdsWithin rStar (Set.Iio rStar)) (nhds (f rStar)) :=
-      (hcont rStar hr_icc).tendsto.mono_left hsub
-    have hev : ∀ᶠ x in nhdsWithin rStar (Set.Iio rStar), 0 ≤ f x := by
-      filter_upwards [Ioo_mem_nhdsLT hr_pos] with x hx
-      exact (hr_lt x ⟨hx.1.le, hx.2⟩).le
-    exact ge_of_tendsto htend hev
+  obtain ⟨hr_icc, hr_eq, hr_lt⟩ := Smooth.Root.leftmost_root_props hcont hf0 hS_ne
   have hr_bracket : rStar ∈ Set.Icc (BinaryGrid.value p a) (BinaryGrid.value p b) := by
     refine ⟨?_, csInf_le hS_bdd ⟨hb_01, hfb⟩⟩
     by_contra hnot
     have hlt : rStar < BinaryGrid.value p a := not_le.mp hnot
     have := hprefix rStar ⟨hr_icc.1, hlt.le⟩
-    linarith
-  exact ⟨hr_icc, hr_bracket, le_antisymm hr_le hr_ge, hr_lt⟩
+    linarith [hr_eq]
+  exact ⟨hr_icc, hr_bracket, hr_eq, hr_lt⟩
 
 /-! ### Arbitrary-Order Derivative Certificate (`DerivBoundCert`) -/
 

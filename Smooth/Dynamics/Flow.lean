@@ -752,6 +752,38 @@ theorem Reach.trans {f : Fin n → MExpr n} {T₁ T₂ : ℝ} {lo hi : Fin n →
     · have hnot : ¬ T₁ + T₂ ≤ T₁ := by linarith
       simpa [hnot] using hyE
 
+/-- Generic `N + 1`-step runner for any validated single-step transition `step : α → Option α`. -/
+def runSteps {α : Type} (step : α → Option α) : ℕ → α → Option α
+  | 0, S => step S
+  | N + 1, S =>
+      match step S with
+      | some S₁ => runSteps step N S₁
+      | none => none
+
+/-- Generic multi-step reachability theorem for `runSteps`, shared by `Flow`, `Lohner`, and
+    `Zonotope`. -/
+theorem runSteps_reach {α : Type} {f : Fin n → MExpr n} {h : ℚ} {lo hi : Fin n → ℚ}
+    {In : α → (Fin n → ℝ) → Prop} {step : α → Option α}
+    (hh : 0 ≤ h)
+    (hstep : ∀ {S S'}, step S = some S' → Reach f h lo hi (In S) (In S'))
+    (N : ℕ) {S S' : α} (hr : runSteps step N S = some S') :
+    Reach f (((N + 1 : ℕ) : ℝ) * h) lo hi (In S) (In S') := by
+  have hh' : (0 : ℝ) ≤ h := by exact_mod_cast hh
+  induction N generalizing S with
+  | zero =>
+      simpa using hstep hr
+  | succ N ih =>
+      rw [runSteps] at hr
+      cases hst : step S with
+      | none => simp [hst] at hr
+      | some S₁ =>
+          simp only [hst] at hr
+          have hT : (0 : ℝ) ≤ ((N + 1 : ℕ) : ℝ) * h := by positivity
+          have hc := Reach.trans hh' hT (hstep hst) (ih hr)
+          have e : (h : ℝ) + ((N + 1 : ℕ) : ℝ) * h = ((N + 1 + 1 : ℕ) : ℝ) * h := by
+            push_cast; ring
+          rwa [e] at hc
+
 /-- Checks that the box of `A` lies inside the box of `B`, coordinate by coordinate. -/
 def stSubset (A B : St) : Bool :=
   (List.finRange n).all fun i =>

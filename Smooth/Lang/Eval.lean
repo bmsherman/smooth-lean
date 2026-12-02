@@ -99,49 +99,6 @@ private theorem dropPrefix_append_assoc (ext' ext s : Shape) (y : DomPoint (ext'
       rw [hcast]
       exact ih y'
 
-/-- Outermost smoothness flag of a `Carrier s` (`true` for scalar `s = []`). -/
-def Carrier.isSmooth : (s : Shape) → Carrier s → Bool
-  | [], _ => true
-  | _ :: _, j => j.smooth
-
-def allUpTo (p : Nat → Bool) : Nat → Bool
-  | 0 => true
-  | n + 1 => p n && allUpTo p n
-
-private theorem allUpTo_eq_true {p : Nat → Bool} {n : Nat} :
-    allUpTo p n = true ↔ ∀ i, i < n → p i = true := by
-  induction n with
-  | zero =>
-      simp [allUpTo]
-  | succ n ih =>
-      simp only [allUpTo, Bool.and_eq_true, ih]
-      constructor
-      · rintro ⟨hn, hlt⟩ i hi
-        rcases Nat.lt_succ_iff_lt_or_eq.mp hi with h | rfl
-        · exact hlt i h
-        · exact hn
-      · intro h
-        exact ⟨h n (Nat.lt_succ_self n), fun i hi => h i (Nat.lt_succ_of_lt hi)⟩
-
-/-- Check whether every jet level of `Carrier s` carries `smooth = true`. -/
-def Carrier.isFullySmooth : (s : Shape) → Carrier s → Bool
-  | [], _ => true
-  | [_], j => j.smooth
-  | d :: d' :: ds, j =>
-      j.smooth && allUpTo (fun k =>
-        if hk : k < d + 1 then Carrier.isFullySmooth (d' :: ds) (j.get ⟨k, hk⟩) else true) (d + 1)
-
-theorem Carrier.isSmooth_of_isFullySmooth {s : Shape} {c : Carrier s}
-    (h : Carrier.isFullySmooth s c = true) : Carrier.isSmooth s c = true := by
-  cases s with
-  | nil => rfl
-  | cons d ds =>
-      cases ds with
-      | nil => exact h
-      | cons d' ds' =>
-          simp only [Carrier.isFullySmooth, Bool.and_eq_true] at h
-          exact h.1
-
 /-- Lift a `Carrier s` along prefix `ext` into `Carrier (ext ++ s)`, preserving `Carrier.lift`
     whenever `c` is smooth and safely propagating `smooth = false` otherwise. -/
 def Carrier.liftPrefix (ext s : Shape) (c : Carrier s) : Carrier (ext ++ s) :=
@@ -189,19 +146,6 @@ theorem soundAt_liftPrefix {p : Nat} (ext s : Shape) {c : Carrier s}
         refine ⟨by simpa [Jet.get_ofFn, DomPoint.dropPrefix] using ihc,
           fun h => by simp [Jet.smooth_ofFn] at h⟩
 
-theorem Carrier.isFullySmooth_iff {d : Nat} {ds : Shape} (j : Carrier (d :: ds)) :
-    Carrier.isFullySmooth (d :: ds) j = true ↔
-      j.smooth = true ∧ ∀ k : Fin (d + 1), Carrier.isFullySmooth ds (j.get k) = true := by
-  cases ds with
-  | nil => simp [Carrier.isFullySmooth]
-  | cons d' ds' =>
-      simp only [Carrier.isFullySmooth, Bool.and_eq_true, allUpTo_eq_true]
-      constructor
-      · rintro ⟨hsm, hsub⟩
-        exact ⟨hsm, fun k => by simpa [k.2] using hsub k.1 k.2⟩
-      · rintro ⟨hsm, hsub⟩
-        exact ⟨hsm, fun k hk => by simpa [hk] using hsub ⟨k, hk⟩⟩
-
 private theorem isFullySmooth_iff {d : Nat} {ds : Shape} (j : Carrier (d :: ds)) :
     Carrier.isFullySmooth (d :: ds) j = true ↔
       j.smooth = true ∧ ∀ k : Fin (d + 1), Carrier.isFullySmooth ds (j.get k) = true :=
@@ -213,7 +157,7 @@ private theorem isFullySmooth_lift {d : Nat} {s : Shape} {c : Carrier s}
   have h0 := ((isFullySmooth_iff _).1 h).2 ⟨0, Nat.zero_lt_succ d⟩
   simpa [Carrier.lift, Jet.get_ofFn] using h0
 
-private theorem isFullySmooth_liftPrefix (ext s : Shape) (c : Carrier s)
+theorem isFullySmooth_liftPrefix (ext s : Shape) (c : Carrier s)
     (h : Carrier.isFullySmooth (ext ++ s) (Carrier.liftPrefix ext s c) = true) :
     Carrier.isFullySmooth s c = true := by
   induction ext with
@@ -229,10 +173,6 @@ private theorem isFullySmooth_liftPrefix (ext s : Shape) (c : Carrier s)
         simp only [hsm', Bool.false_eq_true, ↓reduceIte] at h
         have hs0 := Carrier.isSmooth_of_isFullySmooth h
         simp [Carrier.isSmooth, Jet.smooth_ofFn] at hs0
-
-private theorem isFullySmooth_nonsmoothValue (d : Nat) (ds : Shape) (I : SInterval) :
-    Carrier.isFullySmooth (d :: ds) (Smooth.Optimize.nonsmoothValue (d :: ds) I) = false := by
-  cases ds <;> simp [Carrier.isFullySmooth, Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn]
 
 private theorem isFullySmooth_neg {s : Shape} {a : Carrier s}
     (h : Carrier.isFullySmooth s (Carrier.neg s a) = true) :
@@ -548,14 +488,14 @@ theorem soundAt_liftTail {p d : Nat} {s : Shape} {x : Carrier [d]}
 
 /-- Sound value-only lift of an `SInterval` unary operator to `Carrier s`. -/
 def Carrier.liftUnaryInterval (f : SInterval → SInterval) (s : Shape) (a : Carrier s) : Carrier s :=
-  Smooth.Optimize.nonsmoothValue s (f (Carrier.valInterval s a))
+  Carrier.nonsmooth s (f (Carrier.valInterval s a))
 
 theorem soundAt_liftUnaryInterval {p : Nat} {s : Shape} {fI : SInterval → SInterval}
     {f : ℝ → ℝ} (hf : ∀ {x : ℝ} {I : SInterval}, SInterval.mem p x I → SInterval.mem p (f x) (fI I))
     {a : Carrier s} {x₀ : DomPoint s} {g : DomPoint s → ℝ}
     (ha : SoundAt p s a x₀ g) :
     SoundAt p s (Carrier.liftUnaryInterval fI s a) x₀ (fun x => f (g x)) :=
-  Smooth.Optimize.soundAt_nonsmoothValue (hf (Carrier.mem_valInterval ha))
+  Carrier.soundAt_nonsmooth (hf (Carrier.mem_valInterval ha))
 
 /-! ### 3. Presheaf Value Interpretation and Environments -/
 
@@ -705,7 +645,7 @@ def evalGaussianIntegral (cfg : EvalConfig) (s : Shape)
         eval1D (order + 1) (Carrier.varBox pWork (order + 1) ⟨.finite a, .finite b⟩)
       Smooth.Probability.gaussianIntegralWith p n order cfg.gaussDepth cfg.gaussRadius
         j0 dN fMid fCell
-  Smooth.Optimize.nonsmoothValue s res
+  Carrier.nonsmooth s res
 
 /-- Evaluate `gammaExpectation α f` using inferred polynomial growth and
     `Smooth.Probability.gammaExpectationWith`, lifting via `nonsmoothValue` when `s ≠ []`. -/
@@ -746,7 +686,7 @@ def evalGammaExpectation (cfg : EvalConfig) (s : Shape) (vα : Carrier s)
                 Smooth.Probability.gammaExpectationWith p n0 order depth rCut epsGrid
                   αI cI m K jG0 jGCell fMid fCell
             | _ => SInterval.realLine
-  Smooth.Optimize.nonsmoothValue s res
+  Carrier.nonsmooth s res
 
 /-- Evaluate `poissonExpectation rate f` using inferred polynomial growth and
     `Smooth.Probability.poissonExpectationWith`, lifting via `nonsmoothValue` when `s ≠ []`. -/
@@ -770,7 +710,7 @@ def evalPoissonExpectation (cfg : EvalConfig) (s : Shape) (vlam : Carrier s)
                 (Carrier.valInterval s (vf [] (Carrier.ofSInterval s (SInterval.ofInt p k)))).shiftLeft 32
               Smooth.Probability.poissonExpectationWith p nCut lamI cI m fI
     | _ => SInterval.realLine
-  Smooth.Optimize.nonsmoothValue s res
+  Carrier.nonsmooth s res
 
 /-- Raw unary real operation evaluator on `Carrier s`. -/
 def evalUnaryOpRaw (cfg : EvalConfig) (s : Shape) : UnaryOp → Carrier s → Carrier s
@@ -803,7 +743,7 @@ def evalUnaryOp (cfg : EvalConfig) : (s : Shape) → UnaryOp → Carrier s → C
   | [], op, a => evalUnaryOpRaw cfg [] op a
   | d :: ds, op, a =>
       if Carrier.isFullySmooth (d :: ds) a then evalUnaryOpRaw cfg (d :: ds) op a
-      else Smooth.Optimize.nonsmoothValue (d :: ds)
+      else Carrier.nonsmooth (d :: ds)
         (evalUnaryOpRaw cfg [] op (Carrier.valInterval (d :: ds) a))
 
 /-- Raw binary real operation evaluator on `Carrier s`. -/
@@ -824,7 +764,7 @@ def evalBinaryOp (cfg : EvalConfig) : (s : Shape) → BinaryOp → Carrier s →
   | d :: ds, op, a, b =>
       if Carrier.isFullySmooth (d :: ds) a && Carrier.isFullySmooth (d :: ds) b then
         evalBinaryOpRaw cfg (d :: ds) op a b
-      else Smooth.Optimize.nonsmoothValue (d :: ds)
+      else Carrier.nonsmooth (d :: ds)
         (evalBinaryOpRaw cfg [] op (Carrier.valInterval (d :: ds) a) (Carrier.valInterval (d :: ds) b))
 
 /-- Evaluate natural power `a ^ n` on `Carrier s`. -/
@@ -833,7 +773,7 @@ def evalPowNat (p : Nat) : (s : Shape) → Carrier s → Nat → Carrier s
   | d :: ds, a, 0 => Carrier.pow p (d :: ds) a 0
   | d :: ds, a, n + 1 =>
       if Carrier.isFullySmooth (d :: ds) a then Carrier.pow p (d :: ds) a (n + 1)
-      else Smooth.Optimize.nonsmoothValue (d :: ds)
+      else Carrier.nonsmooth (d :: ds)
         (SInterval.pow p (Carrier.valInterval (d :: ds) a) (n + 1))
 
 /-- Evaluate `n`-th derivative `dⁿf/dxⁿ(vx)` on `Carrier s`. -/
@@ -844,7 +784,7 @@ def evalDeriv (cfg : EvalConfig) : (s : Shape) → (n : Nat) →
       let j := vf [n] (Carrier.varAt' cfg.prec n (d :: ds) vx)
       let res := Carrier.extractDeriv cfg.prec n j
       if Carrier.isFullySmooth (n :: d :: ds) j then res
-      else Smooth.Optimize.nonsmoothValue (d :: ds) (Carrier.valInterval (d :: ds) res)
+      else Carrier.nonsmooth (d :: ds) (Carrier.valInterval (d :: ds) res)
 
 /-- Raw definite integral on `[0, 1]` dispatching between Riemann (`quadOrder = 0`) and
     higher-order Taylor quadrature (`quadOrder > 0`). -/
@@ -861,7 +801,7 @@ def evalIntegral01Raw (cfg : EvalConfig) (s : Shape)
         (Carrier.varBox cfg.prec (cfg.quadOrder + 1) ⟨.finite a, .finite b⟩)
       Smooth.Integral.integral01TaylorCarrier cfg.prec cfg.quadOrder cfg.quadDepth s fMid fCell
 
-private theorem evalIntegral01Raw_zero {cfg : EvalConfig} {s : Shape}
+theorem evalIntegral01Raw_zero {cfg : EvalConfig} {s : Shape}
     {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)}
     (h : cfg.quadOrder = 0) :
     evalIntegral01Raw cfg s vf =
@@ -873,7 +813,7 @@ private theorem evalIntegral01Raw_zero {cfg : EvalConfig} {s : Shape}
   subst h
   rfl
 
-private theorem evalIntegral01Raw_succ {cfg : EvalConfig} {s : Shape}
+theorem evalIntegral01Raw_succ {cfg : EvalConfig} {s : Shape}
     {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)} {m : Nat}
     (h : cfg.quadOrder = m + 1) :
     evalIntegral01Raw cfg s vf =
@@ -931,35 +871,35 @@ def eval (cfg : EvalConfig) (s : Shape) :
       let vf := eval cfg s f env
       let res := evalIntegral01Raw cfg s vf
       if Carrier.isFullySmooth s res then res
-      else Smooth.Optimize.nonsmoothValue s (Carrier.valInterval s res)
+      else Carrier.nonsmooth s (Carrier.valInterval s res)
   | _, _, .max01 f, env =>
       let vf := eval cfg s f env
       let fI := fun I => Carrier.valInterval s (vf [] (Carrier.ofSInterval s I))
       let f1 := fun I => Carrier.collapseTail 1 s (vf [1] (Carrier.varBox cfg.prec 1 I))
-      Smooth.Optimize.nonsmoothValue s (Smooth.Optimize.max01 cfg.prec cfg.optSteps fI f1)
+      Carrier.nonsmooth s (Smooth.Optimize.max01 cfg.prec cfg.optSteps fI f1)
   | _, _, .min01 f, env =>
       let vf := eval cfg s f env
       let fI := fun I => Carrier.valInterval s (vf [] (Carrier.ofSInterval s I))
       let f1 := fun I => Carrier.collapseTail 1 s (vf [1] (Carrier.varBox cfg.prec 1 I))
-      Smooth.Optimize.nonsmoothValue s (Smooth.Optimize.min01 cfg.prec cfg.optSteps fI f1)
+      Carrier.nonsmooth s (Smooth.Optimize.min01 cfg.prec cfg.optSteps fI f1)
   | _, _, .argmax01 f, env =>
       let vf := eval cfg s f env
       let fI := fun I => Carrier.valInterval s (vf [] (Carrier.ofSInterval s I))
       let f1 := fun I => Carrier.collapseTail 1 s (vf [1] (Carrier.varBox cfg.prec 1 I))
-      Smooth.Optimize.nonsmoothValue s (Smooth.Optimize.argmax01 cfg.prec cfg.optSteps fI f1)
+      Carrier.nonsmooth s (Smooth.Optimize.argmax01 cfg.prec cfg.optSteps fI f1)
   | _, _, .argmin01 f, env =>
       let vf := eval cfg s f env
       let fI := fun I => Carrier.valInterval s (vf [] (Carrier.ofSInterval s I))
       let f1 := fun I => Carrier.collapseTail 1 s (vf [1] (Carrier.varBox cfg.prec 1 I))
-      Smooth.Optimize.nonsmoothValue s (Smooth.Optimize.argmin01 cfg.prec cfg.optSteps fI f1)
+      Carrier.nonsmooth s (Smooth.Optimize.argmin01 cfg.prec cfg.optSteps fI f1)
   | _, _, .forall01 p, env =>
       let vp := eval cfg s p env
       let pI := fun I => Carrier.valInterval s (vp [] (Carrier.ofSInterval s I))
-      Smooth.Optimize.nonsmoothValue s (Smooth.Optimize.forall01 cfg.prec cfg.optSteps pI)
+      Carrier.nonsmooth s (Smooth.Optimize.forall01 cfg.prec cfg.optSteps pI)
   | _, _, .exists01 p, env =>
       let vp := eval cfg s p env
       let pI := fun I => Carrier.valInterval s (vp [] (Carrier.ofSInterval s I))
-      Smooth.Optimize.nonsmoothValue s (Smooth.Optimize.exists01 cfg.prec cfg.optSteps pI)
+      Carrier.nonsmooth s (Smooth.Optimize.exists01 cfg.prec cfg.optSteps pI)
   | _, _, .cutRoot f, env =>
       let vf := eval cfg s f env
       let fI := fun I => Carrier.valInterval s (vf [] (Carrier.ofSInterval s I))
@@ -970,7 +910,7 @@ def eval (cfg : EvalConfig) (s : Shape) :
       let res :=
         if Smooth.Root.isNonposInterval f0 then SInterval.zero
         else Smooth.Root.cutRoot cfg.prec cfg.rootSteps fI dfI
-      Smooth.Optimize.nonsmoothValue s res
+      Carrier.nonsmooth s res
   | _, _, .firstRoot f, env =>
       let vf := eval cfg s f env
       let fI := fun I => Carrier.valInterval s (vf [] (Carrier.ofSInterval s I))
@@ -979,7 +919,7 @@ def eval (cfg : EvalConfig) (s : Shape) :
           (Carrier.collapseTail 1 s (vf [1] (Carrier.varBox cfg.prec 1 I)))
       let r := Smooth.Root.firstRoot cfg.prec (min cfg.rootSteps 12) cfg.rootSteps fI dfI
       let res := if r.status == .positive then SInterval.zero else r.bracket
-      Smooth.Optimize.nonsmoothValue s res
+      Carrier.nonsmooth s res
   | _, _, .gaussianIntegral f, env => evalGaussianIntegral cfg s (eval cfg s f env)
   | _, _, .gammaExpectation α f, env =>
       evalGammaExpectation cfg s (eval cfg s α env) (eval cfg s f env)
@@ -1053,23 +993,23 @@ private theorem valSound_of_sbool {cfg : EvalConfig} {p : Nat} :
 
 private theorem valSmooth_nonsmoothValue {s : Shape} {I : SInterval}
     {x₀ : DomPoint s} {f : DomPoint s → ℝ} :
-    ValSmooth s (Smooth.Optimize.nonsmoothValue s I) x₀ f := by
+    ValSmooth s (Carrier.nonsmooth s I) x₀ f := by
   cases s with
   | nil => trivial
   | cons d ds =>
       intro hsm
-      rw [isFullySmooth_nonsmoothValue] at hsm
+      rw [Carrier.isFullySmooth_nonsmooth] at hsm
       exact Bool.noConfusion hsm
 
 private theorem valSound_nonsmooth_real {cfg : EvalConfig} {p : Nat} {s : Shape} {I : SInterval}
     {x₀ : DomPoint s} {f : DomPoint s → ℝ} (h : SInterval.mem p (f x₀) I) :
-    ValSound cfg p s .real x₀ (Smooth.Optimize.nonsmoothValue s I) f :=
-  valSound_of_real (Smooth.Optimize.soundAt_nonsmoothValue h) valSmooth_nonsmoothValue
+    ValSound cfg p s .real x₀ (Carrier.nonsmooth s I) f :=
+  valSound_of_real (Carrier.soundAt_nonsmooth h) valSmooth_nonsmoothValue
 
 private theorem valSound_nonsmooth_sbool {cfg : EvalConfig} {p : Nat} {s : Shape} {I : SInterval}
     {x₀ : DomPoint s} {f : DomPoint s → ℝ} (h : SInterval.mem p (f x₀) I) :
-    ValSound cfg p s .sbool x₀ (Smooth.Optimize.nonsmoothValue s I) f :=
-  valSound_of_sbool (Smooth.Optimize.soundAt_nonsmoothValue h) valSmooth_nonsmoothValue
+    ValSound cfg p s .sbool x₀ (Carrier.nonsmooth s I) f :=
+  valSound_of_sbool (Carrier.soundAt_nonsmooth h) valSmooth_nonsmoothValue
 
 private theorem valSound_ofSInterval {cfg : EvalConfig} {p : Nat} {s : Shape} {I : SInterval} {c : ℝ}
     (hc : SInterval.mem p c I) (x₀ : DomPoint s) :
@@ -1882,7 +1822,7 @@ private theorem soundAt_evalGaussianIntegral {cfg : EvalConfig} {s : Shape} {y�
       (fun y => ∫ x : ℝ, fDen y x ∂(ProbabilityTheory.gaussianReal 0 1)) := by
   unfold evalGaussianIntegral
   dsimp only
-  apply Smooth.Optimize.soundAt_nonsmoothValue
+  apply Carrier.soundAt_nonsmooth
   set p := cfg.prec
   set pWork := p + 32
   set eval1D := eval1DAtWork s vf
@@ -1929,7 +1869,7 @@ private theorem soundAt_evalPoissonExpectation {cfg : EvalConfig} {s : Shape} {y
         fDen y (k : ℝ)) := by
   unfold evalPoissonExpectation
   dsimp only
-  apply Smooth.Optimize.soundAt_nonsmoothValue
+  apply Carrier.soundAt_nonsmooth
   set p := cfg.prec
   set pWork := p + 32
   set eval1D := eval1DAtWork s vf
@@ -1976,7 +1916,7 @@ private theorem soundAt_evalGammaExpectation {cfg : EvalConfig} {s : Shape} {y�
         ∫ x in Set.Ioi (0 : ℝ), x ^ (αDen y - 1) * Real.exp (-x) * fDen y x) := by
   unfold evalGammaExpectation
   dsimp only
-  apply Smooth.Optimize.soundAt_nonsmoothValue
+  apply Carrier.soundAt_nonsmooth
   set p := cfg.prec
   set pWork := p + 32
   set eval1D := eval1DAtWork s vf
@@ -2215,7 +2155,7 @@ private theorem valSound_evalUnaryOp {cfg : EvalConfig} {s : Shape} {op : UnaryO
             exact localContDiff_of_open hUopen hxU (hcd_erf.comp_contDiffOn hcd)
         | asin | acos | asinh | acosh | atanh | gamma | logGamma =>
             simp [evalUnaryOpRaw, Carrier.liftUnaryInterval, Carrier.isSmooth,
-              Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn] at hsmooth0
+              Carrier.nonsmooth, Jet.smooth_ofFn] at hsmooth0
         | recip =>
             have hv0 : ((Carrier.valInterval ds (a.get ⟨0, Nat.zero_lt_succ d⟩)).isPos ||
                 (Carrier.valInterval ds (a.get ⟨0, Nat.zero_lt_succ d⟩)).isNeg) = true := by
@@ -2500,7 +2440,7 @@ private theorem valSound_evalIntegral01 {cfg : EvalConfig} {s : Shape} {x₀ : D
     ValSound cfg cfg.prec s .real x₀
       (let res := evalIntegral01Raw cfg s vf
        if Carrier.isFullySmooth s res then res
-       else Smooth.Optimize.nonsmoothValue s (Carrier.valInterval s res))
+       else Carrier.nonsmooth s (Carrier.valInterval s res))
       (fun y => ∫ t in (0 : ℝ)..1, fDen y t) := by
   dsimp only
   set res := evalIntegral01Raw cfg s vf

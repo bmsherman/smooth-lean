@@ -5,6 +5,7 @@ public meta import Smooth.Lang.Syntax
 public import Smooth.Lang.Denote
 public meta import Smooth.Lang.Denote
 public import Smooth.Lang.Elab
+public meta import Smooth.Tactic.Rat
 public meta import Lean
 
 /-!
@@ -773,9 +774,6 @@ private def mkSTyList (tys : List STy) : Expr :=
   tys.foldr (fun t acc => mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) (mkSTyExpr t) acc)
     mkNilSTy
 
-private def mkRatExpr (q : Rat) : Expr :=
-  mkApp2 (mkConst ``mkRat) (toExpr q.num) (toExpr q.den)
-
 private def mkDenoteEnvNil : Expr :=
   mkConst ``DenoteEnv.nil
 
@@ -795,112 +793,6 @@ private def lookupCtx? (ctx : List (FVarId × STy)) (fid : FVarId) : Option (STy
         | none => none
         | some (σ, mem) =>
             some (σ, mkAppN (mkConst ``Member.there) #[mkSTyExpr σ, τExpr, restExpr, mem])
-
-private partial def evalNatLit? (e : Expr) : MetaM (Option Nat) := do
-  let e := (← instantiateMVars e).consumeMData
-  if let some n := e.rawNatLit? then
-    return some n
-  match_expr e with
-  | Zero.zero _ _ => return some 0
-  | One.one _ _ => return some 1
-  | OfNat.ofNat _ n _ => evalNatLit? n
-  | Nat.succ k => return (← evalNatLit? k).map (· + 1)
-  | HAdd.hAdd _ _ _ _ a b =>
-      let some va ← evalNatLit? a | return none
-      let some vb ← evalNatLit? b | return none
-      return some (va + vb)
-  | HMul.hMul _ _ _ _ a b =>
-      let some va ← evalNatLit? a | return none
-      let some vb ← evalNatLit? b | return none
-      return some (va * vb)
-  | _ =>
-      let e' ← whnf e
-      if e' != e then
-        if let some n := e'.rawNatLit? then
-          return some n
-      return none
-
-private def evalBoolLit? (e : Expr) : MetaM (Option Bool) := do
-  let e := (← instantiateMVars e).consumeMData
-  if e.isConstOf ``Bool.true then return some true
-  if e.isConstOf ``Bool.false then return some false
-  let e' ← whnf e
-  if e'.isConstOf ``Bool.true then return some true
-  if e'.isConstOf ``Bool.false then return some false
-  return none
-
-private partial def evalIntLit? (e : Expr) : MetaM (Option Int) := do
-  let e := (← instantiateMVars e).consumeMData
-  match_expr e with
-  | Int.ofNat n => return (← evalNatLit? n).map Int.ofNat
-  | Int.negSucc n => return (← evalNatLit? n).map Int.negSucc
-  | Zero.zero _ _ => return some 0
-  | One.one _ _ => return some 1
-  | OfNat.ofNat _ n _ => return (← evalNatLit? n).map Int.ofNat
-  | NatCast.natCast _ _ n => return (← evalNatLit? n).map Int.ofNat
-  | Nat.cast _ _ n => return (← evalNatLit? n).map Int.ofNat
-  | Neg.neg _ _ a => return (← evalIntLit? a).map (-·)
-  | HAdd.hAdd _ _ _ _ a b =>
-      let some va ← evalIntLit? a | return none
-      let some vb ← evalIntLit? b | return none
-      return some (va + vb)
-  | HSub.hSub _ _ _ _ a b =>
-      let some va ← evalIntLit? a | return none
-      let some vb ← evalIntLit? b | return none
-      return some (va - vb)
-  | HMul.hMul _ _ _ _ a b =>
-      let some va ← evalIntLit? a | return none
-      let some vb ← evalIntLit? b | return none
-      return some (va * vb)
-  | _ => return none
-
-private partial def evalRatLit? (e : Expr) : MetaM (Option Rat) := do
-  let e := (← instantiateMVars e).consumeMData
-  match_expr e with
-  | Zero.zero _ _ => return some 0
-  | One.one _ _ => return some 1
-  | OfNat.ofNat _ n _ => return (← evalNatLit? n).map (fun k => (k : Rat))
-  | NatCast.natCast _ _ n => return (← evalNatLit? n).map (fun k => (k : Rat))
-  | Nat.cast _ _ n => return (← evalNatLit? n).map (fun k => (k : Rat))
-  | IntCast.intCast _ _ z => return (← evalIntLit? z).map (fun k => (k : Rat))
-  | Int.cast _ _ z => return (← evalIntLit? z).map (fun k => (k : Rat))
-  | OfScientific.ofScientific _ _ m s exp =>
-      let some mv ← evalNatLit? m | return none
-      let some sv ← evalBoolLit? s | return none
-      let some ev ← evalNatLit? exp | return none
-      return some (OfScientific.ofScientific mv sv ev)
-  | mkRat num den =>
-      let some nv ← evalIntLit? num | return none
-      let some dv ← evalNatLit? den | return none
-      return some (mkRat nv dv)
-  | Neg.neg _ _ a => return (← evalRatLit? a).map (-·)
-  | Inv.inv _ _ a => return (← evalRatLit? a).map (·⁻¹)
-  | HAdd.hAdd _ _ _ _ a b =>
-      let some va ← evalRatLit? a | return none
-      let some vb ← evalRatLit? b | return none
-      return some (va + vb)
-  | HSub.hSub _ _ _ _ a b =>
-      let some va ← evalRatLit? a | return none
-      let some vb ← evalRatLit? b | return none
-      return some (va - vb)
-  | HMul.hMul _ _ _ _ a b =>
-      let some va ← evalRatLit? a | return none
-      let some vb ← evalRatLit? b | return none
-      return some (va * vb)
-  | HDiv.hDiv _ _ _ _ a b =>
-      let some va ← evalRatLit? a | return none
-      let some vb ← evalRatLit? b | return none
-      return some (va / vb)
-  | _ => return none
-
-private def mkRatDecideEq (q₁Expr q₂Expr : Expr) : MetaM Expr := do
-  let eqExpr ← mkEq q₁Expr q₂Expr
-  let inst ← synthInstance (mkApp (mkConst ``Decidable) eqExpr)
-  let hTrue ← mkEqRefl (mkConst ``Bool.true)
-  return mkAppN (mkConst ``of_decide_eq_true) #[eqExpr, inst, hTrue]
-
-private def mkRatCastReal (qExpr : Expr) : MetaM Expr :=
-  mkAppOptM ``Rat.cast #[some (mkConst ``Real), none, some qExpr]
 
 private def mkRatLitRes (γExpr envExpr : Expr) (q : Rat) (rExpr hCast : Expr) :
     MetaM RealCoreRes := do

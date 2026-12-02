@@ -344,20 +344,6 @@ def head0 : (pre s : Shape) → Carrier (pre ++ s) → Carrier s
   | [], _, c => c
   | _ :: pre, s, c => head0 pre s (Jet.get c ⟨0, Nat.zero_lt_succ _⟩)
 
-private theorem allUpTo_true {p : Nat → Bool} {n : Nat} :
-    allUpTo p n = true ↔ ∀ k, k < n → p k = true := by
-  induction n with
-  | zero => simp [allUpTo]
-  | succ n ih =>
-      simp only [allUpTo, Bool.and_eq_true, ih]
-      constructor
-      · rintro ⟨hn, hk⟩ k h
-        rcases Nat.lt_succ_iff_lt_or_eq.1 h with hlt | rfl
-        · exact hk k hlt
-        · exact hn
-      · intro h
-        exact ⟨h n (Nat.lt_succ_self n), fun k hk => h k (Nat.lt_succ_of_lt hk)⟩
-
 private theorem fs_iff {d : Nat} {ds : Shape} (j : Carrier (d :: ds)) :
     Carrier.isFullySmooth (d :: ds) j = true ↔
       j.smooth = true ∧ ∀ k : Fin (d + 1), Carrier.isFullySmooth ds (j.get k) = true :=
@@ -393,29 +379,12 @@ private theorem head0_liftPrefix (ext s : Shape) (c : Carrier s) :
         (Carrier.liftPrefix (d :: ds) s c) ⟨0, Nat.zero_lt_succ d⟩) = c
       rw [get0_liftPrefix, ih]
 
-private theorem nonsmoothValue_not_fs (d : Nat) (ds : Shape) (I : SInterval) :
-    Carrier.isFullySmooth (d :: ds) (Smooth.Optimize.nonsmoothValue (d :: ds) I) = false := by
-  cases ds <;> simp [Carrier.isFullySmooth, Smooth.Optimize.nonsmoothValue, Jet.smooth_ofFn]
-
-private theorem head0_nonsmoothValue (pre s : Shape) (I : SInterval) :
-    head0 pre s (Smooth.Optimize.nonsmoothValue (pre ++ s) I) =
-      Smooth.Optimize.nonsmoothValue s I := by
+private theorem head0_nonsmooth (pre s : Shape) (I : SInterval) :
+    head0 pre s (Carrier.nonsmooth (pre ++ s) I) = Carrier.nonsmooth s I := by
   induction pre with
   | nil => rfl
   | cons x pre ih =>
-      simpa [head0, Smooth.Optimize.nonsmoothValue, Jet.get_ofFn] using ih
-
-private theorem head0_nonsmoothCarrier (pre s : Shape) (I : SInterval) :
-    head0 pre s (Smooth.Integral.nonsmoothCarrier (pre ++ s) I) =
-      Smooth.Integral.nonsmoothCarrier s I := by
-  induction pre with
-  | nil => rfl
-  | cons x pre ih =>
-      simpa [head0, Smooth.Integral.nonsmoothCarrier, Jet.get_ofFn] using ih
-
-private theorem nonsmoothCarrier_not_fs (d : Nat) (ds : Shape) (I : SInterval) :
-    Carrier.isFullySmooth (d :: ds) (Smooth.Integral.nonsmoothCarrier (d :: ds) I) = false := by
-  cases ds <;> rfl
+      simpa [head0, Carrier.nonsmooth, Jet.get_ofFn] using ih
 
 private theorem head0_add (pre s : Shape) (a b : Carrier (pre ++ s)) :
     head0 pre s (Carrier.add (pre ++ s) a b) =
@@ -512,7 +481,7 @@ private theorem tqc_nonsmooth {p n d : Nat} {ds : Shape} {a b : Int}
       Smooth.Integral.jetAndSubJetsSmooth cell) = true)
     (hc : ¬ (Jet.get (α := Carrier (d :: ds)) cell ⟨0, Nat.zero_lt_succ (n + 1)⟩).smooth = true) :
     Smooth.Integral.taylorQuadCellCarrier p n (d :: ds) a b mid cell =
-      Smooth.Integral.nonsmoothCarrier (d :: ds) (Smooth.Integral.riemannCell p a b
+      Carrier.nonsmooth (d :: ds) (Smooth.Integral.riemannCell p a b
         (Carrier.valInterval (d :: ds)
           (Jet.get (α := Carrier (d :: ds)) cell ⟨0, Nat.zero_lt_succ (n + 1)⟩))) :=
   (ite_eq_right h).trans (ite_eq_right hc)
@@ -539,7 +508,7 @@ private theorem fs_taylorCell_base {p n : Nat} {a b : Int} (s : Shape)
             ⟨0, Nat.zero_lt_succ (n + 1)⟩).smooth = true
         · rw [tqc_riemann hsm hc] at h
           exact fs_riemann h
-        · rw [tqc_nonsmooth hsm hc, nonsmoothCarrier_not_fs] at h
+        · rw [tqc_nonsmooth hsm hc, Carrier.isFullySmooth_nonsmooth] at h
           exact Bool.noConfusion h
 
 private theorem fs_taylorCell {p n : Nat} {a b : Int} (pre : Shape) (d : Nat) (ds : Shape)
@@ -568,19 +537,19 @@ private theorem fs_taylorCell {p n : Nat} {a b : Int} (pre : Shape) (d : Nat) (d
           rw [head0_riemann] at h2
           exact fs_riemann h2
         · rw [tqc_nonsmooth hsm hc] at h
-          simp only [Smooth.Integral.nonsmoothCarrier, Jet.get_ofFn] at h
-          have hn := head0_nonsmoothCarrier pre (d :: ds)
+          simp only [Carrier.nonsmooth, Jet.get_ofFn] at h
+          have hn := head0_nonsmooth pre (d :: ds)
             (Smooth.Integral.riemannCell p a b (Carrier.valInterval (x :: R)
               (Jet.get (α := Carrier (x :: R)) cell ⟨0, Nat.zero_lt_succ (n + 1)⟩)))
           have h3 := (congrArg (Carrier.isFullySmooth (d :: ds)) hn).symm.trans h
-          rw [nonsmoothCarrier_not_fs] at h3
+          rw [Carrier.isFullySmooth_nonsmooth] at h3
           exact Bool.noConfusion h3
 
 private theorem head_of_eq_ns {pre : Shape} {d : Nat} {ds : Shape} {c : Carrier (pre ++ d :: ds)}
-    {I : SInterval} (e : c = Smooth.Optimize.nonsmoothValue (pre ++ d :: ds) I) :
+    {I : SInterval} (e : c = Carrier.nonsmooth (pre ++ d :: ds) I) :
     Carrier.isFullySmooth (d :: ds) (head0 pre (d :: ds) c) = false := by
-  rw [e, head0_nonsmoothValue]
-  exact nonsmoothValue_not_fs d ds I
+  rw [e, head0_nonsmooth]
+  exact Carrier.isFullySmooth_nonsmooth d ds I
 
 private theorem not_fs_of_head {pre : Shape} {d : Nat} {ds : Shape} {c : Carrier (pre ++ d :: ds)}
     (h : Carrier.isFullySmooth (d :: ds) (head0 pre (d :: ds) c) = false) :
@@ -592,14 +561,14 @@ private theorem not_fs_of_head {pre : Shape} {d : Nat} {ds : Shape} {c : Carrier
 
 private theorem evalUnary_ns (cfg : EvalConfig) (op : UnaryOp) {D : Nat} {Ds : Shape}
     (a : Carrier (D :: Ds)) (ha : Carrier.isFullySmooth (D :: Ds) a = false) :
-    evalUnaryOp cfg (D :: Ds) op a = Smooth.Optimize.nonsmoothValue (D :: Ds)
+    evalUnaryOp cfg (D :: Ds) op a = Carrier.nonsmooth (D :: Ds)
       (evalUnaryOpRaw cfg [] op (Carrier.valInterval (D :: Ds) a)) := by
   simp [evalUnaryOp, ha]
 
 private theorem evalBinary_ns (cfg : EvalConfig) (op : BinaryOp)
     (hop : op ≠ .max ∧ op ≠ .min) {D : Nat} {Ds : Shape} (a b : Carrier (D :: Ds))
     (hab : (Carrier.isFullySmooth (D :: Ds) a && Carrier.isFullySmooth (D :: Ds) b) = false) :
-    evalBinaryOp cfg (D :: Ds) op a b = Smooth.Optimize.nonsmoothValue (D :: Ds)
+    evalBinaryOp cfg (D :: Ds) op a b = Carrier.nonsmooth (D :: Ds)
       (evalBinaryOpRaw cfg [] op (Carrier.valInterval (D :: Ds) a)
         (Carrier.valInterval (D :: Ds) b)) := by
   cases op with
@@ -609,7 +578,7 @@ private theorem evalBinary_ns (cfg : EvalConfig) (op : BinaryOp)
 
 private theorem evalPow_ns (p : Nat) (n : Nat) {D : Nat} {Ds : Shape} (a : Carrier (D :: Ds))
     (ha : Carrier.isFullySmooth (D :: Ds) a = false) :
-    evalPowNat p (D :: Ds) a (n + 1) = Smooth.Optimize.nonsmoothValue (D :: Ds)
+    evalPowNat p (D :: Ds) a (n + 1) = Carrier.nonsmooth (D :: Ds)
       (SInterval.pow p (Carrier.valInterval (D :: Ds) a) (n + 1)) := by
   simp [evalPowNat, ha]
 
@@ -660,39 +629,6 @@ private theorem flag_pow {cfg : EvalConfig} {Γ : List STy} (n : Nat) {a : Term 
           exact head_of_eq_ns (pre := x :: p)
             (evalPow_ns cfg.prec n (D := x) (Ds := p ++ d :: ds) _ ha)
 
-private theorem partition_ne_nil (p depth : Nat) :
-    Smooth.Integral.uniformPartition depth 0 (BinaryGrid.scale p) ≠ [] := by
-  have hpart := Smooth.Integral.isValidPartition_uniformPartition depth (BinaryGrid.scale_pos p).le
-  intro hemp
-  rw [hemp] at hpart
-  simp only [Smooth.Integral.isValidPartition, decide_eq_true_eq] at hpart
-  have hpos := BinaryGrid.scale_pos p
-  omega
-
-private theorem raw_zero {cfg : EvalConfig} {s : Shape}
-    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)} (h : cfg.quadOrder = 0) :
-    evalIntegral01Raw cfg s vf =
-      Smooth.Integral.integral01Carrier cfg.prec cfg.quadDepth s
-        (fun I => vf [] (Carrier.ofSInterval s I)) := by
-  rcases cfg with ⟨_, _, _, _, _, _, _, _, _, _, _⟩
-  simp only at h
-  subst h
-  rfl
-
-private theorem raw_succ {cfg : EvalConfig} {s : Shape}
-    {vf : (ext : Shape) → Carrier (ext ++ s) → Carrier (ext ++ s)} {q : Nat}
-    (h : cfg.quadOrder = q + 1) :
-    evalIntegral01Raw cfg s vf =
-      Smooth.Integral.integral01TaylorCarrier cfg.prec (q + 1) cfg.quadDepth s
-        (fun a b => vf [q + 1]
-          (Carrier.varBox cfg.prec (q + 1) (Smooth.Integral.midInterval a b)))
-        (fun a b => vf [q + 1 + 1]
-          (Carrier.varBox cfg.prec (q + 1 + 1) ⟨.finite a, .finite b⟩)) := by
-  rcases cfg with ⟨_, _, _, _, _, _, _, _, _, _, _⟩
-  simp only at h
-  subst h
-  rfl
-
 private theorem fs_integralTaylor {p n depth : Nat} (pre : Shape) (d : Nat) (ds : Shape)
     (fMid : Int → Int → Carrier (n :: (pre ++ d :: ds)))
     (fCell : Int → Int → Carrier ((n + 1) :: (pre ++ d :: ds)))
@@ -731,14 +667,15 @@ private theorem flag_integral {cfg : EvalConfig} {Γ : List STy} {b : Term (.rea
         exact ite_eq_left hf
       rwa [he] at hfs
     · have he : eval cfg (pre ++ d :: ds) (.integral01 (.lam b)) env =
-          Smooth.Optimize.nonsmoothValue (pre ++ d :: ds) (Carrier.valInterval (pre ++ d :: ds)
+          Carrier.nonsmooth (pre ++ d :: ds) (Carrier.valInterval (pre ++ d :: ds)
             (evalIntegral01Raw cfg (pre ++ d :: ds) (eval cfg (pre ++ d :: ds) (.lam b) env))) := by
         exact ite_eq_right hf
       exact absurd (head_of_eq_ns he) hne
-  obtain ⟨c, hc⟩ := List.exists_mem_of_ne_nil _ (partition_ne_nil cfg.prec cfg.quadDepth)
+  obtain ⟨c, hc⟩ := List.exists_mem_of_ne_nil _
+    (Smooth.Integral.uniformPartition_ne_nil cfg.quadDepth 0 (BinaryGrid.scale cfg.prec))
   cases hqo : cfg.quadOrder with
   | zero =>
-      rw [raw_zero hqo] at hres
+      rw [evalIntegral01Raw_zero hqo] at hres
       have hstep := fs_foldl_add pre (d :: ds)
         (fun c : Int × Int => Smooth.Integral.riemannCellCarrier cfg.prec (pre ++ d :: ds) c.1 c.2
           (eval cfg (pre ++ d :: ds) (.lam b) env [] (Carrier.ofSInterval (pre ++ d :: ds)
@@ -754,7 +691,7 @@ private theorem flag_integral {cfg : EvalConfig} {Γ : List STy} {b : Term (.rea
       have hfalse := ih pre (.there m) _ hb hlook
       exact Bool.noConfusion (hbody.symm.trans hfalse)
   | succ q =>
-      rw [raw_succ hqo] at hres
+      rw [evalIntegral01Raw_succ hqo] at hres
       have hstep := fs_integralTaylor pre d ds _ _ hres c hc
       have hlook : Carrier.isFullySmooth (d :: ds) (head0 ((q + 1 + 1) :: pre) (d :: ds)
           ((EvalEnv.cons (τ := .real) (Carrier.varBox cfg.prec (q + 1 + 1) ⟨.finite c.1, .finite c.2⟩ :

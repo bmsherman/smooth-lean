@@ -445,35 +445,14 @@ theorem lstep_sound {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi
         ring
 
 /-- Runs `N + 1` Lohner steps. -/
-def lrun (σ : Scheme n) (lo hi : Fin n → ℚ) : ℕ → LSt → Option LSt
-  | 0, S => lstep σ lo hi S
-  | N + 1, S =>
-      match lstep σ lo hi S with
-      | some S₁ => lrun σ lo hi N S₁
-      | none => none
+def lrun (σ : Scheme n) (lo hi : Fin n → ℚ) : ℕ → LSt → Option LSt :=
+  runSteps (lstep σ lo hi)
 
 theorem lrun_reach {f : Fin n → MExpr n} {h : ℚ} {p prec fuel : ℕ} {lo hi : Fin n → ℚ}
     (hh : 0 ≤ h) (N : ℕ) {S S' : LSt}
     (hr : lrun (Scheme.ofField f h p prec fuel) lo hi N S = some S') :
-    Reach f (((N + 1 : ℕ) : ℝ) * h) lo hi (InL S) (InL S') := by
-  have hh' : (0 : ℝ) ≤ h := by exact_mod_cast hh
-  induction N generalizing S with
-  | zero =>
-      intro x₀ hx₀
-      simpa using lstep_sound hh hr hx₀
-  | succ N ih =>
-      rw [lrun] at hr
-      cases hst : lstep (Scheme.ofField f h p prec fuel) lo hi S with
-      | none => simp [hst] at hr
-      | some S₁ =>
-          simp only [hst] at hr
-          have hstep : Reach f h lo hi (InL S) (InL S₁) := fun x₀ hx₀ => lstep_sound hh hst hx₀
-          have hT : (0 : ℝ) ≤ ((N + 1 : ℕ) : ℝ) * h := by positivity
-          have hc := Reach.trans hh' hT hstep (ih hr)
-          have e : (h : ℝ) + ((N + 1 : ℕ) : ℝ) * h = ((N + 1 + 1 : ℕ) : ℝ) * h := by
-            push_cast
-            ring
-          rwa [e] at hc
+    Reach f (((N + 1 : ℕ) : ℝ) * h) lo hi (InL S) (InL S') :=
+  runSteps_reach hh (fun hst _ hx₀ => lstep_sound hh hst hx₀) N hr
 
 /-- Checks that a Lohner run from `S` ends exactly at the checkpoint `T`. It compares fields
 directly so that `decide +kernel` works across module boundaries. -/

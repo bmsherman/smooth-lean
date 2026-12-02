@@ -7,6 +7,7 @@ public import Mathlib.Tactic.FinCases
 public import Mathlib.Tactic.Linarith
 public import Mathlib.Tactic.NormNum
 public import Mathlib.Tactic.CasesM
+public meta import Smooth.Tactic.Rat
 public meta import Lean
 
 @[expose] public section
@@ -66,58 +67,8 @@ public meta section
 open Lean Meta Elab Tactic
 
 /-- Evaluates a closed rational expression over `ℝ` (including scientific decimal literals and casts). -/
-partial def constQ? (e : Expr) : MetaM (Option Rat) := do
-  let e ← instantiateMVars e
-  let e := e.consumeMData
-  match e.getAppFnArgs with
-  | (``OfNat.ofNat, #[_, n, _]) =>
-      match (← whnf n) with
-      | .lit (.natVal v) => return some (v : Rat)
-      | _ => return none
-  | (``Zero.zero, _) => return some 0
-  | (``One.one, _) => return some 1
-  | (``OfScientific.ofScientific, #[_, _, m, s, exp]) =>
-      let some mv ← natLit? m | return none
-      let some sv ← boolLit? s | return none
-      let some ev ← natLit? exp | return none
-      return some (OfScientific.ofScientific mv sv ev)
-  | (``NatCast.natCast, #[_, _, a]) | (``Nat.cast, #[_, _, a])
-  | (``IntCast.intCast, #[_, _, a]) | (``Int.cast, #[_, _, a])
-  | (``RatCast.ratCast, #[_, _, a]) | (``Rat.cast, #[_, _, a]) =>
-      constQ? a
-  | (``Int.ofNat, #[n]) => return (← natLit? n).map fun v => (v : Rat)
-  | (``Int.negSucc, #[n]) => return (← natLit? n).map fun v => -((v + 1 : Nat) : Rat)
-  | (``Neg.neg, #[_, _, a]) => return (← constQ? a).map (- ·)
-  | (``Inv.inv, #[_, _, a]) =>
-      match ← constQ? a with
-      | some q => return if q = 0 then none else some q⁻¹
-      | none => return none
-  | (``HAdd.hAdd, #[_, _, _, _, a, b]) => return binary (· + ·) (← constQ? a) (← constQ? b)
-  | (``HSub.hSub, #[_, _, _, _, a, b]) => return binary (· - ·) (← constQ? a) (← constQ? b)
-  | (``HMul.hMul, #[_, _, _, _, a, b]) => return binary (· * ·) (← constQ? a) (← constQ? b)
-  | (``HDiv.hDiv, #[_, _, _, _, a, b]) =>
-      match ← constQ? a, ← constQ? b with
-      | some p, some q => return if q = 0 then none else some (p / q)
-      | _, _ => return none
-  | (``HPow.hPow, #[_, _, _, _, a, k]) =>
-      match ← constQ? a, ← natLit? k with
-      | some p, some m => return some (p ^ m)
-      | _, _ => return none
-  | _ => return none
-where
-  binary (g : Rat → Rat → Rat) (a b : Option Rat) : Option Rat :=
-    match a, b with
-    | some p, some q => some (g p q)
-    | _, _ => none
-  natLit? (n : Expr) : MetaM (Option Nat) := do
-    match (← whnf n) with
-    | .lit (.natVal v) => return some v
-    | e' => return e'.nat?
-  boolLit? (b : Expr) : MetaM (Option Bool) := do
-    match (← whnf b) with
-    | .const ``Bool.true _ => return some true
-    | .const ``Bool.false _ => return some false
-    | _ => return none
+def constQ? (e : Expr) : MetaM (Option Rat) :=
+  Smooth.Tactic.evalRatLit? e (rejectZeroDiv := true)
 
 /-- A rational as a term of type `ℚ`. -/
 def ratSyntax (q : Rat) : MetaM Term := do

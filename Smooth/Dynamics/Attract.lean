@@ -194,14 +194,15 @@ theorem attract {V : MExpr n} {f : Fin n → MExpr n} {α level : ℚ} {ρ : Fin
   refine ⟨hbox, hdec.trans ?_⟩
   exact mul_le_mul_of_nonneg_right hInv.2 (Real.exp_pos _).le
 
-/-- Checks that a state's box lies in the region. -/
-def entersCheck (V : MExpr n) (level : ℚ) (ρ : Fin n → ℚ) (fuel : ℕ) (S : St) : Bool :=
-  inBounds (fun i => -ρ i) ρ (cOf S) (rOf S) && posBox (.sub (.const level) V) fuel (cOf S) (rOf S)
+/-- Checks that an arbitrary box `(c, r)` lies inside the Lyapunov invariant region
+    `∀ i, |x i| ≤ ρ i ∧ V(x) < level` (usable by both `Flow` and `Zonotope`). -/
+def entersBoxCheck (V : MExpr n) (level : ℚ) (ρ c r : Fin n → ℚ) (fuel : ℕ) : Bool :=
+  inBounds (fun i => -ρ i) ρ c r && posBox (.sub (.const level) V) fuel c r
 
-theorem inv_of_entersCheck {V : MExpr n} {level : ℚ} {ρ : Fin n → ℚ} {fuel : ℕ} {S : St}
-    (h : entersCheck V level ρ fuel S = true) {x : Fin n → ℝ} (hx : InSt S x) :
+theorem inv_of_entersBoxCheck {V : MExpr n} {level : ℚ} {ρ c r : Fin n → ℚ} {fuel : ℕ}
+    (h : entersBoxCheck V level ρ c r fuel = true) {x : Fin n → ℝ} (hx : InBox c r x) :
     Inv V level ρ x := by
-  simp only [entersCheck, Bool.and_eq_true] at h
+  simp only [entersBoxCheck, Bool.and_eq_true] at h
   refine ⟨fun i => ?_, ?_⟩
   · have hw := within_of_inBounds h.1 hx i
     simp only [Rat.cast_neg] at hw
@@ -209,6 +210,15 @@ theorem inv_of_entersCheck {V : MExpr n} {level : ℚ} {ρ : Fin n → ℚ} {fue
   · have hp := posBox_sound h.2 hx
     simp only [MExpr.denote] at hp
     linarith
+
+/-- Checks that a `Flow.St` box lies in the region. -/
+def entersCheck (V : MExpr n) (level : ℚ) (ρ : Fin n → ℚ) (fuel : ℕ) (S : St) : Bool :=
+  entersBoxCheck V level ρ (cOf S) (rOf S) fuel
+
+theorem inv_of_entersCheck {V : MExpr n} {level : ℚ} {ρ : Fin n → ℚ} {fuel : ℕ} {S : St}
+    (h : entersCheck V level ρ fuel S = true) {x : Fin n → ℝ} (hx : InSt S x) :
+    Inv V level ρ x :=
+  inv_of_entersBoxCheck h hx
 
 /-- Weakens the target of a reachability statement. -/
 theorem Reach.mono_right {f : Fin n → MExpr n} {T : ℝ} {lo hi : Fin n → ℚ}

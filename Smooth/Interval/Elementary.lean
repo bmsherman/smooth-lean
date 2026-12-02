@@ -64,6 +64,122 @@ theorem mem_pi (p terms : Nat) : mem p Real.pi (pi p terms) := by
 /-- Default Taylor degree chosen from binary precision `p`. -/
 def defaultTerms (p : Nat) : Nat := p / 2 + 8
 
+private theorem toRatInterval_self_containsReal (p : Nat) (a : Int) :
+    (toRatInterval p a a).ContainsReal some (BinaryGrid.toRat p a : ℝ) := by
+  rw [containsReal_some_iff]
+  simp [toRatInterval]
+
+/-- Lift a total rational-interval enclosure to `SInterval` with global `fallback` on rays. -/
+def liftRatTotal (p : Nat)
+    (fBounds : FloatLib.Numerics.Interval ℚ → FloatLib.Numerics.Interval ℚ)
+    (fallback : SInterval) (I : SInterval) : SInterval :=
+  if I.isEmpty then empty
+  else
+    match I with
+    | ⟨.finite a, .finite b⟩ => ofRatInterval p (fBounds (toRatInterval p a b))
+    | _ => fallback
+
+theorem mem_liftRatTotal {p : Nat} {f : ℝ → ℝ}
+    {fBounds : FloatLib.Numerics.Interval ℚ → FloatLib.Numerics.Interval ℚ}
+    {fallback I : SInterval} {x : ℝ} (hx : mem p x I)
+    (hfin : ∀ J : FloatLib.Numerics.Interval ℚ, J.ContainsReal some x →
+      (fBounds J).ContainsReal some (f x))
+    (hfb : mem p (f x) fallback) :
+    mem p (f x) (liftRatTotal p fBounds fallback I) := by
+  unfold liftRatTotal
+  by_cases hemp : I.isEmpty = true
+  · exact False.elim (not_mem_of_isEmpty hemp hx)
+  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
+  split
+  · rename_i a b
+    exact mem_ofRatInterval (hfin (toRatInterval p a b) (toRatInterval_containsReal hx))
+  · exact hfb
+
+/-- Lift a partial rational-interval enclosure (`Option`) to `SInterval` with `fallback`. -/
+def liftRatPartial (p : Nat)
+    (fBounds : FloatLib.Numerics.Interval ℚ → Option (FloatLib.Numerics.Interval ℚ))
+    (fallback : SInterval) (I : SInterval) : SInterval :=
+  if I.isEmpty then empty
+  else
+    match I with
+    | ⟨.finite a, .finite b⟩ =>
+        match fBounds (toRatInterval p a b) with
+        | some K => ofRatInterval p K
+        | none => fallback
+    | _ => fallback
+
+theorem mem_liftRatPartial {p : Nat} {f : ℝ → ℝ}
+    {fBounds : FloatLib.Numerics.Interval ℚ → Option (FloatLib.Numerics.Interval ℚ)}
+    {fallback I : SInterval} {x : ℝ} (hx : mem p x I)
+    (hfin : ∀ (J K : FloatLib.Numerics.Interval ℚ), fBounds J = some K →
+      J.ContainsReal some x → K.ContainsReal some (f x))
+    (hfb : mem p (f x) fallback) :
+    mem p (f x) (liftRatPartial p fBounds fallback I) := by
+  unfold liftRatPartial
+  by_cases hemp : I.isEmpty = true
+  · exact False.elim (not_mem_of_isEmpty hemp hx)
+  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
+  split
+  · rename_i a b
+    match h : fBounds (toRatInterval p a b) with
+    | some K => exact mem_ofRatInterval (hfin (toRatInterval p a b) K h (toRatInterval_containsReal hx))
+    | none => exact hfb
+  · exact hfb
+
+/-- Lift a monotone total rational-interval enclosure to `SInterval` with global bounds
+    `[loBound, hiBound]`, preserving sharp ray bounds on `[a, +∞)` and `(-∞, b]`. -/
+def liftRatMono (p : Nat)
+    (fBounds : FloatLib.Numerics.Interval ℚ → FloatLib.Numerics.Interval ℚ)
+    (loBound hiBound : EBound) (I : SInterval) : SInterval :=
+  if I.isEmpty then empty
+  else
+    match I with
+    | ⟨.finite a, .finite b⟩ => ofRatInterval p (fBounds (toRatInterval p a b))
+    | ⟨.finite a, .posInf⟩ =>
+        let J := fBounds (toRatInterval p a a)
+        ⟨.finite (BinaryGrid.enclose p J.lo).lo, hiBound⟩
+    | ⟨.negInf, .finite b⟩ =>
+        let J := fBounds (toRatInterval p b b)
+        ⟨loBound, .finite (BinaryGrid.enclose p J.hi).hi⟩
+    | _ => ⟨loBound, hiBound⟩
+
+theorem mem_liftRatMono {p : Nat} {f : ℝ → ℝ}
+    {fBounds : FloatLib.Numerics.Interval ℚ → FloatLib.Numerics.Interval ℚ}
+    {loBound hiBound : EBound} {I : SInterval} {x : ℝ} (hx : mem p x I)
+    (hmono : Monotone f)
+    (hfin : ∀ (J : FloatLib.Numerics.Interval ℚ) (y : ℝ), J.ContainsReal some y →
+      (fBounds J).ContainsReal some (f y))
+    (hrange : mem p (f x) ⟨loBound, hiBound⟩) :
+    mem p (f x) (liftRatMono p fBounds loBound hiBound I) := by
+  unfold liftRatMono
+  by_cases hemp : I.isEmpty = true
+  · exact False.elim (not_mem_of_isEmpty hemp hx)
+  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
+  split
+  · rename_i a b
+    exact mem_ofRatInterval (hfin (toRatInterval p a b) x (toRatInterval_containsReal hx))
+  · rename_i a
+    have hax : (BinaryGrid.toRat p a : ℝ) ≤ x := by
+      have := hx.1; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
+    have hfa := (containsReal_some_iff _ _).1
+      (hfin (toRatInterval p a a) _ (toRatInterval_self_containsReal p a))
+    have hlo := (BinaryGrid.containsReal_iff p _ _).1
+      (BinaryGrid.containsReal_enclose p (fBounds (toRatInterval p a a)).lo)
+    refine ⟨?_, hrange.2⟩
+    simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+    exact hlo.1.trans (hfa.1.trans (hmono hax))
+  · rename_i b
+    have hxb : x ≤ (BinaryGrid.toRat p b : ℝ) := by
+      have := hx.2; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
+    have hfb := (containsReal_some_iff _ _).1
+      (hfin (toRatInterval p b b) _ (toRatInterval_self_containsReal p b))
+    have hhi := (BinaryGrid.containsReal_iff p _ _).1
+      (BinaryGrid.containsReal_enclose p (fBounds (toRatInterval p b b)).hi)
+    refine ⟨hrange.1, ?_⟩
+    simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+    exact ((hmono hxb).trans hfb.2).trans hhi.2
+  · exact hrange
+
 /-- Interval `exp` preserving sharp ray bounds on `(-∞, b]` and `[a, +∞)`. -/
 def exp (p terms : Nat) (I : SInterval) : SInterval :=
   if I.isEmpty then empty
@@ -167,6 +283,37 @@ theorem mem_log {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
       exact mem_realLine p (Real.log x)
   · exact mem_realLine p (Real.log x)
 
+/-- Upper-bounded `sqrt` enclosure for `x ≤ b`: `[0, √b]` when `b ≥ 0`, else `[0, 0]`. -/
+def sqrtUpperRay (p : Nat) (b : Int) : SInterval :=
+  if 0 ≤ b then
+    let hi := (sqrtPointBounds (BinaryGrid.toRat p b) p).hi
+    ⟨.finite 0, .finite (BinaryGrid.enclose p hi).hi⟩
+  else zero
+
+private theorem mem_sqrtUpperRay {p : Nat} {b : Int} {x : ℝ}
+    (hxb : x ≤ BinaryGrid.value p b) : mem p (Real.sqrt x) (sqrtUpperRay p b) := by
+  unfold sqrtUpperRay
+  by_cases hb : 0 ≤ b
+  · simp only [hb, ↓reduceIte]
+    have hxb' : x ≤ (BinaryGrid.toRat p b : ℝ) := by rwa [BinaryGrid.cast_toRat]
+    have hbq : (0 : ℚ) ≤ BinaryGrid.toRat p b := by
+      have hnn : (0 : ℝ) ≤ BinaryGrid.value p b := by
+        simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 b).2 hb
+      rw [← BinaryGrid.cast_toRat] at hnn
+      exact_mod_cast hnn
+    have hpt := (containsReal_some_iff _ _).1 (containsReal_sqrtPointBounds (BinaryGrid.toRat p b) p hbq)
+    have hhi := (BinaryGrid.containsReal_iff p _ _).1
+      (BinaryGrid.containsReal_enclose p (sqrtPointBounds (BinaryGrid.toRat p b) p).hi)
+    refine ⟨?_, ?_⟩
+    · simp only [EBound.toEReal_finite, BinaryGrid.value_zero]
+      exact_mod_cast Real.sqrt_nonneg x
+    · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+      exact (Real.sqrt_le_sqrt hxb').trans (hpt.2.trans hhi.2)
+  · simp only [hb, ↓reduceIte]
+    have hb0 : BinaryGrid.value p b ≤ 0 := by
+      simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p b 0).2 (by omega)
+    rw [mem_zero_iff, Real.sqrt_eq_zero_of_nonpos (hxb.trans hb0)]
+
 /-- Interval `sqrt`, always bounded below by `0` since `Real.sqrt x ≥ 0` on all of `ℝ`. -/
 def sqrt (p : Nat) (I : SInterval) : SInterval :=
   if I.isEmpty then empty
@@ -175,21 +322,13 @@ def sqrt (p : Nat) (I : SInterval) : SInterval :=
     | ⟨.finite a, .finite b⟩ =>
         match sqrtBounds? (toRatInterval p a b) p with
         | some K => ofRatInterval p K
-        | none =>
-            if 0 ≤ b then
-              let hi := (sqrtPointBounds (BinaryGrid.toRat p b) p).hi
-              ⟨.finite 0, .finite (BinaryGrid.enclose p hi).hi⟩
-            else zero
+        | none => sqrtUpperRay p b
     | ⟨.finite a, .posInf⟩ =>
         if 0 ≤ a then
           let lo := (sqrtPointBounds (BinaryGrid.toRat p a) p).lo
           ⟨.finite (BinaryGrid.enclose p lo).lo, .posInf⟩
         else nonnegRay
-    | ⟨.negInf, .finite b⟩ =>
-        if 0 ≤ b then
-          let hi := (sqrtPointBounds (BinaryGrid.toRat p b) p).hi
-          ⟨.finite 0, .finite (BinaryGrid.enclose p hi).hi⟩
-        else zero
+    | ⟨.negInf, .finite b⟩ => sqrtUpperRay p b
     | _ => nonnegRay
 
 theorem mem_sqrt {p : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
@@ -204,30 +343,8 @@ theorem mem_sqrt {p : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
     | some K =>
         exact mem_ofRatInterval (containsReal_sqrtBounds? hsq (toRatInterval_containsReal hx))
     | none =>
-        by_cases hb : 0 ≤ b
-        · simp only [hb, ↓reduceIte]
-          have hxb : x ≤ (BinaryGrid.toRat p b : ℝ) := by
-            have := hx.2; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
-          have hbq : (0 : ℚ) ≤ BinaryGrid.toRat p b := by
-            have hnn : (0 : ℝ) ≤ BinaryGrid.value p b := by
-              simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 b).2 hb
-            rw [← BinaryGrid.cast_toRat] at hnn
-            exact_mod_cast hnn
-          have hpt := (containsReal_some_iff _ _).1 (containsReal_sqrtPointBounds (BinaryGrid.toRat p b) p hbq)
-          have hhi := (BinaryGrid.containsReal_iff p _ _).1
-            (BinaryGrid.containsReal_enclose p (sqrtPointBounds (BinaryGrid.toRat p b) p).hi)
-          refine ⟨?_, ?_⟩
-          · simp only [EBound.toEReal_finite, BinaryGrid.value_zero]
-            exact_mod_cast Real.sqrt_nonneg x
-          · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
-            exact (Real.sqrt_le_sqrt hxb).trans (hpt.2.trans hhi.2)
-        · simp only [hb, ↓reduceIte]
-          have hxb : x ≤ 0 := by
-            have := hx.2; simp at this
-            have hb0 : BinaryGrid.value p b ≤ 0 := by
-              simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p b 0).2 (by omega)
-            exact this.trans hb0
-          rw [mem_zero_iff, Real.sqrt_eq_zero_of_nonpos hxb]
+        have hxb : x ≤ BinaryGrid.value p b := by simpa using hx.2
+        exact mem_sqrtUpperRay hxb
   · rename_i a
     by_cases ha : 0 ≤ a
     · simp only [ha, ↓reduceIte]
@@ -249,30 +366,8 @@ theorem mem_sqrt {p : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
       simp only [nonnegRay, EBound.toEReal_finite, BinaryGrid.value_zero]
       exact_mod_cast Real.sqrt_nonneg x
   · rename_i b
-    by_cases hb : 0 ≤ b
-    · simp only [hb, ↓reduceIte]
-      have hxb : x ≤ (BinaryGrid.toRat p b : ℝ) := by
-        have := hx.2; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
-      have hbq : (0 : ℚ) ≤ BinaryGrid.toRat p b := by
-        have hnn : (0 : ℝ) ≤ BinaryGrid.value p b := by
-          simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p 0 b).2 hb
-        rw [← BinaryGrid.cast_toRat] at hnn
-        exact_mod_cast hnn
-      have hpt := (containsReal_some_iff _ _).1 (containsReal_sqrtPointBounds (BinaryGrid.toRat p b) p hbq)
-      have hhi := (BinaryGrid.containsReal_iff p _ _).1
-        (BinaryGrid.containsReal_enclose p (sqrtPointBounds (BinaryGrid.toRat p b) p).hi)
-      refine ⟨?_, ?_⟩
-      · simp only [EBound.toEReal_finite, BinaryGrid.value_zero]
-        exact_mod_cast Real.sqrt_nonneg x
-      · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
-        exact (Real.sqrt_le_sqrt hxb).trans (hpt.2.trans hhi.2)
-    · simp only [hb, ↓reduceIte]
-      have hxb : x ≤ 0 := by
-        have := hx.2; simp at this
-        have hb0 : BinaryGrid.value p b ≤ 0 := by
-          simpa [BinaryGrid.value_zero] using (BinaryGrid.value_le_value_iff p b 0).2 (by omega)
-        exact this.trans hb0
-      rw [mem_zero_iff, Real.sqrt_eq_zero_of_nonpos hxb]
+    have hxb : x ≤ BinaryGrid.value p b := by simpa using hx.2
+    exact mem_sqrtUpperRay hxb
   · refine ⟨?_, by simp [nonnegRay]⟩
     simp only [nonnegRay, EBound.toEReal_finite, BinaryGrid.value_zero]
     exact_mod_cast Real.sqrt_nonneg x
@@ -287,247 +382,95 @@ theorem mem_unitSym {p : Nat} {x : ℝ} (h1 : -1 ≤ x) (h2 : x ≤ 1) : mem p x
 
 /-- Interval `sin`, always bounded in `[-1, 1]`. -/
 def sin (p terms : Nat) (I : SInterval) : SInterval :=
-  if I.isEmpty then empty
-  else
-    match I with
-    | ⟨.finite a, .finite b⟩ => ofRatInterval p (sinBounds (toRatInterval p a b) terms)
-    | _ => unitSym p
+  liftRatTotal p (fun J => sinBounds J terms) (unitSym p) I
 
 theorem mem_sin {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
-    mem p (Real.sin x) (sin p terms I) := by
-  unfold sin
-  by_cases hemp : I.isEmpty = true
-  · exact False.elim (not_mem_of_isEmpty hemp hx)
-  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-  split
-  · rename_i a b
-    exact mem_ofRatInterval (containsReal_sinBounds (toRatInterval p a b) terms
-      (toRatInterval_containsReal hx))
-  · exact mem_unitSym (Real.neg_one_le_sin x) (Real.sin_le_one x)
+    mem p (Real.sin x) (sin p terms I) :=
+  mem_liftRatTotal hx (fun J hJ => containsReal_sinBounds J terms hJ)
+    (mem_unitSym (Real.neg_one_le_sin x) (Real.sin_le_one x))
 
 /-- Interval `cos`, always bounded in `[-1, 1]`. -/
 def cos (p terms : Nat) (I : SInterval) : SInterval :=
-  if I.isEmpty then empty
-  else
-    match I with
-    | ⟨.finite a, .finite b⟩ => ofRatInterval p (cosBounds (toRatInterval p a b) terms)
-    | _ => unitSym p
+  liftRatTotal p (fun J => cosBounds J terms) (unitSym p) I
 
 theorem mem_cos {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
-    mem p (Real.cos x) (cos p terms I) := by
-  unfold cos
-  by_cases hemp : I.isEmpty = true
-  · exact False.elim (not_mem_of_isEmpty hemp hx)
-  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-  split
-  · rename_i a b
-    exact mem_ofRatInterval (containsReal_cosBounds (toRatInterval p a b) terms
-      (toRatInterval_containsReal hx))
-  · exact mem_unitSym (Real.neg_one_le_cos x) (Real.cos_le_one x)
+    mem p (Real.cos x) (cos p terms I) :=
+  mem_liftRatTotal hx (fun J hJ => containsReal_cosBounds J terms hJ)
+    (mem_unitSym (Real.neg_one_le_cos x) (Real.cos_le_one x))
 
 /-- Interval `tan`. -/
 def tan (p terms : Nat) (I : SInterval) : SInterval :=
-  if I.isEmpty then empty
-  else
-    match I with
-    | ⟨.finite a, .finite b⟩ =>
-        match tanBounds? (toRatInterval p a b) terms with
-        | some K => ofRatInterval p K
-        | none => realLine
-    | _ => realLine
+  liftRatPartial p (fun J => tanBounds? J terms) realLine I
 
 theorem mem_tan {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
-    mem p (Real.tan x) (tan p terms I) := by
-  unfold tan
-  by_cases hemp : I.isEmpty = true
-  · exact False.elim (not_mem_of_isEmpty hemp hx)
-  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-  split
-  · rename_i a b
-    match ht : tanBounds? (toRatInterval p a b) terms with
-    | some K => exact mem_ofRatInterval (containsReal_tanBounds? ht (toRatInterval_containsReal hx))
-    | none => exact mem_realLine p (Real.tan x)
-  · exact mem_realLine p (Real.tan x)
-
-private theorem toRatInterval_self_containsReal (p : Nat) (a : Int) :
-    (toRatInterval p a a).ContainsReal some (BinaryGrid.toRat p a : ℝ) := by
-  rw [containsReal_some_iff]
-  simp [toRatInterval]
+    mem p (Real.tan x) (tan p terms I) :=
+  mem_liftRatPartial hx (fun _ _ ht hJ => containsReal_tanBounds? ht hJ)
+    (mem_realLine p (Real.tan x))
 
 /-- Interval `atan`, preserving sharp ray bounds and global `[-π/2, π/2]` range. -/
 def atan (p terms : Nat) (I : SInterval) : SInterval :=
-  if I.isEmpty then empty
-  else
-    match I with
-    | ⟨.finite a, .finite b⟩ => ofRatInterval p (atanBounds (toRatInterval p a b) terms)
-    | ⟨.finite a, .posInf⟩ =>
-        let J := atanBounds (toRatInterval p a a) terms
-        let q := Enclosure.piQuarter terms
-        ofRatInterval p ⟨J.lo, 2 * q.hi⟩
-    | ⟨.negInf, .finite b⟩ =>
-        let J := atanBounds (toRatInterval p b b) terms
-        let q := Enclosure.piQuarter terms
-        ofRatInterval p ⟨-(2 * q.hi), J.hi⟩
-    | _ =>
-        let q := Enclosure.piQuarter terms
-        ofRatInterval p ⟨-(2 * q.hi), 2 * q.hi⟩
+  let q := Enclosure.piQuarter terms
+  let hi := (BinaryGrid.enclose p (2 * q.hi)).hi
+  let lo := (BinaryGrid.enclose p (-(2 * q.hi))).lo
+  liftRatMono p (fun J => atanBounds J terms) (.finite lo) (.finite hi) I
 
 theorem mem_atan {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
-    mem p (Real.arctan x) (atan p terms I) := by
-  unfold atan
-  by_cases hemp : I.isEmpty = true
-  · exact False.elim (not_mem_of_isEmpty hemp hx)
-  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-  split
-  · rename_i a b
-    exact mem_ofRatInterval (containsReal_atanBounds (toRatInterval p a b) terms
-      (toRatInterval_containsReal hx))
-  · rename_i a
-    apply mem_ofRatInterval
-    rw [containsReal_some_iff]
-    have hax : (BinaryGrid.toRat p a : ℝ) ≤ x := by
-      have := hx.1; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
-    have hatan_a := (containsReal_some_iff _ _).1 (containsReal_atanBounds (toRatInterval p a a) terms
-      (toRatInterval_self_containsReal p a))
-    have hpi := Enclosure.contains_piQuarter terms
-    have h2 := Real.arctan_lt_pi_div_two x
-    push_cast
-    exact ⟨hatan_a.1.trans (Real.arctan_strictMono.monotone hax), by linarith [hpi.2, h2]⟩
-  · rename_i b
-    apply mem_ofRatInterval
-    rw [containsReal_some_iff]
-    have hxb : x ≤ (BinaryGrid.toRat p b : ℝ) := by
-      have := hx.2; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
-    have hatan_b := (containsReal_some_iff _ _).1 (containsReal_atanBounds (toRatInterval p b b) terms
-      (toRatInterval_self_containsReal p b))
-    have hpi := Enclosure.contains_piQuarter terms
-    have h1 := Real.neg_pi_div_two_lt_arctan x
-    push_cast
-    exact ⟨by linarith [hpi.2, h1], (Real.arctan_strictMono.monotone hxb).trans hatan_b.2⟩
-  · apply mem_ofRatInterval
-    rw [containsReal_some_iff]
-    have hpi := Enclosure.contains_piQuarter terms
-    have h1 := Real.neg_pi_div_two_lt_arctan x
-    have h2 := Real.arctan_lt_pi_div_two x
-    push_cast
-    constructor <;> linarith [hpi.1, hpi.2, h1, h2]
+    mem p (Real.arctan x) (atan p terms I) :=
+  mem_liftRatMono hx Real.arctan_strictMono.monotone
+    (fun J _ hJ => containsReal_atanBounds J terms hJ) (by
+      have hpi := Enclosure.contains_piQuarter terms
+      have h1 := Real.neg_pi_div_two_lt_arctan x
+      have h2 := Real.arctan_lt_pi_div_two x
+      have hlo := (BinaryGrid.containsReal_iff p _ _).1
+        (BinaryGrid.containsReal_enclose p (-(2 * (Enclosure.piQuarter terms).hi)))
+      have hhi := (BinaryGrid.containsReal_iff p _ _).1
+        (BinaryGrid.containsReal_enclose p (2 * (Enclosure.piQuarter terms).hi))
+      refine ⟨?_, ?_⟩
+      · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+        push_cast at hlo; linarith [hlo.1, hpi.2, h1]
+      · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
+        push_cast at hhi; linarith [hhi.2, hpi.2, h2])
 
 /-- Interval `asin`, globally bounded in `[-π/2, π/2]`. -/
 def asin (p terms : Nat) (I : SInterval) : SInterval :=
-  if I.isEmpty then empty
-  else
-    let fallback :=
-      let q := Enclosure.piQuarter terms
-      ofRatInterval p ⟨-(2 * q.hi), 2 * q.hi⟩
-    match I with
-    | ⟨.finite a, .finite b⟩ =>
-        match asinBounds? (toRatInterval p a b) terms p with
-        | some K => ofRatInterval p K
-        | none => fallback
-    | _ => fallback
+  let q := Enclosure.piQuarter terms
+  liftRatPartial p (fun J => asinBounds? J terms p) (ofRatInterval p ⟨-(2 * q.hi), 2 * q.hi⟩) I
 
 theorem mem_asin {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
-    mem p (Real.arcsin x) (asin p terms I) := by
-  unfold asin
-  by_cases hemp : I.isEmpty = true
-  · exact False.elim (not_mem_of_isEmpty hemp hx)
-  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-  have hfb : mem p (Real.arcsin x) (ofRatInterval p
-      ⟨-(2 * (Enclosure.piQuarter terms).hi), 2 * (Enclosure.piQuarter terms).hi⟩) := by
+    mem p (Real.arcsin x) (asin p terms I) :=
+  mem_liftRatPartial hx (fun _ _ ha hJ => containsReal_asinBounds? ha hJ) (by
     apply mem_ofRatInterval
     rw [containsReal_some_iff]
     have hpi := Enclosure.contains_piQuarter terms
     have h1 := Real.neg_pi_div_two_le_arcsin x
     have h2 := Real.arcsin_le_pi_div_two x
     push_cast
-    constructor <;> linarith [hpi.2, h1, h2]
-  split
-  · rename_i a b
-    match ha : asinBounds? (toRatInterval p a b) terms p with
-    | some K => exact mem_ofRatInterval (containsReal_asinBounds? ha (toRatInterval_containsReal hx))
-    | none => exact hfb
-  · exact hfb
+    constructor <;> linarith [hpi.2, h1, h2])
 
 /-- Interval `acos`, globally bounded in `[0, π]`. -/
 def acos (p terms : Nat) (I : SInterval) : SInterval :=
-  if I.isEmpty then empty
-  else
-    let fallback :=
-      let q := Enclosure.piQuarter terms
-      ofRatInterval p ⟨0, 4 * q.hi⟩
-    match I with
-    | ⟨.finite a, .finite b⟩ =>
-        match acosBounds? (toRatInterval p a b) terms p with
-        | some K => ofRatInterval p K
-        | none => fallback
-    | _ => fallback
+  let q := Enclosure.piQuarter terms
+  liftRatPartial p (fun J => acosBounds? J terms p) (ofRatInterval p ⟨0, 4 * q.hi⟩) I
 
 theorem mem_acos {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
-    mem p (Real.arccos x) (acos p terms I) := by
-  unfold acos
-  by_cases hemp : I.isEmpty = true
-  · exact False.elim (not_mem_of_isEmpty hemp hx)
-  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-  have hfb : mem p (Real.arccos x) (ofRatInterval p ⟨0, 4 * (Enclosure.piQuarter terms).hi⟩) := by
+    mem p (Real.arccos x) (acos p terms I) :=
+  mem_liftRatPartial hx (fun _ _ ha hJ => containsReal_acosBounds? ha hJ) (by
     apply mem_ofRatInterval
     rw [containsReal_some_iff]
     have hpi := Enclosure.contains_piQuarter terms
     have h1 := Real.arccos_nonneg x
     have h2 := Real.arccos_le_pi x
     push_cast
-    constructor <;> linarith [hpi.2, h1, h2]
-  split
-  · rename_i a b
-    match ha : acosBounds? (toRatInterval p a b) terms p with
-    | some K => exact mem_ofRatInterval (containsReal_acosBounds? ha (toRatInterval_containsReal hx))
-    | none => exact hfb
-  · exact hfb
+    constructor <;> linarith [hpi.2, h1, h2])
 
 /-- Interval `sinh`, preserving sharp monotone ray bounds. -/
 def sinh (p terms : Nat) (I : SInterval) : SInterval :=
-  if I.isEmpty then empty
-  else
-    match I with
-    | ⟨.finite a, .finite b⟩ => ofRatInterval p (sinhBounds (toRatInterval p a b) terms)
-    | ⟨.finite a, .posInf⟩ =>
-        let J := sinhBounds (toRatInterval p a a) terms
-        ⟨.finite (BinaryGrid.enclose p J.lo).lo, .posInf⟩
-    | ⟨.negInf, .finite b⟩ =>
-        let J := sinhBounds (toRatInterval p b b) terms
-        ⟨.negInf, .finite (BinaryGrid.enclose p J.hi).hi⟩
-    | _ => realLine
+  liftRatMono p (fun J => sinhBounds J terms) .negInf .posInf I
 
 theorem mem_sinh {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
-    mem p (Real.sinh x) (sinh p terms I) := by
-  unfold sinh
-  by_cases hemp : I.isEmpty = true
-  · exact False.elim (not_mem_of_isEmpty hemp hx)
-  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-  split
-  · rename_i a b
-    exact mem_ofRatInterval (containsReal_sinhBounds (toRatInterval p a b) terms
-      (toRatInterval_containsReal hx))
-  · rename_i a
-    have hax : (BinaryGrid.toRat p a : ℝ) ≤ x := by
-      have := hx.1; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
-    have hsinh_a := (containsReal_some_iff _ _).1 (containsReal_sinhBounds (toRatInterval p a a) terms
-      (toRatInterval_self_containsReal p a))
-    have hlo := (BinaryGrid.containsReal_iff p _ _).1
-      (BinaryGrid.containsReal_enclose p (sinhBounds (toRatInterval p a a) terms).lo)
-    refine ⟨?_, by simp⟩
-    simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
-    exact hlo.1.trans (hsinh_a.1.trans (Real.sinh_le_sinh.mpr hax))
-  · rename_i b
-    have hxb : x ≤ (BinaryGrid.toRat p b : ℝ) := by
-      have := hx.2; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
-    have hsinh_b := (containsReal_some_iff _ _).1 (containsReal_sinhBounds (toRatInterval p b b) terms
-      (toRatInterval_self_containsReal p b))
-    have hhi := (BinaryGrid.containsReal_iff p _ _).1
-      (BinaryGrid.containsReal_enclose p (sinhBounds (toRatInterval p b b) terms).hi)
-    refine ⟨by simp, ?_⟩
-    simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
-    exact ((Real.sinh_le_sinh.mpr hxb).trans hsinh_b.2).trans hhi.2
-  · exact mem_realLine p (Real.sinh x)
+    mem p (Real.sinh x) (sinh p terms I) :=
+  mem_liftRatMono hx (fun _ _ h => Real.sinh_le_sinh.mpr h)
+    (fun J _ hJ => containsReal_sinhBounds J terms hJ) (mem_realLine p (Real.sinh x))
 
 /-- Interval `cosh`, always `≥ 1` and preserving sharp sign-definite ray bounds. -/
 def cosh (p terms : Nat) (I : SInterval) : SInterval :=
@@ -617,17 +560,8 @@ theorem mem_cosh {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
 
 /-- Interval `tanh`, always bounded in `[-1, 1]` and preserving sharp ray bounds. -/
 def tanh (p terms : Nat) (I : SInterval) : SInterval :=
-  if I.isEmpty then empty
-  else
-    match I with
-    | ⟨.finite a, .finite b⟩ => ofRatInterval p (tanhBounds (toRatInterval p a b) terms)
-    | ⟨.finite a, .posInf⟩ =>
-        let J := tanhBounds (toRatInterval p a a) terms
-        ⟨.finite (BinaryGrid.enclose p J.lo).lo, .finite (BinaryGrid.scale p)⟩
-    | ⟨.negInf, .finite b⟩ =>
-        let J := tanhBounds (toRatInterval p b b) terms
-        ⟨.finite (-BinaryGrid.scale p), .finite (BinaryGrid.enclose p J.hi).hi⟩
-    | _ => unitSym p
+  liftRatMono p (fun J => tanhBounds J terms)
+    (.finite (-BinaryGrid.scale p)) (.finite (BinaryGrid.scale p)) I
 
 private theorem abs_tanh_le_one (x : ℝ) : -1 ≤ Real.tanh x ∧ Real.tanh x ≤ 1 := by
   rw [Real.tanh_eq]
@@ -636,7 +570,8 @@ private theorem abs_tanh_le_one (x : ℝ) : -1 ≤ Real.tanh x ∧ Real.tanh x �
   · rw [le_div_iff₀ hpos]; linarith [Real.exp_pos x, Real.exp_pos (-x)]
   · rw [div_le_iff₀ hpos]; linarith [Real.exp_pos x, Real.exp_pos (-x)]
 
-private theorem tanh_mono {x y : ℝ} (hxy : x ≤ y) : Real.tanh x ≤ Real.tanh y := by
+private theorem tanh_mono : Monotone Real.tanh := by
+  intro x y hxy
   rw [Real.tanh_eq, Real.tanh_eq]
   have hxpos : 0 < Real.exp x + Real.exp (-x) := by positivity
   have hypos : 0 < Real.exp y + Real.exp (-y) := by positivity
@@ -654,40 +589,10 @@ private theorem tanh_mono {x y : ℝ} (hxy : x ≤ y) : Real.tanh x ≤ Real.tan
   linarith
 
 theorem mem_tanh {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
-    mem p (Real.tanh x) (tanh p terms I) := by
-  unfold tanh
-  by_cases hemp : I.isEmpty = true
-  · exact False.elim (not_mem_of_isEmpty hemp hx)
-  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-  split
-  · rename_i a b
-    exact mem_ofRatInterval (containsReal_tanhBounds (toRatInterval p a b) terms
-      (toRatInterval_containsReal hx))
-  · rename_i a
-    have hax : (BinaryGrid.toRat p a : ℝ) ≤ x := by
-      have := hx.1; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
-    have htanh_a := (containsReal_some_iff _ _).1 (containsReal_tanhBounds (toRatInterval p a a) terms
-      (toRatInterval_self_containsReal p a))
-    have hlo := (BinaryGrid.containsReal_iff p _ _).1
-      (BinaryGrid.containsReal_enclose p (tanhBounds (toRatInterval p a a) terms).lo)
-    refine ⟨?_, ?_⟩
-    · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
-      exact hlo.1.trans (htanh_a.1.trans (tanh_mono hax))
-    · simp only [EBound.toEReal_finite, BinaryGrid.value_scale]
-      exact_mod_cast (abs_tanh_le_one x).2
-  · rename_i b
-    have hxb : x ≤ (BinaryGrid.toRat p b : ℝ) := by
-      have := hx.2; simp [BinaryGrid.cast_toRat] at this ⊢; exact this
-    have htanh_b := (containsReal_some_iff _ _).1 (containsReal_tanhBounds (toRatInterval p b b) terms
-      (toRatInterval_self_containsReal p b))
-    have hhi := (BinaryGrid.containsReal_iff p _ _).1
-      (BinaryGrid.containsReal_enclose p (tanhBounds (toRatInterval p b b) terms).hi)
-    refine ⟨?_, ?_⟩
-    · simp only [EBound.toEReal_finite, BinaryGrid.value_neg, BinaryGrid.value_scale]
-      exact_mod_cast (abs_tanh_le_one x).1
-    · simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
-      exact ((tanh_mono hxb).trans htanh_b.2).trans hhi.2
-  · exact mem_unitSym (abs_tanh_le_one x).1 (abs_tanh_le_one x).2
+    mem p (Real.tanh x) (tanh p terms I) :=
+  mem_liftRatMono hx tanh_mono
+    (fun J _ hJ => containsReal_tanhBounds J terms hJ)
+    (mem_unitSym (abs_tanh_le_one x).1 (abs_tanh_le_one x).2)
 
 /-- Interval `asinh`, preserving sharp monotone ray bounds. -/
 def asinh (p terms : Nat) (I : SInterval) : SInterval :=
@@ -828,26 +733,11 @@ theorem mem_acosh {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
 
 /-- Interval `atanh`. -/
 def atanh (p terms : Nat) (I : SInterval) : SInterval :=
-  if I.isEmpty then empty
-  else
-    match I with
-    | ⟨.finite a, .finite b⟩ =>
-        match atanhBounds? (toRatInterval p a b) terms with
-        | some K => ofRatInterval p K
-        | none => realLine
-    | _ => realLine
+  liftRatPartial p (fun J => atanhBounds? J terms) realLine I
 
 theorem mem_atanh {p terms : Nat} {x : ℝ} {I : SInterval} (hx : mem p x I) :
-    mem p (Real.artanh x) (atanh p terms I) := by
-  unfold atanh
-  by_cases hemp : I.isEmpty = true
-  · exact False.elim (not_mem_of_isEmpty hemp hx)
-  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-  split
-  · rename_i a b
-    match ha : atanhBounds? (toRatInterval p a b) terms with
-    | some K => exact mem_ofRatInterval (containsReal_atanhBounds? ha (toRatInterval_containsReal hx))
-    | none => exact mem_realLine p (Real.artanh x)
-  · exact mem_realLine p (Real.artanh x)
+    mem p (Real.artanh x) (atanh p terms I) :=
+  mem_liftRatPartial hx (fun _ _ ha hJ => containsReal_atanhBounds? ha hJ)
+    (mem_realLine p (Real.artanh x))
 
 end Smooth.SInterval

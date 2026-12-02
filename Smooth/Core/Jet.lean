@@ -344,6 +344,25 @@ theorem soundAt_congr {p : Nat} {s : Shape} {c : Carrier s} {x₀ : DomPoint s}
 
 /-! ### Operations on `Carrier s` -/
 
+/-- Boolean conjunction `p 0 && p 1 && ... && p (n - 1)`. -/
+def allUpTo (p : Nat → Bool) : Nat → Bool
+  | 0 => true
+  | n + 1 => p n && allUpTo p n
+
+theorem allUpTo_eq_true {p : Nat → Bool} {n : Nat} :
+    allUpTo p n = true ↔ ∀ i, i < n → p i = true := by
+  induction n with
+  | zero => simp [allUpTo]
+  | succ n ih =>
+      simp only [allUpTo, Bool.and_eq_true, ih]
+      constructor
+      · rintro ⟨hn, hlt⟩ i hi
+        rcases Nat.lt_succ_iff_lt_or_eq.mp hi with h | rfl
+        · exact hlt i h
+        · exact hn
+      · intro h
+        exact ⟨h n (Nat.lt_succ_self n), fun i hi => h i (Nat.lt_succ_of_lt hi)⟩
+
 namespace Carrier
 
 /-- Extract the underlying value enclosure `SInterval` (0-th coefficient at every level). -/
@@ -359,6 +378,70 @@ theorem mem_valInterval {p : Nat} {s : Shape} {c : Carrier s} {x₀ : DomPoint s
   | cons d ds ih =>
       rcases x₀ with ⟨t₀, y₀⟩
       exact ih hc.1
+
+/-- Wrap a scalar `SInterval` into a non-smooth `Carrier s` (`smooth = false` at every level). -/
+def nonsmooth : (s : Shape) → SInterval → Carrier s
+  | [], I => I
+  | _ :: ds, I => Jet.ofFn false fun _ => nonsmooth ds I
+
+theorem valInterval_nonsmooth (s : Shape) (I : SInterval) :
+    valInterval s (nonsmooth s I) = I := by
+  induction s with
+  | nil => rfl
+  | cons _ ds ih =>
+      simp only [valInterval, nonsmooth, Jet.get_ofFn]
+      exact ih
+
+theorem nonsmooth_smooth (d : Nat) (ds : Shape) (I : SInterval) :
+    (nonsmooth (d :: ds) I).smooth = false := rfl
+
+theorem nonsmooth_get0_smooth (m d : Nat) (ds : Shape) (I : SInterval) :
+    ((nonsmooth (m :: d :: ds) I).get ⟨0, Nat.zero_lt_succ m⟩).smooth = false := by
+  have h : (nonsmooth (m :: d :: ds) I).get ⟨0, Nat.zero_lt_succ m⟩ = nonsmooth (d :: ds) I :=
+    Jet.get_ofFn false (fun _ => nonsmooth (d :: ds) I) ⟨0, Nat.zero_lt_succ m⟩
+  rw [h]
+  rfl
+
+/-- Outermost smoothness flag of a `Carrier s` (`true` for scalar `s = []`). -/
+def isSmooth : (s : Shape) → Carrier s → Bool
+  | [], _ => true
+  | _ :: _, j => j.smooth
+
+/-- Check whether every jet level of `Carrier s` carries `smooth = true`. -/
+def isFullySmooth : (s : Shape) → Carrier s → Bool
+  | [], _ => true
+  | [_], j => j.smooth
+  | d :: d' :: ds, j =>
+      j.smooth && allUpTo (fun k =>
+        if hk : k < d + 1 then isFullySmooth (d' :: ds) (j.get ⟨k, hk⟩) else true) (d + 1)
+
+theorem isSmooth_of_isFullySmooth {s : Shape} {c : Carrier s}
+    (h : isFullySmooth s c = true) : isSmooth s c = true := by
+  cases s with
+  | nil => rfl
+  | cons d ds =>
+      cases ds with
+      | nil => exact h
+      | cons d' ds' =>
+          simp only [isFullySmooth, Bool.and_eq_true] at h
+          exact h.1
+
+theorem isFullySmooth_iff {d : Nat} {ds : Shape} (j : Carrier (d :: ds)) :
+    isFullySmooth (d :: ds) j = true ↔
+      j.smooth = true ∧ ∀ k : Fin (d + 1), isFullySmooth ds (j.get k) = true := by
+  cases ds with
+  | nil => simp [isFullySmooth]
+  | cons d' ds' =>
+      simp only [isFullySmooth, Bool.and_eq_true, allUpTo_eq_true]
+      constructor
+      · rintro ⟨hsm, hsub⟩
+        exact ⟨hsm, fun k => by simpa [k.2] using hsub k.1 k.2⟩
+      · rintro ⟨hsm, hsub⟩
+        exact ⟨hsm, fun k hk => by simpa [hk] using hsub ⟨k, hk⟩⟩
+
+theorem isFullySmooth_nonsmooth (d : Nat) (ds : Shape) (I : SInterval) :
+    isFullySmooth (d :: ds) (nonsmooth (d :: ds) I) = false := by
+  cases ds <;> simp [isFullySmooth, nonsmooth, Jet.ofFn]
 
 /-- Constant `SInterval` lifted across all axes of `s` (derivatives = 0). -/
 def ofSInterval : (s : Shape) → SInterval → Carrier s
@@ -608,6 +691,16 @@ theorem soundAt_one (p : Nat) (s : Shape) (x₀ : DomPoint s) :
 theorem soundAt_ofRat (p : Nat) (s : Shape) (q : ℚ) (x₀ : DomPoint s) :
     SoundAt p s (ofRat p s q) x₀ (fun _ => (q : ℝ)) :=
   soundAt_ofSInterval (SInterval.mem_ofRat p q) x₀
+
+theorem soundAt_nonsmooth {p : Nat} {s : Shape} {I : SInterval}
+    {x₀ : DomPoint s} {f : DomPoint s → ℝ} (h : SInterval.mem p (f x₀) I) :
+    SoundAt p s (nonsmooth s I) x₀ f := by
+  induction s with
+  | nil => exact h
+  | cons _ ds ih =>
+      rcases x₀ with ⟨t₀, y₀⟩
+      refine ⟨?_, fun hsm => by simp [nonsmooth] at hsm⟩
+      simpa [nonsmooth, Jet.get_ofFn] using ih (x₀ := y₀) h
 
 theorem soundAt_realLine (p : Nat) (s : Shape) (x₀ : DomPoint s) (f : DomPoint s → ℝ) :
     SoundAt p s (realLine s) x₀ f := by

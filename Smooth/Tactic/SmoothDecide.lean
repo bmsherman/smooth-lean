@@ -10,6 +10,7 @@ public import Smooth.Cert.Generate
 public meta import Smooth.Cert.Generate
 public import Smooth.Tactic.Reify
 public meta import Smooth.Tactic.Reify
+public meta import Smooth.Tactic.Rat
 public import Smooth.Tactic.Reflect
 public meta import Smooth.Tactic.Reflect
 public import Smooth.Lang.Typed
@@ -53,9 +54,6 @@ open Smooth Smooth.Lang Smooth.Cert
 open FloatLib.Numerics.Interval
 
 /-- Construct a `Rat` expression via `mkRat`. -/
-def mkRatExpr (q : Rat) : Expr :=
-  mkApp2 (mkConst ``mkRat) (toExpr q.num) (toExpr q.den)
-
 private def mkNilSTy : Expr :=
   mkApp (mkConst ``List.nil [Level.zero]) (mkConst ``STy)
 
@@ -64,126 +62,6 @@ private def mkNilShape : Expr :=
 
 private def mkDenoteEnvNil : Expr :=
   mkConst ``DenoteEnv.nil
-
-private def mkRatDecideEq (q₁Expr q₂Expr : Expr) : MetaM Expr := do
-  let eqExpr ← mkEq q₁Expr q₂Expr
-  let inst ← synthInstance (mkApp (mkConst ``Decidable) eqExpr)
-  let hTrue ← mkEqRefl (mkConst ``Bool.true)
-  return mkAppN (mkConst ``of_decide_eq_true) #[eqExpr, inst, hTrue]
-
-private def mkRatCastReal (qExpr : Expr) : MetaM Expr :=
-  mkAppOptM ``Rat.cast #[some (mkConst ``Real), none, some qExpr]
-
-private partial def evalNatLit? (e : Expr) : MetaM (Option Nat) := do
-  let e := (← instantiateMVars e).consumeMData
-  if let some n := e.rawNatLit? then
-    return some n
-  match_expr e with
-  | Zero.zero _ _ => return some 0
-  | One.one _ _ => return some 1
-  | OfNat.ofNat _ n _ => evalNatLit? n
-  | Nat.succ k => return (← evalNatLit? k).map (· + 1)
-  | HAdd.hAdd _ _ _ _ a b =>
-      let some va ← evalNatLit? a | return none
-      let some vb ← evalNatLit? b | return none
-      return some (va + vb)
-  | HMul.hMul _ _ _ _ a b =>
-      let some va ← evalNatLit? a | return none
-      let some vb ← evalNatLit? b | return none
-      return some (va * vb)
-  | _ =>
-      let e' ← whnf e
-      if e' != e then
-        if let some n := e'.rawNatLit? then
-          return some n
-      return none
-
-private def evalBoolLit? (e : Expr) : MetaM (Option Bool) := do
-  let e := (← instantiateMVars e).consumeMData
-  if e.isConstOf ``Bool.true then return some true
-  if e.isConstOf ``Bool.false then return some false
-  let e' ← whnf e
-  if e'.isConstOf ``Bool.true then return some true
-  if e'.isConstOf ``Bool.false then return some false
-  return none
-
-private partial def evalIntLit? (e : Expr) : MetaM (Option Int) := do
-  let e := (← instantiateMVars e).consumeMData
-  match_expr e with
-  | Int.ofNat n => return (← evalNatLit? n).map Int.ofNat
-  | Int.negSucc n => return (← evalNatLit? n).map Int.negSucc
-  | Zero.zero _ _ => return some 0
-  | One.one _ _ => return some 1
-  | OfNat.ofNat _ n _ => return (← evalNatLit? n).map Int.ofNat
-  | NatCast.natCast _ _ n => return (← evalNatLit? n).map Int.ofNat
-  | Nat.cast _ _ n => return (← evalNatLit? n).map Int.ofNat
-  | Neg.neg _ _ a => return (← evalIntLit? a).map (-·)
-  | HAdd.hAdd _ _ _ _ a b =>
-      let some va ← evalIntLit? a | return none
-      let some vb ← evalIntLit? b | return none
-      return some (va + vb)
-  | HSub.hSub _ _ _ _ a b =>
-      let some va ← evalIntLit? a | return none
-      let some vb ← evalIntLit? b | return none
-      return some (va - vb)
-  | HMul.hMul _ _ _ _ a b =>
-      let some va ← evalIntLit? a | return none
-      let some vb ← evalIntLit? b | return none
-      return some (va * vb)
-  | _ => return none
-
-private partial def evalRatLit? (e : Expr) : MetaM (Option Rat) := do
-  let e := (← instantiateMVars e).consumeMData
-  match_expr e with
-  | Zero.zero _ _ => return some 0
-  | One.one _ _ => return some 1
-  | OfNat.ofNat _ n _ => return (← evalNatLit? n).map (fun k => (k : Rat))
-  | NatCast.natCast _ _ n => return (← evalNatLit? n).map (fun k => (k : Rat))
-  | Nat.cast _ _ n => return (← evalNatLit? n).map (fun k => (k : Rat))
-  | IntCast.intCast _ _ z => return (← evalIntLit? z).map (fun k => (k : Rat))
-  | Int.cast _ _ z => return (← evalIntLit? z).map (fun k => (k : Rat))
-  | OfScientific.ofScientific _ _ m s exp =>
-      let some mv ← evalNatLit? m | return none
-      let some sv ← evalBoolLit? s | return none
-      let some ev ← evalNatLit? exp | return none
-      return some (OfScientific.ofScientific mv sv ev)
-  | mkRat num den =>
-      let some nv ← evalIntLit? num | return none
-      let some dv ← evalNatLit? den | return none
-      return some (mkRat nv dv)
-  | Neg.neg _ _ a => return (← evalRatLit? a).map (-·)
-  | Inv.inv _ _ a => return (← evalRatLit? a).map (·⁻¹)
-  | HAdd.hAdd _ _ _ _ a b =>
-      let some va ← evalRatLit? a | return none
-      let some vb ← evalRatLit? b | return none
-      return some (va + vb)
-  | HSub.hSub _ _ _ _ a b =>
-      let some va ← evalRatLit? a | return none
-      let some vb ← evalRatLit? b | return none
-      return some (va - vb)
-  | HMul.hMul _ _ _ _ a b =>
-      let some va ← evalRatLit? a | return none
-      let some vb ← evalRatLit? b | return none
-      return some (va * vb)
-  | HDiv.hDiv _ _ _ _ a b =>
-      let some va ← evalRatLit? a | return none
-      let some vb ← evalRatLit? b | return none
-      return some (va / vb)
-  | HPow.hPow _ _ _ _ a b =>
-      let some va ← evalRatLit? a | return none
-      if let some n ← evalNatLit? b then
-        return some (va ^ n)
-      if let some z ← evalIntLit? b then
-        return some (va ^ z)
-      return none
-  | Pow.pow _ _ _ a b =>
-      let some va ← evalRatLit? a | return none
-      if let some n ← evalNatLit? b then
-        return some (va ^ n)
-      if let some z ← evalIntLit? b then
-        return some (va ^ z)
-      return none
-  | _ => return none
 
 private def checkRatCastProof (q : Rat) (e hCast : Expr) : MetaM (Option (Rat × Expr)) := do
   if ← isDefEq (← inferType hCast) (← mkEq (← mkRatCastReal (mkRatExpr q)) e) then
@@ -1430,49 +1308,6 @@ def proveTermRegular (cfgExpr tExpr : Expr) (native : Bool := false) : MetaM Exp
   let henv0 := mkAppN (mkConst ``EnvSound.nil) #[cfgExpr, precExpr, mkNilShape, mkConst ``Unit.unit, denNil]
   proveTermRegularWithMVar native cfgExpr tExpr henv0 withMVar
   instantiateMVars mvar
-
-/-! ### Pretty Printing for `SInterval` -/
-
-private def stripTrailingZeros (s : String) : String :=
-  String.ofList (s.toList.reverse.dropWhile (· == '0')).reverse
-
-private def padLeftZeros (n : Nat) (s : String) : String :=
-  if s.length >= n then s
-  else String.ofList (List.replicate (n - s.length) '0') ++ s
-
-private def ratToDecimalOutward (q : Rat) (roundUp : Bool) (digits : Nat := 10) : String :=
-  if q == 0 then "0"
-  else
-    let isNeg := q < 0
-    let qAbs := if isNeg then -q else q
-    let num : Nat := qAbs.num.natAbs
-    let den : Nat := qAbs.den
-    let scale : Nat := 10 ^ digits
-    let scaled := num * scale
-    let roundAway := if isNeg then !roundUp else roundUp
-    let k : Nat :=
-      if roundAway then (scaled + den - 1) / den
-      else scaled / den
-    let intPart := k / scale
-    let fracPart := k % scale
-    let sign := if isNeg && k != 0 then "-" else ""
-    if fracPart == 0 then s!"{sign}{intPart}"
-    else
-      let fracStr := stripTrailingZeros (padLeftZeros digits (toString fracPart))
-      s!"{sign}{intPart}.{fracStr}"
-
-private def ratToDecimalString (q : Rat) (digits : Nat := 10) : String :=
-  ratToDecimalOutward q false digits
-
-private def formatEBound (p : Nat) (isUpper : Bool) : EBound → String
-  | .negInf => "-∞"
-  | .posInf => "+∞"
-  | .finite z => ratToDecimalOutward (BinaryGrid.toRat p z) isUpper
-
-/-- Pretty-print an `SInterval` at precision `p` using outward-rounded decimals. -/
-def formatSInterval (p : Nat) (I : SInterval) : String :=
-  if I.isEmpty then "∅ (empty)"
-  else s!"[{formatEBound p false I.lo}, {formatEBound p true I.hi}]"
 
 /-! ### Escalating Config Search & Verification -/
 

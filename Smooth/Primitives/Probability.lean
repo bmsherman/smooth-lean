@@ -1,6 +1,7 @@
 module
 
 public import Smooth.Core.JetElementary
+public import Smooth.Primitives.Integral
 public import Mathlib.Analysis.Calculus.Taylor
 public import Mathlib.Analysis.Calculus.SmoothSeries
 public import Mathlib.Analysis.SpecialFunctions.Gaussian.GaussianIntegral
@@ -43,597 +44,10 @@ Mathlib `Integrable` / `Summable` proofs:
 namespace Smooth.Probability
 
 open Smooth
+open Smooth.Integral
 open FloatLib.Numerics.Interval
 open MeasureTheory
 open scoped Nat Topology
-
-/-! ### Partitions and Local Taylor Quadrature -/
-
-/-- Check that `cells` is an adjacent, non-decreasing grid partition of `[lo, hi]`. -/
-def isValidPartition (lo hi : Int) : List (Int × Int) → Bool
-  | [] => decide (lo = hi)
-  | (a, b) :: rest => decide (a = lo ∧ a ≤ b) && isValidPartition b hi rest
-
-/-- Build a uniform partition of `[lo, hi]` into `2 ^ depth` grid subintervals. -/
-def uniformPartition (depth : Nat) (lo hi : Int) : List (Int × Int) :=
-  match depth with
-  | 0 => [(lo, hi)]
-  | d + 1 =>
-      let m := (lo + hi) / 2
-      uniformPartition d lo m ++ uniformPartition d m hi
-
-private theorem isValidPartition_append {a b c : Int} {xs ys : List (Int × Int)}
-    (hx : isValidPartition a b xs = true) (hy : isValidPartition b c ys = true) :
-    isValidPartition a c (xs ++ ys) = true := by
-  induction xs generalizing a with
-  | nil =>
-      simp only [isValidPartition, decide_eq_true_eq] at hx
-      simpa [hx] using hy
-  | cons cell rest ih =>
-      rcases cell with ⟨u, v⟩
-      simp only [List.cons_append, isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at hx ⊢
-      exact ⟨hx.1, ih hx.2⟩
-
-theorem isValidPartition_uniformPartition (depth : Nat) {lo hi : Int} (h : lo ≤ hi) :
-    isValidPartition lo hi (uniformPartition depth lo hi) = true := by
-  induction depth generalizing lo hi with
-  | zero => simp [uniformPartition, isValidPartition, h]
-  | succ d ih =>
-      simp only [uniformPartition]
-      have h1 : lo ≤ (lo + hi) / 2 := by omega
-      have h2 : (lo + hi) / 2 ≤ hi := by omega
-      exact isValidPartition_append (ih h1) (ih h2)
-
-theorem mem_uniformPartition_bounds (depth : Nat) {lo hi : Int} (h : lo ≤ hi) :
-    ∀ c ∈ uniformPartition depth lo hi, lo ≤ c.1 ∧ c.1 ≤ c.2 ∧ c.2 ≤ hi := by
-  induction depth generalizing lo hi with
-  | zero =>
-      intro c hc
-      simp only [uniformPartition, List.mem_singleton] at hc
-      subst hc
-      exact ⟨le_rfl, h, le_rfl⟩
-  | succ d ih =>
-      intro c hc
-      simp only [uniformPartition, List.mem_append] at hc
-      have h1 : lo ≤ (lo + hi) / 2 := by omega
-      have h2 : (lo + hi) / 2 ≤ hi := by omega
-      rcases hc with hl | hr
-      · obtain ⟨a1, a2, a3⟩ := ih h1 c hl
-        exact ⟨a1, a2, a3.trans h2⟩
-      · obtain ⟨a1, a2, a3⟩ := ih h2 c hr
-        exact ⟨h1.trans a1, a2, a3⟩
-
-private theorem le_of_isValidPartition {lo hi : Int} {cells : List (Int × Int)}
-    (hpart : isValidPartition lo hi cells = true) : ∀ c ∈ cells, c.1 ≤ c.2 := by
-  induction cells generalizing lo with
-  | nil => intro c hc; simp at hc
-  | cons c rest ih =>
-      rcases c with ⟨a, b⟩
-      simp only [isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at hpart
-      intro c' hc'
-      rcases List.mem_cons.mp hc' with rfl | hmem
-      · exact hpart.1.2
-      · exact ih hpart.2 c' hmem
-
-private theorem intervalIntegrable_of_partition {p : Nat} {lo hi : Int}
-    {cells : List (Int × Int)} (hpart : isValidPartition lo hi cells = true)
-    {f : ℝ → ℝ}
-    (hint : ∀ c ∈ cells,
-      IntervalIntegrable f volume (BinaryGrid.value p c.1) (BinaryGrid.value p c.2)) :
-    IntervalIntegrable f volume (BinaryGrid.value p lo) (BinaryGrid.value p hi) := by
-  induction cells generalizing lo with
-  | nil =>
-      simp only [isValidPartition, decide_eq_true_eq] at hpart
-      subst hpart
-      exact IntervalIntegrable.refl
-  | cons c rest ih =>
-      rcases c with ⟨a, b⟩
-      simp only [isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at hpart
-      rcases hpart with ⟨⟨rfl, _⟩, hrest⟩
-      exact (hint (a, b) (by simp)).trans (ih hrest (fun c hc => hint c (by simp [hc])))
-
-theorem integral_eq_sum_partition {p : Nat} {lo hi : Int} {cells : List (Int × Int)}
-    (hpart : isValidPartition lo hi cells = true)
-    {f : ℝ → ℝ}
-    (hint : ∀ c ∈ cells,
-      IntervalIntegrable f volume (BinaryGrid.value p c.1) (BinaryGrid.value p c.2)) :
-    (∫ x in BinaryGrid.value p lo..BinaryGrid.value p hi, f x) =
-      (cells.map fun c => ∫ x in BinaryGrid.value p c.1..BinaryGrid.value p c.2, f x).sum := by
-  induction cells generalizing lo with
-  | nil =>
-      simp only [isValidPartition, decide_eq_true_eq] at hpart
-      subst hpart
-      simp
-  | cons c rest ih =>
-      rcases c with ⟨a, b⟩
-      simp only [isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at hpart
-      rcases hpart with ⟨⟨rfl, _⟩, hrest⟩
-      have h1 : IntervalIntegrable f volume (BinaryGrid.value p a) (BinaryGrid.value p b) :=
-        hint (a, b) (by simp)
-      have h2_all : ∀ c ∈ rest,
-          IntervalIntegrable f volume (BinaryGrid.value p c.1) (BinaryGrid.value p c.2) :=
-        fun c hc => hint c (by simp [hc])
-      have h2 : IntervalIntegrable f volume (BinaryGrid.value p b) (BinaryGrid.value p hi) :=
-        intervalIntegrable_of_partition hrest h2_all
-      rw [← intervalIntegral.integral_add_adjacent_intervals h1 h2, ih hrest h2_all]
-      simp
-
-/-- Naive Riemann cell enclosure `(b - a) * f([a, b])` on grid `p`. -/
-def riemannCell (p : Nat) (a b : Int) (valI : SInterval) : SInterval :=
-  SInterval.mul p (SInterval.point (b - a)) valI
-
-theorem mem_riemannCell {p : Nat} {a b : Int} (hab : a ≤ b) {f : ℝ → ℝ} {valI : SInterval}
-    (hint : IntervalIntegrable f volume (BinaryGrid.value p a) (BinaryGrid.value p b))
-    (hval : ∀ x ∈ Set.Icc (BinaryGrid.value p a) (BinaryGrid.value p b),
-      SInterval.mem p (f x) valI) :
-    SInterval.mem p (∫ x in BinaryGrid.value p a..BinaryGrid.value p b, f x)
-      (riemannCell p a b valI) := by
-  have habR : BinaryGrid.value p a ≤ BinaryGrid.value p b :=
-    (BinaryGrid.value_le_value_iff p a b).2 hab
-  by_cases heq : a = b
-  · subst heq
-    simp only [intervalIntegral.integral_same, riemannCell, sub_self]
-    have hfa := hval (BinaryGrid.value p a) ⟨le_rfl, le_rfl⟩
-    have hmul := SInterval.mem_mul (by rw [SInterval.mem_point_iff, BinaryGrid.value_zero]) hfa
-    simpa only [zero_mul] using hmul
-  · have hltR : BinaryGrid.value p a < BinaryGrid.value p b :=
-      (BinaryGrid.value_lt_value_iff p a b).2 (by omega)
-    have hdiff_pos : 0 < BinaryGrid.value p b - BinaryGrid.value p a := sub_pos.mpr hltR
-    have hmean : SInterval.mem p
-        ((∫ x in BinaryGrid.value p a..BinaryGrid.value p b, f x) /
-          (BinaryGrid.value p b - BinaryGrid.value p a)) valI := by
-      refine ⟨?_, ?_⟩
-      · cases hlo : valI.lo with
-        | negInf => simp
-        | posInf =>
-            have hfa := (hval (BinaryGrid.value p a) ⟨le_rfl, habR⟩).1
-            simp [hlo] at hfa
-        | finite l =>
-            simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
-            rw [le_div_iff₀ hdiff_pos]
-            have hmono := intervalIntegral.integral_mono_on habR intervalIntegrable_const hint
-              (fun x hx => by
-                have := (hval x hx).1
-                simp [hlo] at this
-                exact this)
-            simpa [intervalIntegral.integral_const, smul_eq_mul, mul_comm] using hmono
-      · cases hhi : valI.hi with
-        | posInf => simp
-        | negInf =>
-            have hfa := (hval (BinaryGrid.value p a) ⟨le_rfl, habR⟩).2
-            simp [hhi] at hfa
-        | finite u =>
-            simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
-            rw [div_le_iff₀ hdiff_pos]
-            have hmono := intervalIntegral.integral_mono_on habR hint intervalIntegrable_const
-              (fun x hx => by
-                have := (hval x hx).2
-                simp [hhi] at this
-                exact this)
-            simpa [intervalIntegral.integral_const, smul_eq_mul, mul_comm] using hmono
-    have hlen : SInterval.mem p (BinaryGrid.value p b - BinaryGrid.value p a)
-        (SInterval.point (b - a)) := by
-      rw [SInterval.mem_point_iff, BinaryGrid.value_sub]
-    have hmul := SInterval.mem_mul hlen hmean
-    rw [mul_div_cancel₀ _ (ne_of_gt hdiff_pos)] at hmul
-    exact hmul
-
-private theorem integral_sub_mid_pow (a b : ℝ) (k : Nat) :
-    (∫ x in a..b, (x - (a + b) / 2) ^ k) =
-      if k % 2 = 0 then (b - a) ^ (k + 1) / ((2 : ℝ) ^ k * ((k + 1 : Nat) : ℝ)) else 0 := by
-  have h1 := intervalIntegral.integral_comp_sub_right (fun u : ℝ => u ^ k)
-    ((a + b) / 2) (a := a) (b := b)
-  rw [h1, integral_pow]
-  have hlo : a - (a + b) / 2 = -((b - a) / 2) := by ring
-  have hhi : b - (a + b) / 2 = (b - a) / 2 := by ring
-  rw [hlo, hhi]
-  by_cases heven : k % 2 = 0
-  · simp only [heven, ↓reduceIte]
-    have hodd : Odd (k + 1) := (Nat.even_iff.mpr heven).add_one
-    rw [hodd.neg_pow, sub_neg_eq_add, ← two_mul, div_pow]
-    have hk1 : ((k + 1 : Nat) : ℝ) ≠ 0 := Nat.cast_ne_zero.mpr (Nat.succ_ne_zero k)
-    have h2 : (2 : ℝ) ^ k ≠ 0 := by positivity
-    rw [pow_succ']
-    field_simp [hk1, h2]
-    push_cast
-    ring
-  · simp only [heven, ↓reduceIte]
-    have hev1 : Even (k + 1) := (Nat.odd_iff.mpr (by omega)).add_one
-    rw [hev1.neg_pow, sub_self, zero_div]
-
-private theorem integral_abs_sub_mid_pow {a b : ℝ} (hab : a ≤ b) (j : Nat) :
-    (∫ x in a..b, |x - (a + b) / 2| ^ j) =
-      (b - a) ^ (j + 1) / ((2 : ℝ) ^ j * ((j + 1 : Nat) : ℝ)) := by
-  set m := (a + b) / 2
-  have ham : a ≤ m := by dsimp [m]; linarith
-  have hmb : m ≤ b := by dsimp [m]; linarith
-  have hsplit : (∫ x in a..b, |x - m| ^ j) =
-      (∫ x in a..m, |x - m| ^ j) + (∫ x in m..b, |x - m| ^ j) := by
-    rw [intervalIntegral.integral_add_adjacent_intervals]
-    · exact ((continuous_id.sub continuous_const).abs.pow j).intervalIntegrable a m
-    · exact ((continuous_id.sub continuous_const).abs.pow j).intervalIntegrable m b
-  rw [hsplit]
-  have hleft : (∫ x in a..m, |x - m| ^ j) = ∫ x in a..m, (m - x) ^ j := by
-    apply intervalIntegral.integral_congr
-    intro x hx
-    dsimp only
-    rw [Set.uIcc_of_le ham] at hx
-    rw [abs_of_nonpos (sub_nonpos.mpr hx.2), neg_sub]
-  have hright : (∫ x in m..b, |x - m| ^ j) = ∫ x in m..b, (x - m) ^ j := by
-    apply intervalIntegral.integral_congr
-    intro x hx
-    dsimp only
-    rw [Set.uIcc_of_le hmb] at hx
-    rw [abs_of_nonneg (sub_nonneg.mpr hx.1)]
-  rw [hleft, hright]
-  have hr : (∫ x in m..b, (x - m) ^ j) = ((b - a) / 2) ^ (j + 1) / ((j + 1 : Nat) : ℝ) := by
-    rw [intervalIntegral.integral_comp_sub_right (fun u : ℝ => u ^ j) m, integral_pow]
-    have h1 : b - m = (b - a) / 2 := by simp [m]; ring
-    have h2 : m - m = 0 := sub_self m
-    rw [h1, h2, zero_pow (Nat.succ_ne_zero j), sub_zero]
-    push_cast; rfl
-  have hl : (∫ x in a..m, (m - x) ^ j) = ((b - a) / 2) ^ (j + 1) / ((j + 1 : Nat) : ℝ) := by
-    have hsub := intervalIntegral.integral_comp_sub_left (fun u : ℝ => u ^ j) m (a := a) (b := m)
-    rw [hsub, integral_pow]
-    have h1 : m - a = (b - a) / 2 := by simp [m]; ring
-    have h2 : m - m = 0 := sub_self m
-    rw [h1, h2, zero_pow (Nat.succ_ne_zero j), sub_zero]
-    push_cast; rfl
-  rw [hl, hr, ← two_mul, div_pow, pow_succ']
-  have hj1 : ((j + 1 : Nat) : ℝ) ≠ 0 := Nat.cast_ne_zero.mpr (Nat.succ_ne_zero j)
-  have h2 : (2 : ℝ) ^ j ≠ 0 := by positivity
-  field_simp [hj1, h2]
-  ring
-
-/-- Taylor quadrature term `c_k * h^(k+1) / (2^k * (k + 1))`. -/
-def taylorTerm (p : Nat) (hI : SInterval) (k : Nat) (ck : SInterval) : SInterval :=
-  let num := SInterval.mul p ck (SInterval.pow p hI (k + 1))
-  let denom := SInterval.ofInt p ((k + 1 : Nat) : Int)
-  SInterval.mulPow2 (-(k : Int)) (SInterval.div p num denom)
-
-theorem mem_taylorTerm {p : Nat} {h c : ℝ} {hI ck : SInterval} (k : Nat)
-    (hh : SInterval.mem p h hI) (hc : SInterval.mem p c ck) :
-    SInterval.mem p (c * (h ^ (k + 1) / ((2 : ℝ) ^ k * ((k + 1 : Nat) : ℝ))))
-      (taylorTerm p hI k ck) := by
-  unfold taylorTerm
-  have hnum := SInterval.mem_mul hc (SInterval.mem_pow hh (k + 1))
-  have hden : SInterval.mem p ((k + 1 : Nat) : ℝ) (SInterval.ofInt p ((k + 1 : Nat) : Int)) := by
-    have := SInterval.mem_ofInt p ((k + 1 : Nat) : Int)
-    exact_mod_cast this
-  have hdiv := SInterval.mem_div hnum hden
-  have hpow := SInterval.mem_mulPow2 (-(k : Int)) hdiv
-  have heq : c * h ^ (k + 1) / ((k + 1 : Nat) : ℝ) * (2 : ℝ) ^ (-(k : Int)) =
-      c * (h ^ (k + 1) / ((2 : ℝ) ^ k * ((k + 1 : Nat) : ℝ))) := by
-    rw [zpow_neg, zpow_natCast]
-    ring
-  rwa [heq] at hpow
-
-/-- Order-`n` Taylor quadrature cell on `[a, b]` intersected with `riemannCell`. -/
-def taylorQuadCell (p n : Nat) (a b : Int)
-    (midJet : Carrier [n]) (cellJet : Carrier [n + 1]) : SInterval :=
-  let naive := riemannCell p a b (cellJet.get ⟨0, Nat.zero_lt_succ (n + 1)⟩)
-  if !midJet.smooth || !cellJet.smooth then
-    naive
-  else
-    let hI := SInterval.point (b - a)
-    let polySum := (List.range (n + 1)).foldl (fun acc k =>
-      if hk : k < n + 1 then
-        if k % 2 = 0 then
-          SInterval.add acc (taylorTerm p hI k (midJet.get ⟨k, hk⟩))
-        else acc
-      else acc) SInterval.zero
-    let j := n + 1
-    let cj := cellJet.get ⟨j, Nat.lt_succ_self j⟩
-    let remCoeff := if j % 2 = 0 then cj else SInterval.union cj (SInterval.neg cj)
-    let rem := taylorTerm p hI j remCoeff
-    SInterval.join naive (SInterval.add polySum rem)
-
-theorem mem_taylorQuadCell {p n : Nat} {a b : Int} (hab : a ≤ b)
-    {f : ℝ → ℝ} {midJet : Carrier [n]} {cellJet : Carrier [n + 1]}
-    (hint : IntervalIntegrable f volume (BinaryGrid.value p a) (BinaryGrid.value p b))
-    (hmid : SoundAt p [n] midJet ((BinaryGrid.value p a + BinaryGrid.value p b) / 2, ())
-      (fun q => f q.1))
-    (hcell : ∀ x ∈ Set.Icc (BinaryGrid.value p a) (BinaryGrid.value p b),
-      SoundAt p [n + 1] cellJet (x, ()) (fun q => f q.1)) :
-    SInterval.mem p (∫ x in BinaryGrid.value p a..BinaryGrid.value p b, f x)
-      (taylorQuadCell p n a b midJet cellJet) := by
-  have hnaive : SInterval.mem p (∫ x in BinaryGrid.value p a..BinaryGrid.value p b, f x)
-      (riemannCell p a b (cellJet.get ⟨0, Nat.zero_lt_succ (n + 1)⟩)) :=
-    mem_riemannCell hab hint (fun x hx => (hcell x hx).1)
-  unfold taylorQuadCell
-  dsimp only
-  by_cases hsm : (!midJet.smooth || !cellJet.smooth) = true
-  · simp only [hsm, ↓reduceIte]
-    exact hnaive
-  simp only [hsm, Bool.false_eq_true, ↓reduceIte]
-  apply SInterval.mem_join hnaive
-  have ⟨hsm_mid, hsm_cell⟩ : midJet.smooth = true ∧ cellJet.smooth = true := by
-    cases hm : midJet.smooth <;> cases hc : cellJet.smooth <;> simp [hm, hc] at hsm ⊢
-  set va := BinaryGrid.value p a
-  set vb := BinaryGrid.value p b
-  set m := (va + vb) / 2
-  have habR : va ≤ vb := (BinaryGrid.value_le_value_iff p a b).2 hab
-  have hm_mem : m ∈ Set.Icc va vb := ⟨by dsimp [m]; linarith, by dsimp [m]; linarith⟩
-  have hcd_on : ContDiffOn ℝ (n + 1) f (Set.Icc va vb) := fun x hx =>
-    (((hcell x hx).2 hsm_cell).2.1).self_of_nhds.contDiffWithinAt
-  let P : ℝ → ℝ := fun x => ∑ k ∈ Finset.range (n + 1), taylorCoeff k f m * (x - m) ^ k
-  have hP_cont : Continuous P := by dsimp [P]; fun_prop
-  have hP_int : IntervalIntegrable P volume va vb := hP_cont.intervalIntegrable va vb
-  have hsplit : (∫ x in va..vb, f x) = (∫ x in va..vb, P x) + (∫ x in va..vb, (f x - P x)) := by
-    rw [← intervalIntegral.integral_add hP_int (hint.sub hP_int)]
-    congr 1; funext x; ring
-  rw [hsplit]
-  apply SInterval.mem_add
-  · have hP_eq : (∫ x in va..vb, P x) =
-        ∑ k ∈ Finset.range (n + 1),
-          if k % 2 = 0 then
-            taylorCoeff k f m * ((vb - va) ^ (k + 1) / ((2 : ℝ) ^ k * ((k + 1 : Nat) : ℝ)))
-          else 0 := by
-      simp only [P]
-      have hsum_int : ∀ r : Nat,
-          (∫ x in va..vb, ∑ k ∈ Finset.range r, taylorCoeff k f m * (x - m) ^ k) =
-          ∑ k ∈ Finset.range r, ∫ x in va..vb, taylorCoeff k f m * (x - m) ^ k := by
-        intro r
-        induction r with
-        | zero => simp
-        | succ r ih =>
-            simp only [Finset.sum_range_succ]
-            have h1 : IntervalIntegrable (fun x => ∑ k ∈ Finset.range r,
-                taylorCoeff k f m * (x - m) ^ k) volume va vb :=
-              Continuous.intervalIntegrable (by fun_prop) va vb
-            have h2 : IntervalIntegrable (fun x => taylorCoeff r f m * (x - m) ^ r)
-                volume va vb :=
-              Continuous.intervalIntegrable (by fun_prop) va vb
-            rw [intervalIntegral.integral_add h1 h2, ih]
-      rw [hsum_int (n + 1)]
-      apply Finset.sum_congr rfl
-      intro k _
-      rw [intervalIntegral.integral_const_mul, integral_sub_mid_pow va vb k]
-      split_ifs <;> ring
-    rw [hP_eq]
-    have hlen : SInterval.mem p (vb - va) (SInterval.point (b - a)) := by
-      rw [SInterval.mem_point_iff, BinaryGrid.value_sub]
-    suffices ∀ (r : Nat) (_hr : r ≤ n + 1),
-        SInterval.mem p
-          (∑ k ∈ Finset.range r,
-            if k % 2 = 0 then
-              taylorCoeff k f m * ((vb - va) ^ (k + 1) / ((2 : ℝ) ^ k * ((k + 1 : Nat) : ℝ)))
-            else 0)
-          ((List.range r).foldl (fun acc k =>
-            if hk : k < n + 1 then
-              if k % 2 = 0 then
-                SInterval.add acc (taylorTerm p (SInterval.point (b - a)) k (midJet.get ⟨k, hk⟩))
-              else acc
-            else acc) SInterval.zero) by
-      exact this (n + 1) le_rfl
-    intro r hr
-    induction r with
-    | zero => simp [SInterval.mem_zero_iff]
-    | succ r ihr =>
-        rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil,
-          Finset.sum_range_succ]
-        have hr_lt : r < n + 1 := hr
-        simp only [hr_lt, ↓reduceDIte]
-        by_cases hev : r % 2 = 0
-        · simp only [hev, ↓reduceIte]
-          have hck : SInterval.mem p (taylorCoeff r f m) (midJet.get ⟨r, hr_lt⟩) :=
-            (hmid.2 hsm_mid).2.2 ⟨r, hr_lt⟩
-          exact SInterval.mem_add (ihr (Nat.le_of_succ_le hr)) (mem_taylorTerm r hlen hck)
-        · simp only [hev, ↓reduceIte, add_zero]
-          exact ihr (Nat.le_of_succ_le hr)
-  · let j := n + 1
-    let cj := cellJet.get ⟨j, Nat.lt_succ_self j⟩
-    let remCoeff := if j % 2 = 0 then cj else SInterval.union cj (SInterval.neg cj)
-    have hrem_pt : ∀ x ∈ Set.Icc va vb, ∃ ξ ∈ Set.Icc va vb,
-        f x - P x = taylorCoeff j f ξ * (x - m) ^ j := by
-      intro x hx
-      by_cases hxm : x = m
-      · refine ⟨m, hm_mem, ?_⟩
-        subst hxm
-        simp only [P, j, sub_self, zero_pow (Nat.succ_ne_zero n), mul_zero]
-        rw [Finset.sum_range_succ']
-        simp only [taylorCoeff_zero, pow_zero, mul_one, zero_pow (Nat.succ_ne_zero _), mul_zero,
-          Finset.sum_const_zero, zero_add, sub_self]
-      · have hsub_uicc : Set.uIcc m x ⊆ Set.Icc va vb := Set.uIcc_subset_Icc hm_mem hx
-        have hcd_uicc : ContDiffOn ℝ (n + 1) f (Set.uIcc m x) := hcd_on.mono hsub_uicc
-        have hP_eq_taylor : P x = taylorWithinEval f n (Set.uIcc m x) m x := by
-          rw [taylor_within_apply]
-          simp only [P, smul_eq_mul]
-          apply Finset.sum_congr rfl
-          intro k hk
-          have hk_le : k ≤ n := Nat.lt_succ_iff.mp (Finset.mem_range.mp hk)
-          have hiter : iteratedDerivWithin k f (Set.uIcc m x) m = iteratedDeriv k f m := by
-            have hu : UniqueDiffOn ℝ (Set.uIcc m x) := uniqueDiffOn_uIcc (Ne.symm hxm)
-            have hcd_m : ContDiffAt ℝ k f m :=
-              (((hcell m hm_mem).2 hsm_cell).2.1).self_of_nhds.of_le
-                (by exact_mod_cast Nat.le_succ_of_le hk_le)
-            rw [iteratedDeriv_eq_iteratedFDeriv, iteratedDerivWithin_eq_iteratedFDerivWithin,
-              iteratedFDerivWithin_eq_iteratedFDeriv hu hcd_m Set.left_mem_uIcc]
-          rw [hiter, taylorCoeff, div_eq_inv_mul]
-          ring
-        obtain ⟨ξ, hξ_mem, hlag⟩ :=
-          taylor_mean_remainder_lagrange_iteratedDeriv (Ne.symm hxm) hcd_uicc
-        refine ⟨ξ, hsub_uicc (Set.Ioo_subset_Icc_self hξ_mem), ?_⟩
-        rw [hP_eq_taylor, hlag, taylorCoeff]
-        ring
-    have hcj_mem : ∀ ξ ∈ Set.Icc va vb, SInterval.mem p (taylorCoeff j f ξ) cj := fun ξ hξ =>
-      ((hcell ξ hξ).2 hsm_cell).2.2 ⟨j, Nat.lt_succ_self j⟩
-    have hm_rem : SInterval.mem p (taylorCoeff j f m) remCoeff := by
-      have hc := hcj_mem m hm_mem
-      by_cases h : j % 2 = 0
-      · simpa only [remCoeff, h, ↓reduceIte] using hc
-      · simpa only [remCoeff, h, ↓reduceIte] using SInterval.mem_union_left hc
-    have hlen : SInterval.mem p (vb - va) (SInterval.point (b - a)) := by
-      rw [SInterval.mem_point_iff, BinaryGrid.value_sub]
-    have hrem_int : IntervalIntegrable (fun x => f x - P x) volume va vb := hint.sub hP_int
-    have hI_nonneg : 0 ≤ (vb - va) ^ (j + 1) / ((2 : ℝ) ^ j * ((j + 1 : Nat) : ℝ)) := by
-      have h1 : 0 ≤ vb - va := sub_nonneg.mpr habR
-      positivity
-    by_cases hI_zero : (vb - va) ^ (j + 1) / ((2 : ℝ) ^ j * ((j + 1 : Nat) : ℝ)) = 0
-    · have hveq : va = vb := by
-        have hden : ((2 : ℝ) ^ j * ((j + 1 : Nat) : ℝ)) ≠ 0 := by positivity
-        have hpow0 : (vb - va) ^ (j + 1) = 0 := (div_eq_zero_iff.mp hI_zero).resolve_right hden
-        have hsub0 : vb - va = 0 := by
-          by_contra hne
-          exact pow_ne_zero (j + 1) hne hpow0
-        linarith
-      have hInt0 : (∫ x in va..vb, (f x - P x)) = 0 := by rw [hveq, intervalIntegral.integral_same]
-      rw [hInt0]
-      have hterm := mem_taylorTerm j hlen hm_rem
-      rw [hI_zero, mul_zero] at hterm
-      exact hterm
-    · have hI_pos : 0 < (vb - va) ^ (j + 1) / ((2 : ℝ) ^ j * ((j + 1 : Nat) : ℝ)) :=
-        lt_of_le_of_ne hI_nonneg (Ne.symm hI_zero)
-      set W := (vb - va) ^ (j + 1) / ((2 : ℝ) ^ j * ((j + 1 : Nat) : ℝ))
-      have hquot_mem : SInterval.mem p ((∫ x in va..vb, (f x - P x)) / W) remCoeff := by
-        have hpt_bound : ∀ x ∈ Set.Icc va vb,
-            (∀ l : Int, remCoeff.lo = .finite l →
-              BinaryGrid.value p l * |x - m| ^ j ≤ f x - P x) ∧
-            (∀ u : Int, remCoeff.hi = .finite u →
-              f x - P x ≤ BinaryGrid.value p u * |x - m| ^ j) := by
-          intro x hx
-          obtain ⟨ξ, hξ, hfx⟩ := hrem_pt x hx
-          have hξ_cj : SInterval.mem p (taylorCoeff j f ξ) cj := hcj_mem ξ hξ
-          have habs_nonneg : 0 ≤ |x - m| ^ j := pow_nonneg (abs_nonneg _) j
-          by_cases hjev : j % 2 = 0
-          · have hpow_abs : (x - m) ^ j = |x - m| ^ j :=
-              ((Nat.even_iff.mpr hjev).pow_abs (x - m)).symm
-            have hrem_eq : remCoeff = cj := by simp only [remCoeff, hjev, ↓reduceIte]
-            constructor
-            · intro l hl
-              rw [hfx, hpow_abs]
-              have hlo : BinaryGrid.value p l ≤ taylorCoeff j f ξ := by
-                have := hξ_cj.1; rw [← hrem_eq, hl] at this
-                simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using this
-              exact mul_le_mul_of_nonneg_right hlo habs_nonneg
-            · intro u hu
-              rw [hfx, hpow_abs]
-              have hhi : taylorCoeff j f ξ ≤ BinaryGrid.value p u := by
-                have := hξ_cj.2; rw [← hrem_eq, hu] at this
-                simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using this
-              exact mul_le_mul_of_nonneg_right hhi habs_nonneg
-          · have hrem_eq : remCoeff = SInterval.union cj (SInterval.neg cj) := by
-              dsimp only [remCoeff]
-              exact ite_eq_right_iff.mpr fun h => absurd h hjev
-            have hmem_pos : SInterval.mem p (taylorCoeff j f ξ) remCoeff := by
-              rw [hrem_eq]; exact SInterval.mem_union_left hξ_cj
-            have hmem_neg : SInterval.mem p (-taylorCoeff j f ξ) remCoeff := by
-              rw [hrem_eq]; exact SInterval.mem_union_right (SInterval.mem_neg hξ_cj)
-            have hsign : (x - m) ^ j = |x - m| ^ j ∨ (x - m) ^ j = -(|x - m| ^ j) := by
-              rcases le_total 0 (x - m) with h0 | h0
-              · left; rw [abs_of_nonneg h0]
-              · right
-                have hodd : Odd j := Nat.odd_iff.mpr (by omega)
-                rw [abs_of_nonpos h0, hodd.neg_pow, neg_neg]
-            constructor
-            · intro l hl
-              rw [hfx]
-              rcases hsign with hpos | hneg
-              · rw [hpos]
-                have hlo : BinaryGrid.value p l ≤ taylorCoeff j f ξ := by
-                  have := hmem_pos.1; rw [hl] at this
-                  simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using this
-                exact mul_le_mul_of_nonneg_right hlo habs_nonneg
-              · rw [hneg, mul_neg, ← neg_mul]
-                have hlo : BinaryGrid.value p l ≤ -taylorCoeff j f ξ := by
-                  have := hmem_neg.1; rw [hl] at this
-                  simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using this
-                exact mul_le_mul_of_nonneg_right hlo habs_nonneg
-            · intro u hu
-              rw [hfx]
-              rcases hsign with hpos | hneg
-              · rw [hpos]
-                have hhi : taylorCoeff j f ξ ≤ BinaryGrid.value p u := by
-                  have := hmem_pos.2; rw [hu] at this
-                  simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using this
-                exact mul_le_mul_of_nonneg_right hhi habs_nonneg
-              · rw [hneg, mul_neg, ← neg_mul]
-                have hhi : -taylorCoeff j f ξ ≤ BinaryGrid.value p u := by
-                  have := hmem_neg.2; rw [hu] at this
-                  simpa only [EBound.toEReal_finite, EReal.coe_le_coe_iff] using this
-                exact mul_le_mul_of_nonneg_right hhi habs_nonneg
-        have habs_int : IntervalIntegrable (fun x => |x - m| ^ j) volume va vb :=
-          ((continuous_id.sub continuous_const).abs.pow j).intervalIntegrable va vb
-        have hW_eq : (∫ x in va..vb, |x - m| ^ j) = W := integral_abs_sub_mid_pow habR j
-        refine ⟨?_, ?_⟩
-        · cases hlo : remCoeff.lo with
-          | negInf => simp
-          | posInf => have := hm_rem.1; simp [hlo] at this
-          | finite l =>
-              simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
-              rw [le_div_iff₀ hI_pos]
-              have hmono := intervalIntegral.integral_mono_on habR
-                (habs_int.const_mul (BinaryGrid.value p l)) hrem_int
-                (fun x hx => (hpt_bound x hx).1 l hlo)
-              rw [intervalIntegral.integral_const_mul, hW_eq] at hmono
-              exact hmono
-        · cases hhi : remCoeff.hi with
-          | posInf => simp
-          | negInf => have := hm_rem.2; simp [hhi] at this
-          | finite u =>
-              simp only [EBound.toEReal_finite, EReal.coe_le_coe_iff]
-              rw [div_le_iff₀ hI_pos]
-              have hmono := intervalIntegral.integral_mono_on habR hrem_int
-                (habs_int.const_mul (BinaryGrid.value p u))
-                (fun x hx => (hpt_bound x hx).2 u hhi)
-              rw [intervalIntegral.integral_const_mul, hW_eq] at hmono
-              exact hmono
-      have hterm := mem_taylorTerm j hlen hquot_mem
-      rw [div_mul_cancel₀ _ (ne_of_gt hI_pos)] at hterm
-      exact hterm
-
-/-- Sum Taylor quadrature cell enclosures over a list of grid subintervals. -/
-def sumTaylorCells (p n : Nat) (fMid : Int → Int → Carrier [n])
-    (fCell : Int → Int → Carrier [n + 1]) (cells : List (Int × Int)) : SInterval :=
-  cells.foldl (fun acc c =>
-    SInterval.add acc (taylorQuadCell p n c.1 c.2 (fMid c.1 c.2) (fCell c.1 c.2)))
-    SInterval.zero
-
-theorem mem_sumTaylorCells {p n : Nat} {lo hi : Int} {cells : List (Int × Int)}
-    (hpart : isValidPartition lo hi cells = true)
-    {f : ℝ → ℝ}
-    {fMid : Int → Int → Carrier [n]} {fCell : Int → Int → Carrier [n + 1]}
-    (hmid : ∀ c ∈ cells, SoundAt p [n] (fMid c.1 c.2)
-      ((BinaryGrid.value p c.1 + BinaryGrid.value p c.2) / 2, ()) (fun q => f q.1))
-    (hcell : ∀ c ∈ cells, ∀ x ∈ Set.Icc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2),
-      SoundAt p [n + 1] (fCell c.1 c.2) (x, ()) (fun q => f q.1))
-    (hint : ∀ c ∈ cells,
-      IntervalIntegrable f volume (BinaryGrid.value p c.1) (BinaryGrid.value p c.2)) :
-    SInterval.mem p (∫ x in BinaryGrid.value p lo..BinaryGrid.value p hi, f x)
-      (sumTaylorCells p n fMid fCell cells) := by
-  rw [integral_eq_sum_partition hpart hint]
-  have hle : ∀ c ∈ cells, c.1 ≤ c.2 := le_of_isValidPartition hpart
-  suffices ∀ (accR : ℝ) (accI : SInterval), SInterval.mem p accR accI →
-      (∀ c ∈ cells, c.1 ≤ c.2) →
-      (∀ c ∈ cells, SoundAt p [n] (fMid c.1 c.2)
-        ((BinaryGrid.value p c.1 + BinaryGrid.value p c.2) / 2, ()) (fun q => f q.1)) →
-      (∀ c ∈ cells, ∀ x ∈ Set.Icc (BinaryGrid.value p c.1) (BinaryGrid.value p c.2),
-        SoundAt p [n + 1] (fCell c.1 c.2) (x, ()) (fun q => f q.1)) →
-      (∀ c ∈ cells,
-        IntervalIntegrable f volume (BinaryGrid.value p c.1) (BinaryGrid.value p c.2)) →
-      SInterval.mem p
-        (accR + (cells.map fun c => ∫ x in BinaryGrid.value p c.1..BinaryGrid.value p c.2, f x).sum)
-        (cells.foldl (fun acc c =>
-          SInterval.add acc (taylorQuadCell p n c.1 c.2 (fMid c.1 c.2) (fCell c.1 c.2))) accI) by
-    simpa [sumTaylorCells] using this 0 SInterval.zero (by simp [SInterval.mem_zero_iff])
-      hle hmid hcell hint
-  clear hpart hle hmid hcell hint
-  induction cells with
-  | nil => intro accR accI hacc _ _ _ _; simpa using hacc
-  | cons c rest ih =>
-      intro accR accI hacc hle hmid hcell hint
-      simp only [List.map_cons, List.sum_cons, List.foldl_cons]
-      have hc_mem := mem_taylorQuadCell (hle c (by simp)) (hint c (by simp))
-        (hmid c (by simp)) (hcell c (by simp))
-      have hnext := ih
-        (accR + ∫ x in BinaryGrid.value p c.1..BinaryGrid.value p c.2, f x)
-        (SInterval.add accI (taylorQuadCell p n c.1 c.2 (fMid c.1 c.2) (fCell c.1 c.2)))
-        (SInterval.mem_add hacc hc_mem)
-        (fun c' hc' => hle c' (by simp [hc']))
-        (fun c' hc' => hmid c' (by simp [hc']))
-        (fun c' hc' => hcell c' (by simp [hc']))
-        (fun c' hc' => hint c' (by simp [hc']))
-      simpa [add_assoc] using hnext
 
 /-! ### Alternating Taylor Remainder for `exp (-u)` (`u ≥ 0`) -/
 
@@ -1252,39 +666,6 @@ def erf (p terms : Nat) : (s : Shape) → Carrier s → Carrier s
         let rhs := Carrier.mul p (m :: ds) weight (Carrier.derivJet p a)
         Carrier.integrateJet p v0 rhs
 
-private theorem taylorCoeff_erf_succ {k : Nat} {f : ℝ → ℝ} {t : ℝ}
-    (hf : ContDiffAt ℝ (k + 1) f t) :
-    taylorCoeff (k + 1) (fun τ => erfReal (f τ)) t =
-      (1 / ((k + 1 : Nat) : ℝ)) *
-        ∑ i ∈ Finset.range (k + 1),
-          taylorCoeff i (fun τ => (2 / Real.sqrt Real.pi) * Real.exp (-(f τ) ^ 2)) t *
-            (((k - i + 1 : Nat) : ℝ) * taylorCoeff (k - i + 1) f t) := by
-  rw [taylorCoeff_succ]
-  have h1 : ContDiffAt ℝ (1 : Nat) f t := hf.of_le (by exact_mod_cast Nat.succ_pos k)
-  have hdiff : ∀ᶠ τ in nhds t, DifferentiableAt ℝ f τ := by
-    filter_upwards [h1.eventually (by simp)] with τ hτ
-    exact hτ.differentiableAt (by simp)
-  have hev : deriv (fun τ => erfReal (f τ)) =ᶠ[nhds t]
-      (fun τ => ((2 / Real.sqrt Real.pi) * Real.exp (-(f τ) ^ 2)) * deriv f τ) := by
-    filter_upwards [hdiff] with τ hτ
-    rw [show (fun σ => erfReal (f σ)) = erfReal ∘ f from rfl,
-      ((hasDerivAt_erfReal (f τ)).comp τ hτ.hasDerivAt).deriv]
-  rw [taylorCoeff_congr hev]
-  have hfk : ContDiffAt ℝ k f t := hf.of_le (by exact_mod_cast Nat.le_succ k)
-  have hw : ContDiffAt ℝ k (fun τ => (2 / Real.sqrt Real.pi) * Real.exp (-(f τ) ^ 2)) t :=
-    contDiffAt_const.mul (Real.contDiff_exp.contDiffAt.comp t (hfk.pow 2).neg)
-  have hdf : ContDiffAt ℝ k (deriv f) t := hf.derivWithin le_rfl
-  rw [taylorCoeff_mul hw hdf, div_eq_inv_mul, one_div]
-  congr 1
-  apply Finset.sum_congr rfl
-  intro i _
-  have hdi : taylorCoeff (k - i) (deriv f) t =
-      ((k - i + 1 : Nat) : ℝ) * taylorCoeff (k - i + 1) f t := by
-    rw [taylorCoeff_succ]
-    have hne : ((k - i + 1 : Nat) : ℝ) ≠ 0 := Nat.cast_ne_zero.mpr (Nat.succ_ne_zero _)
-    exact (mul_div_cancel₀ _ hne).symm
-  rw [hdi]
-
 theorem soundAt_erf {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint s}
     {f : DomPoint s → ℝ} (ha : SoundAt p s a x₀ f) :
     SoundAt p s (erf p terms s a) x₀ (fun x => erfReal (f x)) := by
@@ -1315,7 +696,7 @@ theorem soundAt_erf {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint
           have hv0 := ih ha.1
           by_cases hsa : a.smooth = true
           · simp only [hsa, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-            obtain ⟨hconta, hcda, hca⟩ := ha.2 hsa
+            obtain ⟨hconta, hcda, _⟩ := ha.2 hsa
             set aTrunc : Carrier (m :: ds) := Carrier.trunc a
             set negSq := Carrier.neg (m :: ds) (Carrier.pow p (m :: ds) aTrunc 2)
             set gauss := Carrier.exp p terms (m :: ds) negSq
@@ -1336,40 +717,47 @@ theorem soundAt_erf {p terms : Nat} {s : Shape} {a : Carrier s} {x₀ : DomPoint
                 simp [gauss, Carrier.exp, hnsq_sm]
               simp [weight, Carrier.mul, c, Carrier.ofSInterval, hgauss_sm]
             obtain ⟨_, _, hcw⟩ := hweight.2 hweight_sm
-            refine ⟨by simpa [Carrier.integrateJet] using hv0, fun _ => ?_⟩
-            refine ⟨(hasDerivAt_erfReal _).continuousAt.comp hconta, ?_, fun k => ?_⟩
-            · filter_upwards [hcda] with y hya
-              exact ((contDiff_erfReal (m + 1)).contDiffAt).comp t₀ hya
-            · rcases k with ⟨k, hk⟩
-              cases k with
-              | zero =>
-                  simpa [Carrier.integrateJet] using hv0
-              | succ j =>
-                  simp only [Carrier.integrateJet, Jet.get_ofFn, Nat.succ_ne_zero, ↓reduceDIte,
-                    Nat.add_sub_cancel]
-                  have hj_le : j < m + 1 := Nat.lt_of_succ_lt_succ hk
-                  have hrhs_j : SoundAt p ds (rhs.get ⟨j, hj_le⟩) y₀
-                      (fun y => ∑ i ∈ Finset.range (j + 1),
-                        taylorCoeff i (fun τ => (2 / Real.sqrt Real.pi) * Real.exp (-(f (τ, y)) ^ 2)) t₀ *
-                          (((j - i + 1 : Nat) : ℝ) * taylorCoeff (j - i + 1) (fun τ => f (τ, y)) t₀)) := by
-                    simp only [rhs, Carrier.mul, hweight_sm, Carrier.derivJet, Jet.smooth_ofFn, hsa,
-                      Bool.and_self, ↓reduceIte, Jet.get_ofFn]
-                    apply Carrier.soundAt_sumRange
-                    intro i hi
-                    have hi_le : i < m + 1 := by omega
-                    have hji_le : j - i < m + 1 := by omega
-                    have hmem : SInterval.mem p (((j - i + 1 : Nat) : ℝ))
-                        (SInterval.ofInt p ((j - i + 1 : Nat) : Int)) := by
-                      simpa using SInterval.mem_ofInt p ((j - i + 1 : Nat) : Int)
-                    exact Carrier.soundAt_mul (hcw ⟨i, hi_le⟩)
-                      (Carrier.soundAt_scaleInterval hmem (hca ⟨j - i + 1, by omega⟩))
-                  have hsc := Carrier.soundAt_scaleRat (p := p) (1 / ((j + 1 : Nat) : ℚ)) hrhs_j
-                  refine soundAt_congr ?_ hsc
-                  filter_upwards [hcda] with y hya
-                  have hle : ((j + 1 : Nat) : WithTop ℕ∞) ≤ ((m + 1 : Nat) : WithTop ℕ∞) := by
-                    exact_mod_cast Nat.lt_succ_iff.mp hk
-                  have hrec := taylorCoeff_erf_succ (hya.of_le hle)
-                  simpa [Rat.cast_div, Rat.cast_one, Rat.cast_add, Rat.cast_natCast] using hrec.symm
+            refine Carrier.soundAt_integrateJet_of_coeffs (h := fun q => erfReal (f q)) hv0
+              (fun _ j => ?_)
+              (fun _ => (hasDerivAt_erfReal _).continuousAt.comp hconta)
+              (fun _ => by
+                filter_upwards [hcda] with y hya
+                exact ((contDiff_erfReal (m + 1)).contDiffAt).comp t₀ hya)
+            have hrhs_j : SoundAt p ds (rhs.get j) y₀
+                (fun y => ∑ i ∈ Finset.range (j.1 + 1),
+                  taylorCoeff i (fun τ => (2 / Real.sqrt Real.pi) * Real.exp (-(f (τ, y)) ^ 2)) t₀ *
+                    taylorCoeff (j.1 - i) (fun τ => deriv (fun σ => f (σ, y)) τ) t₀) := by
+              have hda_sm : (Carrier.derivJet p a).smooth = true := hsa
+              simp only [rhs, Carrier.mul, hweight_sm, hda_sm, Bool.and_self, ↓reduceIte, Jet.get_ofFn]
+              apply Carrier.soundAt_sumRange
+              intro i hi
+              exact Carrier.soundAt_mul (hcw ⟨i, by omega⟩)
+                (Carrier.soundAt_derivJet_get ha hsa ⟨j.1 - i, by omega⟩)
+            refine soundAt_congr ?_ hrhs_j
+            filter_upwards [hcda] with y hya
+            have hj_le : ((j.1 + 1 : Nat) : WithTop ℕ∞) ≤ ((m + 1 : Nat) : WithTop ℕ∞) := by
+              exact_mod_cast j.2
+            have hfm : ContDiffAt ℝ ((j.1 : WithTop ℕ∞) + 1) (fun τ => f (τ, y)) t₀ := by
+              simpa [Nat.cast_add, Nat.cast_one] using hya.of_le hj_le
+            have h1 : ContDiffAt ℝ (1 : Nat) (fun τ => f (τ, y)) t₀ :=
+              hfm.of_le (by exact_mod_cast Nat.succ_pos j.1)
+            have hev : deriv (fun τ => erfReal (f (τ, y))) =ᶠ[nhds t₀]
+                (fun τ => ((2 / Real.sqrt Real.pi) * Real.exp (-(f (τ, y)) ^ 2)) *
+                  deriv (fun σ => f (σ, y)) τ) := by
+              filter_upwards [h1.eventually (by simp)] with τ hτ
+              have hτd := hτ.differentiableAt (by simp)
+              have hd : HasDerivAt (fun σ => erfReal (f (σ, y)))
+                  (((2 / Real.sqrt Real.pi) * Real.exp (-(f (τ, y)) ^ 2)) *
+                    deriv (fun σ => f (σ, y)) τ) τ := by
+                simpa [Function.comp_def] using
+                  (hasDerivAt_erfReal (f (τ, y))).comp τ hτd.hasDerivAt
+              exact hd.deriv
+            have hfk : ContDiffAt ℝ j.1 (fun τ => f (τ, y)) t₀ :=
+              hfm.of_le (by exact_mod_cast Nat.le_succ j.1)
+            have hw : ContDiffAt ℝ j.1
+                (fun τ => (2 / Real.sqrt Real.pi) * Real.exp (-(f (τ, y)) ^ 2)) t₀ :=
+              contDiffAt_const.mul (Real.contDiff_exp.contDiffAt.comp t₀ (hfk.pow 2).neg)
+            rw [taylorCoeff_congr hev, taylorCoeff_mul hw (hfm.derivWithin le_rfl)]
           · simp only [hsa, Bool.not_false, ↓reduceIte]
             refine ⟨by simpa using hv0, fun h => by simp at h⟩
 
@@ -2040,31 +1428,31 @@ theorem mem_gammaOn12 {p terms : Nat} {x : ℝ} {I : SInterval}
           · exact SInterval.mem_union_right (ih _ hr)
       · exact mem_gammaOn12Cell hx12 hJ
 
-/-- Recursive point enclosure of `Real.Gamma q` for `1 ≤ q` via downward recurrence to `[1, 2]`. -/
-def gammaPointAboveOne (p terms : Nat) (q : ℚ) : Nat → SInterval
-  | 0 => gammaOn12 p terms (SInterval.ofRat p q)
+/-- Recursive point enclosure of `Real.Gamma q` for `1 ≤ q` via downward recurrence to `[1, 2]`,
+    parameterized by a base enclosure `on12` valid on `[1, 2]`. -/
+def gammaPointAboveOneWith (p : Nat) (on12 : ℚ → SInterval) (q : ℚ) : Nat → SInterval
+  | 0 => on12 q
   | fuel + 1 =>
-      if q ≤ 2 then gammaOn12 p terms (SInterval.ofRat p q)
+      if q ≤ 2 then on12 q
       else SInterval.mul p (SInterval.ofRat p (q - 1))
-        (gammaPointAboveOne p terms (q - 1) fuel)
+        (gammaPointAboveOneWith p on12 (q - 1) fuel)
 
-private theorem mem_gammaPointAboveOne {p terms : Nat} :
+private theorem mem_gammaPointAboveOneWith {p : Nat} {on12 : ℚ → SInterval}
+    (hon12 : ∀ r : ℚ, 1 ≤ r → r ≤ 2 → SInterval.mem p (Real.Gamma (r : ℝ)) (on12 r)) :
     ∀ (fuel : Nat) {q : ℚ}, 1 ≤ q → q ≤ (fuel : ℚ) + 2 →
-      SInterval.mem p (Real.Gamma (q : ℝ)) (gammaPointAboveOne p terms q fuel) := by
+      SInterval.mem p (Real.Gamma (q : ℝ)) (gammaPointAboveOneWith p on12 q fuel) := by
   intro fuel
   induction fuel with
   | zero =>
       intro q h1 h2
       simp only [Nat.cast_zero, zero_add] at h2
-      have h12 : (q : ℝ) ∈ Set.Icc 1 2 := ⟨by exact_mod_cast h1, by exact_mod_cast h2⟩
-      simpa [gammaPointAboveOne] using mem_gammaOn12 h12 (SInterval.mem_ofRat p q)
+      simpa [gammaPointAboveOneWith] using hon12 q h1 h2
   | succ fuel ih =>
       intro q h1 h2
-      unfold gammaPointAboveOne
+      unfold gammaPointAboveOneWith
       by_cases hq2 : q ≤ 2
       · simp only [hq2, ↓reduceIte]
-        have h12 : (q : ℝ) ∈ Set.Icc 1 2 := ⟨by exact_mod_cast h1, by exact_mod_cast hq2⟩
-        exact mem_gammaOn12 h12 (SInterval.mem_ofRat p q)
+        exact hon12 q h1 hq2
       · simp only [hq2, ↓reduceIte]
         have hqgt2 : 2 < q := lt_of_not_ge hq2
         have hq1_ge : 1 ≤ q - 1 := by linarith
@@ -2081,17 +1469,19 @@ private theorem mem_gammaPointAboveOne {p terms : Nat} :
           simpa [sub_add_cancel] using hadd.symm
         rwa [heq] at hm
 
-/-- Point enclosure of `Real.Gamma q` for any positive rational `q > 0`. -/
-def gammaPoint (p terms : Nat) (q : ℚ) : SInterval :=
+/-- Point enclosure of `Real.Gamma q` for any positive rational `q > 0`, parameterized by a
+    base enclosure `on12` valid on `[1, 2]`. -/
+def gammaPointWith (p : Nat) (on12 : ℚ → SInterval) (q : ℚ) : SInterval :=
   if q ≤ 0 then SInterval.realLine
   else if q < 1 then
-    SInterval.div p (gammaOn12 p terms (SInterval.ofRat p (q + 1))) (SInterval.ofRat p q)
+    SInterval.div p (on12 (q + 1)) (SInterval.ofRat p q)
   else
-    gammaPointAboveOne p terms q ⌈q⌉.toNat
+    gammaPointAboveOneWith p on12 q ⌈q⌉.toNat
 
-theorem mem_gammaPoint (p terms : Nat) (q : ℚ) :
-    SInterval.mem p (Real.Gamma (q : ℝ)) (gammaPoint p terms q) := by
-  unfold gammaPoint
+theorem mem_gammaPointWith {p : Nat} {on12 : ℚ → SInterval}
+    (hon12 : ∀ r : ℚ, 1 ≤ r → r ≤ 2 → SInterval.mem p (Real.Gamma (r : ℝ)) (on12 r)) (q : ℚ) :
+    SInterval.mem p (Real.Gamma (q : ℝ)) (gammaPointWith p on12 q) := by
+  unfold gammaPointWith
   by_cases hq0 : q ≤ 0
   · simp only [hq0, ↓reduceIte]
     exact SInterval.mem_realLine p _
@@ -2100,14 +1490,9 @@ theorem mem_gammaPoint (p terms : Nat) (q : ℚ) :
   have hqr : (0 : ℝ) < (q : ℝ) := by exact_mod_cast hqpos
   by_cases hq1 : q < 1
   · simp only [hq1, ↓reduceIte]
-    have h12 : (q : ℝ) + 1 ∈ Set.Icc 1 2 := ⟨by linarith, by
-      have : (q : ℝ) < 1 := by exact_mod_cast hq1
-      linarith⟩
-    have hof := SInterval.mem_ofRat p (q + 1)
-    push_cast at hof
-    have hg : SInterval.mem p (Real.Gamma ((q : ℝ) + 1))
-        (gammaOn12 p terms (SInterval.ofRat p (q + 1))) :=
-      mem_gammaOn12 h12 hof
+    have hg : SInterval.mem p (Real.Gamma ((q : ℝ) + 1)) (on12 (q + 1)) := by
+      have hb := hon12 (q + 1) (by linarith) (by linarith)
+      simpa [Rat.cast_add, Rat.cast_one] using hb
     have hdiv := SInterval.mem_div hg (SInterval.mem_ofRat p q)
     rw [Real.Gamma_add_one hqr.ne', mul_div_cancel_left₀ _ hqr.ne'] at hdiv
     exact hdiv
@@ -2119,7 +1504,16 @@ theorem mem_gammaPoint (p terms : Nat) (q : ℚ) :
       have hcast : (⌈q⌉.toNat : ℚ) = (⌈q⌉ : ℚ) := by
         exact_mod_cast Int.toNat_of_nonneg hceil_nn
       linarith
-    exact mem_gammaPointAboveOne ⌈q⌉.toNat hge1 hle
+    exact mem_gammaPointAboveOneWith hon12 ⌈q⌉.toNat hge1 hle
+
+/-- Point enclosure of `Real.Gamma q` for any positive rational `q > 0`. -/
+def gammaPoint (p terms : Nat) (q : ℚ) : SInterval :=
+  gammaPointWith p (fun r => gammaOn12 p terms (SInterval.ofRat p r)) q
+
+theorem mem_gammaPoint (p terms : Nat) (q : ℚ) :
+    SInterval.mem p (Real.Gamma (q : ℝ)) (gammaPoint p terms q) :=
+  mem_gammaPointWith
+    (fun r h1 h2 => mem_gammaOn12 ⟨by exact_mod_cast h1, by exact_mod_cast h2⟩ (SInterval.mem_ofRat p r)) q
 
 private theorem join_lo_ne_negInf (I : SInterval) (a : Int) (b : EBound) :
     (I.join ⟨.finite a, b⟩).lo ≠ .negInf := by
@@ -2133,9 +1527,10 @@ private theorem join_hi_ne_posInf (I : SInterval) (a : EBound) (b : Int) :
   | mk lo hi =>
       cases hi <;> simp [SInterval.join, EBound.min]
 
-/-- Verified `SInterval` enclosure of `Real.Gamma` on `(0, ∞)` with explicit `terms` depth.
-    Returns `realLine` if `I` is not strictly positive (`!I.isPos`). -/
-def gammaFnWithTerms (p terms : Nat) (I : SInterval) : SInterval :=
+/-- Shared 3-region enclosure on `(0, ∞)` for functions antitone on `(0, 1]`, enclosed by
+    `midFn` on `[1, 2]`, and monotone on `[2, ∞)` (used by both `gammaFn` and `logGamma`). -/
+def encloseOnPosThreeRegion (p : Nat) (ptFn : ℚ → SInterval) (midFn : SInterval → SInterval)
+    (I : SInterval) : SInterval :=
   if I.isEmpty then SInterval.empty
   else if !I.isPos then SInterval.realLine
   else
@@ -2146,29 +1541,29 @@ def gammaFnWithTerms (p terms : Nat) (I : SInterval) : SInterval :=
     let e1 := match p1 with
       | ⟨.finite a, .finite b⟩ =>
           if b < a then SInterval.empty
-          else if a == b then gammaPoint p terms (BinaryGrid.toRat p a)
-          else ⟨(gammaPoint p terms (BinaryGrid.toRat p b)).lo,
-                (gammaPoint p terms (BinaryGrid.toRat p a)).hi⟩
+          else if a == b then ptFn (BinaryGrid.toRat p a)
+          else ⟨(ptFn (BinaryGrid.toRat p b)).lo, (ptFn (BinaryGrid.toRat p a)).hi⟩
       | _ => SInterval.empty
-    let e2 := if p2.isEmpty then SInterval.empty else gammaOn12 p terms p2
+    let e2 := if p2.isEmpty then SInterval.empty else midFn p2
     let e3 := match p3 with
       | ⟨.finite a, .finite b⟩ =>
           if b < a then SInterval.empty
-          else if a == b then gammaPoint p terms (BinaryGrid.toRat p a)
-          else ⟨(gammaPoint p terms (BinaryGrid.toRat p a)).lo,
-                (gammaPoint p terms (BinaryGrid.toRat p b)).hi⟩
-      | ⟨.finite a, .posInf⟩ =>
-          ⟨(gammaPoint p terms (BinaryGrid.toRat p a)).lo, .posInf⟩
+          else if a == b then ptFn (BinaryGrid.toRat p a)
+          else ⟨(ptFn (BinaryGrid.toRat p a)).lo, (ptFn (BinaryGrid.toRat p b)).hi⟩
+      | ⟨.finite a, .posInf⟩ => ⟨(ptFn (BinaryGrid.toRat p a)).lo, .posInf⟩
       | _ => SInterval.empty
     SInterval.union e1 (SInterval.union e2 e3)
 
-/-- Verified `SInterval` enclosure of `Real.Gamma` on `(0, ∞)` using `defaultTerms`. -/
-def gammaFn (p : Nat) (I : SInterval) : SInterval :=
-  gammaFnWithTerms p (SInterval.defaultTerms p) I
-
-theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SInterval.mem p x I) :
-    SInterval.mem p (Real.Gamma x) (gammaFnWithTerms p terms I) := by
-  unfold gammaFnWithTerms
+private theorem mem_encloseOnPosThreeRegion {p : Nat} {f : ℝ → ℝ}
+    {ptFn : ℚ → SInterval} {midFn : SInterval → SInterval} {x : ℝ} {I : SInterval}
+    (hx : SInterval.mem p x I)
+    (hpt : ∀ q : ℚ, SInterval.mem p (f (q : ℝ)) (ptFn q))
+    (hanti : AntitoneOn f (Set.Ioc 0 1))
+    (hmid : ∀ J : SInterval, x ∈ Set.Icc (1 : ℝ) 2 → SInterval.mem p x J →
+      SInterval.mem p (f x) (midFn J))
+    (hmono : MonotoneOn f (Set.Ici 2)) :
+    SInterval.mem p (f x) (encloseOnPosThreeRegion p ptFn midFn I) := by
+  unfold encloseOnPosThreeRegion
   by_cases hemp : I.isEmpty = true
   · exact False.elim (SInterval.not_mem_of_isEmpty hemp hx)
   simp only [hemp, Bool.false_eq_true, ↓reduceIte]
@@ -2191,21 +1586,17 @@ theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SIn
       cases hp1_eq : I.join ⟨.finite 0, .finite s⟩ with
       | mk lo hi =>
         cases lo with
-        | negInf =>
-            exact False.elim (join_lo_ne_negInf I 0 (.finite s) (by rw [hp1_eq]))
+        | negInf => exact False.elim (join_lo_ne_negInf I 0 (.finite s) (by rw [hp1_eq]))
         | posInf => rw [hp1_eq] at hp1; have := hp1.1; simp at this
         | finite a =>
             cases hi with
             | negInf => rw [hp1_eq] at hp1; have := hp1.2; simp at this
-            | posInf =>
-                exact False.elim (join_hi_ne_posInf I (.finite 0) s (by rw [hp1_eq]))
+            | posInf => exact False.elim (join_hi_ne_posInf I (.finite 0) s (by rw [hp1_eq]))
             | finite b =>
                 dsimp only
                 rw [hp1_eq] at hp1
-                have ha_x : BinaryGrid.value p a ≤ x := by
-                  have := hp1.1; simp at this; exact this
-                have hx_b : x ≤ BinaryGrid.value p b := by
-                  have := hp1.2; simp at this; exact this
+                have ha_x : BinaryGrid.value p a ≤ x := by have := hp1.1; simp at this; exact this
+                have hx_b : x ≤ BinaryGrid.value p b := by have := hp1.2; simp at this; exact this
                 have hab : a ≤ b := (BinaryGrid.value_le_value_iff p a b).1 (ha_x.trans hx_b)
                 have hnot : ¬(b < a) := by omega
                 simp only [hnot, ↓reduceIte]
@@ -2236,12 +1627,11 @@ theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SIn
                   rw [← EBound.toEReal_min, ← hhi'] at this
                   simp only [EBound.toEReal_finite, hs1, EReal.coe_le_coe_iff] at this
                   exact this
-                have ha_mem : BinaryGrid.value p a ∈ Set.Ioc 0 1 :=
-                  ⟨ha_pos, ha_x.trans hx1⟩
+                have ha_mem : BinaryGrid.value p a ∈ Set.Ioc 0 1 := ⟨ha_pos, ha_x.trans hx1⟩
                 have hx_mem : x ∈ Set.Ioc 0 1 := ⟨hxpos, hx1⟩
                 have hb_mem : BinaryGrid.value p b ∈ Set.Ioc 0 1 :=
                   ⟨lt_of_lt_of_le ha_pos (ha_x.trans hx_b), hb_le1⟩
-                have hga := mem_gammaPoint p terms (BinaryGrid.toRat p a)
+                have hga := hpt (BinaryGrid.toRat p a)
                 simp only [BinaryGrid.cast_toRat] at hga
                 by_cases haeq : (a == b) = true
                 · simp only [haeq, ↓reduceIte]
@@ -2250,12 +1640,12 @@ theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SIn
                   have hxEq : x = BinaryGrid.value p a := le_antisymm hx_b ha_x
                   rw [hxEq]; exact hga
                 · simp only [haeq, Bool.false_eq_true, ↓reduceIte]
-                  have hgb := mem_gammaPoint p terms (BinaryGrid.toRat p b)
+                  have hgb := hpt (BinaryGrid.toRat p b)
                   simp only [BinaryGrid.cast_toRat] at hgb
-                  have hmono1 : (Real.Gamma (BinaryGrid.value p b) : EReal) ≤ (Real.Gamma x : EReal) := by
-                    exact_mod_cast Gamma_antitoneOn_Ioc_zero_one hx_mem hb_mem hx_b
-                  have hmono2 : (Real.Gamma x : EReal) ≤ (Real.Gamma (BinaryGrid.value p a) : EReal) := by
-                    exact_mod_cast Gamma_antitoneOn_Ioc_zero_one ha_mem hx_mem ha_x
+                  have hmono1 : (f (BinaryGrid.value p b) : EReal) ≤ (f x : EReal) := by
+                    exact_mod_cast hanti hx_mem hb_mem hx_b
+                  have hmono2 : (f x : EReal) ≤ (f (BinaryGrid.value p a) : EReal) := by
+                    exact_mod_cast hanti ha_mem hx_mem ha_x
                   exact ⟨hgb.1.trans hmono1, hmono2.trans hga.2⟩
     · rcases le_or_gt x 2 with hx2 | hx2
       · apply SInterval.mem_union_right
@@ -2269,7 +1659,7 @@ theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SIn
             cases h' : (I.join ⟨.finite s, .finite (2 * s)⟩).isEmpty <;> simp_all
           exact SInterval.not_mem_of_isEmpty this hp2
         simp only [hne, Bool.false_eq_true, ↓reduceIte]
-        exact mem_gammaOn12 ⟨hx1.le, hx2⟩ hp2
+        exact hmid _ ⟨hx1.le, hx2⟩ hp2
       · apply SInterval.mem_union_right
         apply SInterval.mem_union_right
         have hp3 : SInterval.mem p x (I.join ⟨.finite (2 * s), .posInf⟩) :=
@@ -2277,8 +1667,7 @@ theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SIn
         cases hp3_eq : I.join ⟨.finite (2 * s), .posInf⟩ with
         | mk lo hi =>
           cases lo with
-          | negInf =>
-              exact False.elim (join_lo_ne_negInf I (2 * s) .posInf (by rw [hp3_eq]))
+          | negInf => exact False.elim (join_lo_ne_negInf I (2 * s) .posInf (by rw [hp3_eq]))
           | posInf => rw [hp3_eq] at hp3; have := hp3.1; simp at this
           | finite a =>
               rw [hp3_eq] at hp3
@@ -2289,12 +1678,11 @@ theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SIn
                 rw [← EBound.toEReal_max, ← hlo'] at this
                 simp only [EBound.toEReal_finite, hs2, EReal.coe_le_coe_iff] at this
                 exact this
-              have ha_x : BinaryGrid.value p a ≤ x := by
-                have := hp3.1; simp at this; exact this
-              have hga := mem_gammaPoint p terms (BinaryGrid.toRat p a)
+              have ha_x : BinaryGrid.value p a ≤ x := by have := hp3.1; simp at this; exact this
+              have hga := hpt (BinaryGrid.toRat p a)
               simp only [BinaryGrid.cast_toRat] at hga
-              have hmono1 : (Real.Gamma (BinaryGrid.value p a) : EReal) ≤ (Real.Gamma x : EReal) := by
-                exact_mod_cast Gamma_monotoneOn_Ici_two ha_ge2 hx2.le ha_x
+              have hmono1 : (f (BinaryGrid.value p a) : EReal) ≤ (f x : EReal) := by
+                exact_mod_cast hmono ha_ge2 hx2.le ha_x
               cases hi with
               | negInf => have := hp3.2; simp at this
               | posInf =>
@@ -2302,8 +1690,7 @@ theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SIn
                   exact ⟨hga.1.trans hmono1, by simp⟩
               | finite b =>
                   dsimp only
-                  have hx_b : x ≤ BinaryGrid.value p b := by
-                    have := hp3.2; simp at this; exact this
+                  have hx_b : x ≤ BinaryGrid.value p b := by have := hp3.2; simp at this; exact this
                   have hab : a ≤ b := (BinaryGrid.value_le_value_iff p a b).1 (ha_x.trans hx_b)
                   have hnot : ¬(b < a) := by omega
                   simp only [hnot, ↓reduceIte]
@@ -2314,13 +1701,27 @@ theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SIn
                     have hxEq : x = BinaryGrid.value p a := le_antisymm hx_b ha_x
                     rw [hxEq]; exact hga
                   · simp only [haeq, Bool.false_eq_true, ↓reduceIte]
-                    have hgb := mem_gammaPoint p terms (BinaryGrid.toRat p b)
+                    have hgb := hpt (BinaryGrid.toRat p b)
                     simp only [BinaryGrid.cast_toRat] at hgb
-                    have hmono2 : (Real.Gamma x : EReal) ≤ (Real.Gamma (BinaryGrid.value p b) : EReal) := by
-                      exact_mod_cast Gamma_monotoneOn_Ici_two hx2.le (ha_ge2.trans (ha_x.trans hx_b)) hx_b
+                    have hmono2 : (f x : EReal) ≤ (f (BinaryGrid.value p b) : EReal) := by
+                      exact_mod_cast hmono hx2.le (ha_ge2.trans (ha_x.trans hx_b)) hx_b
                     exact ⟨hga.1.trans hmono1, hmono2.trans hgb.2⟩
   · simp only [hpos, Bool.not_false, ↓reduceIte]
     exact SInterval.mem_realLine p _
+
+/-- Verified `SInterval` enclosure of `Real.Gamma` on `(0, ∞)` with explicit `terms` depth.
+    Returns `realLine` if `I` is not strictly positive (`!I.isPos`). -/
+def gammaFnWithTerms (p terms : Nat) (I : SInterval) : SInterval :=
+  encloseOnPosThreeRegion p (gammaPoint p terms) (gammaOn12 p terms) I
+
+/-- Verified `SInterval` enclosure of `Real.Gamma` on `(0, ∞)` using `defaultTerms`. -/
+def gammaFn (p : Nat) (I : SInterval) : SInterval :=
+  gammaFnWithTerms p (SInterval.defaultTerms p) I
+
+theorem mem_gammaFnWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SInterval.mem p x I) :
+    SInterval.mem p (Real.Gamma x) (gammaFnWithTerms p terms I) :=
+  mem_encloseOnPosThreeRegion hx (mem_gammaPoint p terms) Gamma_antitoneOn_Ioc_zero_one
+    (fun _ h12 hJ => mem_gammaOn12 h12 hJ) Gamma_monotoneOn_Ici_two
 
 theorem mem_gammaFn {p : Nat} {x : ℝ} {I : SInterval} (hx : SInterval.mem p x I) :
     SInterval.mem p (Real.Gamma x) (gammaFn p I) :=
@@ -2417,205 +1818,25 @@ theorem mem_logGammaPoint (p terms : Nat) (q : ℚ) :
 
 /-- Verified `SInterval` enclosure of `Real.log ∘ Real.Gamma` on `(0, ∞)` with explicit `terms`. -/
 def logGammaWithTerms (p terms : Nat) (I : SInterval) : SInterval :=
-  if I.isEmpty then SInterval.empty
-  else if !I.isPos then SInterval.realLine
-  else
-    let s := BinaryGrid.scale p
-    let p1 := I.join ⟨.finite 0, .finite s⟩
-    let p2 := I.join ⟨.finite s, .finite (2 * s)⟩
-    let p3 := I.join ⟨.finite (2 * s), .posInf⟩
-    let e1 := match p1 with
-      | ⟨.finite a, .finite b⟩ =>
-          if b < a then SInterval.empty
-          else if a == b then logGammaPoint p terms (BinaryGrid.toRat p a)
-          else ⟨(logGammaPoint p terms (BinaryGrid.toRat p b)).lo,
-                (logGammaPoint p terms (BinaryGrid.toRat p a)).hi⟩
-      | _ => SInterval.empty
-    let e2 := if p2.isEmpty then SInterval.empty
-      else SInterval.join (SInterval.log p terms (gammaOn12 p terms p2)) ⟨.negInf, .finite 0⟩
-    let e3 := match p3 with
-      | ⟨.finite a, .finite b⟩ =>
-          if b < a then SInterval.empty
-          else if a == b then logGammaPoint p terms (BinaryGrid.toRat p a)
-          else ⟨(logGammaPoint p terms (BinaryGrid.toRat p a)).lo,
-                (logGammaPoint p terms (BinaryGrid.toRat p b)).hi⟩
-      | ⟨.finite a, .posInf⟩ =>
-          ⟨(logGammaPoint p terms (BinaryGrid.toRat p a)).lo, .posInf⟩
-      | _ => SInterval.empty
-    SInterval.union e1 (SInterval.union e2 e3)
+  encloseOnPosThreeRegion p (logGammaPoint p terms)
+    (fun J => SInterval.join (SInterval.log p terms (gammaOn12 p terms J)) ⟨.negInf, .finite 0⟩) I
 
 /-- Verified `SInterval` enclosure of `Real.log ∘ Real.Gamma` on `(0, ∞)`. -/
 def logGamma (p : Nat) (I : SInterval) : SInterval :=
   logGammaWithTerms p (SInterval.defaultTerms p) I
 
 theorem mem_logGammaWithTerms {p terms : Nat} {x : ℝ} {I : SInterval} (hx : SInterval.mem p x I) :
-    SInterval.mem p (Real.log (Real.Gamma x)) (logGammaWithTerms p terms I) := by
-  unfold logGammaWithTerms
-  by_cases hemp : I.isEmpty = true
-  · exact False.elim (SInterval.not_mem_of_isEmpty hemp hx)
-  simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-  by_cases hpos : I.isPos = true
-  · simp only [hpos, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    have hxpos : 0 < x := SInterval.pos_of_isPos hpos hx
-    set s := BinaryGrid.scale p
-    have hs1 : BinaryGrid.value p s = 1 := BinaryGrid.value_scale p
-    have hs2 : BinaryGrid.value p (2 * s) = 2 := by
-      simp only [BinaryGrid.value, s]
-      have hsne : (BinaryGrid.scale p : ℝ) ≠ 0 := by
-        exact_mod_cast (BinaryGrid.scale_pos p).ne'
-      push_cast
-      rw [mul_div_assoc, div_self hsne, mul_one]
-    rcases le_or_gt x 1 with hx1 | hx1
-    · apply SInterval.mem_union_left
-      have hp1 : SInterval.mem p x (I.join ⟨.finite 0, .finite s⟩) :=
-        SInterval.mem_join hx ⟨by simp [BinaryGrid.value_zero]; exact_mod_cast hxpos.le,
-          by simp [hs1]; exact_mod_cast hx1⟩
-      cases hp1_eq : I.join ⟨.finite 0, .finite s⟩ with
-      | mk lo hi =>
-        cases lo with
-        | negInf =>
-            exact False.elim (join_lo_ne_negInf I 0 (.finite s) (by rw [hp1_eq]))
-        | posInf => rw [hp1_eq] at hp1; have := hp1.1; simp at this
-        | finite a =>
-            cases hi with
-            | negInf => rw [hp1_eq] at hp1; have := hp1.2; simp at this
-            | posInf =>
-                exact False.elim (join_hi_ne_posInf I (.finite 0) s (by rw [hp1_eq]))
-            | finite b =>
-                dsimp only
-                rw [hp1_eq] at hp1
-                have ha_x : BinaryGrid.value p a ≤ x := by
-                  have := hp1.1; simp at this; exact this
-                have hx_b : x ≤ BinaryGrid.value p b := by
-                  have := hp1.2; simp at this; exact this
-                have hab : a ≤ b := (BinaryGrid.value_le_value_iff p a b).1 (ha_x.trans hx_b)
-                have hnot : ¬(b < a) := by omega
-                simp only [hnot, ↓reduceIte]
-                have ha_pos : 0 < BinaryGrid.value p a := by
-                  have hI_mem : SInterval.mem p (BinaryGrid.value p a) I := by
-                    have hhi_le : (BinaryGrid.value p a : EReal) ≤ I.hi.toEReal p := by
-                      have h_ab : (BinaryGrid.value p a : EReal) ≤ (BinaryGrid.value p b : EReal) := by
-                        exact_mod_cast ha_x.trans hx_b
-                      have hb_hi : (BinaryGrid.value p b : EReal) ≤ I.hi.toEReal p := by
-                        have hhi' : (I.join ⟨.finite 0, .finite s⟩).hi = EBound.min I.hi (.finite s) := rfl
-                        rw [hp1_eq] at hhi'
-                        have hmin := min_le_left (I.hi.toEReal p) (EBound.toEReal p (.finite s))
-                        rw [← EBound.toEReal_min, ← hhi'] at hmin
-                        simpa using hmin
-                      exact h_ab.trans hb_hi
-                    have hmax : (I.lo.toEReal p) ≤ ((BinaryGrid.value p a : ℝ) : EReal) := by
-                      have hlo' : (I.join ⟨.finite 0, .finite s⟩).lo = EBound.max I.lo (.finite 0) := rfl
-                      rw [hp1_eq] at hlo'
-                      have := le_max_left (I.lo.toEReal p) (EBound.toEReal p (.finite 0))
-                      rw [← EBound.toEReal_max, ← hlo'] at this
-                      simpa using this
-                    exact ⟨hmax, hhi_le⟩
-                  exact SInterval.pos_of_isPos hpos hI_mem
-                have hb_le1 : BinaryGrid.value p b ≤ 1 := by
-                  have hhi' : (I.join ⟨.finite 0, .finite s⟩).hi = EBound.min I.hi (.finite s) := rfl
-                  rw [hp1_eq] at hhi'
-                  have := min_le_right (I.hi.toEReal p) (EBound.toEReal p (.finite s))
-                  rw [← EBound.toEReal_min, ← hhi'] at this
-                  simp only [EBound.toEReal_finite, hs1, EReal.coe_le_coe_iff] at this
-                  exact this
-                have ha_mem : BinaryGrid.value p a ∈ Set.Ioc 0 1 := ⟨ha_pos, ha_x.trans hx1⟩
-                have hx_mem : x ∈ Set.Ioc 0 1 := ⟨hxpos, hx1⟩
-                have hb_mem : BinaryGrid.value p b ∈ Set.Ioc 0 1 :=
-                  ⟨lt_of_lt_of_le ha_pos (ha_x.trans hx_b), hb_le1⟩
-                have hga := mem_logGammaPoint p terms (BinaryGrid.toRat p a)
-                simp only [BinaryGrid.cast_toRat] at hga
-                by_cases haeq : (a == b) = true
-                · simp only [haeq, ↓reduceIte]
-                  have habEq : a = b := beq_iff_eq.mp haeq
-                  subst habEq
-                  have hxEq : x = BinaryGrid.value p a := le_antisymm hx_b ha_x
-                  rw [hxEq]; exact hga
-                · simp only [haeq, Bool.false_eq_true, ↓reduceIte]
-                  have hgb := mem_logGammaPoint p terms (BinaryGrid.toRat p b)
-                  simp only [BinaryGrid.cast_toRat] at hgb
-                  have hmono1 : (Real.log (Real.Gamma (BinaryGrid.value p b)) : EReal) ≤
-                      (Real.log (Real.Gamma x) : EReal) := by
-                    exact_mod_cast Real.log_le_log (Real.Gamma_pos_of_pos hb_mem.1)
-                      (Gamma_antitoneOn_Ioc_zero_one hx_mem hb_mem hx_b)
-                  have hmono2 : (Real.log (Real.Gamma x) : EReal) ≤
-                      (Real.log (Real.Gamma (BinaryGrid.value p a)) : EReal) := by
-                    exact_mod_cast Real.log_le_log (Real.Gamma_pos_of_pos hxpos)
-                      (Gamma_antitoneOn_Ioc_zero_one ha_mem hx_mem ha_x)
-                  exact ⟨hgb.1.trans hmono1, hmono2.trans hga.2⟩
-    · rcases le_or_gt x 2 with hx2 | hx2
-      · apply SInterval.mem_union_right
-        apply SInterval.mem_union_left
-        have hp2 : SInterval.mem p x (I.join ⟨.finite s, .finite (2 * s)⟩) :=
-          SInterval.mem_join hx ⟨by simp [hs1]; exact_mod_cast hx1.le,
-            by simp [hs2]; exact_mod_cast hx2⟩
-        have hne : (I.join ⟨.finite s, .finite (2 * s)⟩).isEmpty = false := by
-          by_contra h
-          have : (I.join ⟨.finite s, .finite (2 * s)⟩).isEmpty = true := by
-            cases h' : (I.join ⟨.finite s, .finite (2 * s)⟩).isEmpty <;> simp_all
-          exact SInterval.not_mem_of_isEmpty this hp2
-        simp only [hne, Bool.false_eq_true, ↓reduceIte]
-        refine SInterval.mem_join (SInterval.mem_log (mem_gammaOn12 ⟨hx1.le, hx2⟩ hp2)) ?_
-        refine ⟨by simp, ?_⟩
-        simp only [EBound.toEReal_finite, BinaryGrid.value_zero]
-        exact_mod_cast Real.log_nonpos (Real.Gamma_pos_of_pos hxpos).le
-          (Gamma_le_one_on_Icc_one_two ⟨hx1.le, hx2⟩)
-      · apply SInterval.mem_union_right
-        apply SInterval.mem_union_right
-        have hp3 : SInterval.mem p x (I.join ⟨.finite (2 * s), .posInf⟩) :=
-          SInterval.mem_join hx ⟨by simp [hs2]; exact_mod_cast hx2.le, by simp⟩
-        cases hp3_eq : I.join ⟨.finite (2 * s), .posInf⟩ with
-        | mk lo hi =>
-          cases lo with
-          | negInf =>
-              exact False.elim (join_lo_ne_negInf I (2 * s) .posInf (by rw [hp3_eq]))
-          | posInf => rw [hp3_eq] at hp3; have := hp3.1; simp at this
-          | finite a =>
-              rw [hp3_eq] at hp3
-              have ha_ge2 : 2 ≤ BinaryGrid.value p a := by
-                have hlo' : (I.join ⟨.finite (2 * s), .posInf⟩).lo = EBound.max I.lo (.finite (2 * s)) := rfl
-                rw [hp3_eq] at hlo'
-                have := le_max_right (I.lo.toEReal p) (EBound.toEReal p (.finite (2 * s)))
-                rw [← EBound.toEReal_max, ← hlo'] at this
-                simp only [EBound.toEReal_finite, hs2, EReal.coe_le_coe_iff] at this
-                exact this
-              have ha_x : BinaryGrid.value p a ≤ x := by
-                have := hp3.1; simp at this; exact this
-              have ha_pos : 0 < BinaryGrid.value p a := by linarith
-              have hga := mem_logGammaPoint p terms (BinaryGrid.toRat p a)
-              simp only [BinaryGrid.cast_toRat] at hga
-              have hmono1 : (Real.log (Real.Gamma (BinaryGrid.value p a)) : EReal) ≤
-                  (Real.log (Real.Gamma x) : EReal) := by
-                exact_mod_cast Real.log_le_log (Real.Gamma_pos_of_pos ha_pos)
-                  (Gamma_monotoneOn_Ici_two ha_ge2 hx2.le ha_x)
-              cases hi with
-              | negInf => have := hp3.2; simp at this
-              | posInf =>
-                  dsimp only
-                  exact ⟨hga.1.trans hmono1, by simp⟩
-              | finite b =>
-                  dsimp only
-                  have hx_b : x ≤ BinaryGrid.value p b := by
-                    have := hp3.2; simp at this; exact this
-                  have hab : a ≤ b := (BinaryGrid.value_le_value_iff p a b).1 (ha_x.trans hx_b)
-                  have hnot : ¬(b < a) := by omega
-                  simp only [hnot, ↓reduceIte]
-                  by_cases haeq : (a == b) = true
-                  · simp only [haeq, ↓reduceIte]
-                    have habEq : a = b := beq_iff_eq.mp haeq
-                    subst habEq
-                    have hxEq : x = BinaryGrid.value p a := le_antisymm hx_b ha_x
-                    rw [hxEq]; exact hga
-                  · simp only [haeq, Bool.false_eq_true, ↓reduceIte]
-                    have hgb := mem_logGammaPoint p terms (BinaryGrid.toRat p b)
-                    simp only [BinaryGrid.cast_toRat] at hgb
-                    have hmono2 : (Real.Gamma x ≤ Real.Gamma (BinaryGrid.value p b)) :=
-                      Gamma_monotoneOn_Ici_two hx2.le (ha_ge2.trans (ha_x.trans hx_b)) hx_b
-                    have hlog2 : (Real.log (Real.Gamma x) : EReal) ≤
-                        (Real.log (Real.Gamma (BinaryGrid.value p b)) : EReal) := by
-                      exact_mod_cast Real.log_le_log (Real.Gamma_pos_of_pos hxpos) hmono2
-                    exact ⟨hga.1.trans hmono1, hlog2.trans hgb.2⟩
-  · simp only [hpos, Bool.not_false, ↓reduceIte]
-    exact SInterval.mem_realLine p _
+    SInterval.mem p (Real.log (Real.Gamma x)) (logGammaWithTerms p terms I) :=
+  mem_encloseOnPosThreeRegion (f := fun t => Real.log (Real.Gamma t)) hx (mem_logGammaPoint p terms)
+    (fun a ha b hb hab => Real.log_le_log (Real.Gamma_pos_of_pos hb.1)
+      (Gamma_antitoneOn_Ioc_zero_one ha hb hab))
+    (fun _ h12 hJ => by
+      refine SInterval.mem_join (SInterval.mem_log (mem_gammaOn12 h12 hJ)) ⟨by simp, ?_⟩
+      simp only [EBound.toEReal_finite, BinaryGrid.value_zero]
+      exact_mod_cast Real.log_nonpos (Real.Gamma_pos_of_pos (by linarith [h12.1])).le
+        (Gamma_le_one_on_Icc_one_two h12))
+    (fun a ha b hb hab => Real.log_le_log (Real.Gamma_pos_of_pos (by linarith [Set.mem_Ici.mp ha]))
+      (Gamma_monotoneOn_Ici_two ha hb hab))
 
 theorem mem_logGamma {p : Nat} {x : ℝ} {I : SInterval} (hx : SInterval.mem p x I) :
     SInterval.mem p (Real.log (Real.Gamma x)) (logGamma p I) :=
@@ -3061,125 +2282,13 @@ theorem integral_Ioi_abs_pow_mul_exp_neg_half_sq_le {R : ℝ} (hR : 0 < R) (k : 
 
 theorem integral_Iic_neg_abs_pow_mul_exp_neg_half_sq_le {R : ℝ} (hR : 0 < R) (k : ℕ) :
     (∫ t in Set.Iic (-R), |t| ^ k * Real.exp (-t ^ 2 / 2)) ≤ gaussTailMomentBound R k := by
-  have heq_abs : ∀ m : ℕ,
-      (∫ t in Set.Iic (-R), |t| ^ m * Real.exp (-t ^ 2 / 2)) =
-        ∫ t in Set.Iic (-R), (-t) ^ m * Real.exp (-t ^ 2 / 2) := by
-    intro m
-    refine setIntegral_congr_fun measurableSet_Iic fun t ht => ?_
-    have ht_neg : t < 0 := lt_of_le_of_lt (Set.mem_Iic.mp ht) (neg_lt_zero.mpr hR)
-    rw [abs_of_neg ht_neg]
-  have hint_neg : ∀ m : ℕ, IntegrableOn (fun t : ℝ => (-t) ^ m * Real.exp (-t ^ 2 / 2))
-      (Set.Iic (-R)) := by
-    intro m
-    have h := ((integrable_pow_mul_exp_neg_half_sq m).const_mul ((-1 : ℝ) ^ m)).integrableOn
-      (s := Set.Iic (-R))
-    refine h.congr_fun (fun t _ => ?_) measurableSet_Iic
-    rw [neg_eq_neg_one_mul, mul_pow]
-    ring
-  have hint_neg0 : IntegrableOn (fun t : ℝ => Real.exp (-t ^ 2 / 2)) (Set.Iic (-R)) := by
-    simpa only [pow_zero, one_mul] using hint_neg 0
-  have hint_neg1 : IntegrableOn (fun t : ℝ => (-t) * Real.exp (-t ^ 2 / 2)) (Set.Iic (-R)) := by
-    simpa only [pow_one] using hint_neg 1
-  rw [heq_abs k]
-  induction k using Nat.strong_induction_on with
-  | ind k ih =>
-      rcases k with _ | _ | k
-      · simp only [pow_zero, one_mul, gaussTailMomentBound]
-        have h1 : (∫ t in Set.Iic (-R), Real.exp (-t ^ 2 / 2)) ≤
-            ∫ t in Set.Iic (-R), (-t / R) * Real.exp (-t ^ 2 / 2) := by
-          have hint_div : IntegrableOn (fun t : ℝ => (-t / R) * Real.exp (-t ^ 2 / 2))
-              (Set.Iic (-R)) := by
-            have h0 : IntegrableOn (fun t : ℝ => (-t) * Real.exp (-t ^ 2 / 2) / R) (Set.Iic (-R)) :=
-              hint_neg1.div_const R
-            exact h0.congr_fun (fun t _ => by dsimp only; ring) measurableSet_Iic
-          apply setIntegral_mono_on hint_neg0 hint_div measurableSet_Iic
-          intro t ht
-          have htR : R ≤ -t := by linarith [Set.mem_Iic.mp ht]
-          have htr : 1 ≤ -t / R := (one_le_div hR).mpr htR
-          simpa using mul_le_mul_of_nonneg_right htr (Real.exp_pos _).le
-        have hderiv : ∀ t ∈ Set.Iic (-R), HasDerivAt (fun u : ℝ => Real.exp (-u ^ 2 / 2))
-            ((-t) * Real.exp (-t ^ 2 / 2)) t := by
-          intro t _
-          have hu : HasDerivAt (fun u : ℝ => -u ^ 2 / 2) (-t) t := by
-            have hp := (hasDerivAt_pow 2 t).neg.div_const (2 : ℝ)
-            convert hp using 1
-            ring
-          convert hu.exp using 1
-          ring
-        have hbot : Filter.Tendsto (fun u : ℝ => Real.exp (-u ^ 2 / 2)) Filter.atBot (𝓝 0) :=
-          tendsto_zero_of_hasDerivAt_of_integrableOn_Iic (a := -R)
-            (fun t ht => hderiv t ht) hint_neg1 hint_neg0
-        have hint1 : (∫ t in Set.Iic (-R), (-t) * Real.exp (-t ^ 2 / 2)) =
-            Real.exp (-R ^ 2 / 2) := by
-          have h := integral_Iic_of_hasDerivAt_of_tendsto' hderiv hint_neg1 hbot
-          simpa [neg_sq] using h
-        have hdiv : (∫ t in Set.Iic (-R), (-t / R) * Real.exp (-t ^ 2 / 2)) =
-            Real.exp (-R ^ 2 / 2) / R := by
-          have heq : (fun t : ℝ => (-t / R) * Real.exp (-t ^ 2 / 2)) =
-              (fun t : ℝ => R⁻¹ * ((-t) * Real.exp (-t ^ 2 / 2))) := by
-            ext t; ring
-          rw [heq, integral_const_mul, hint1, div_eq_inv_mul]
-          ring
-        exact h1.trans_eq hdiv
-      · simp only [zero_add, pow_one, gaussTailMomentBound]
-        have hderiv : ∀ t ∈ Set.Iic (-R), HasDerivAt (fun u : ℝ => Real.exp (-u ^ 2 / 2))
-            ((-t) * Real.exp (-t ^ 2 / 2)) t := by
-          intro t _
-          have hu : HasDerivAt (fun u : ℝ => -u ^ 2 / 2) (-t) t := by
-            have hp := (hasDerivAt_pow 2 t).neg.div_const (2 : ℝ)
-            convert hp using 1
-            ring
-          convert hu.exp using 1
-          ring
-        have hbot : Filter.Tendsto (fun u : ℝ => Real.exp (-u ^ 2 / 2)) Filter.atBot (𝓝 0) :=
-          tendsto_zero_of_hasDerivAt_of_integrableOn_Iic (a := -R)
-            (fun t ht => hderiv t ht) hint_neg1 hint_neg0
-        have hint1 : (∫ t in Set.Iic (-R), (-t) * Real.exp (-t ^ 2 / 2)) =
-            Real.exp (-R ^ 2 / 2) := by
-          have h := integral_Iic_of_hasDerivAt_of_tendsto' hderiv hint_neg1 hbot
-          simpa [neg_sq] using h
-        exact hint1.le
-      · simp only [gaussTailMomentBound]
-        have hderiv : ∀ t ∈ Set.Iic (-R),
-            HasDerivAt (fun u : ℝ => (-u) ^ (k + 1) * Real.exp (-u ^ 2 / 2))
-              ((-t) ^ (k + 2) * Real.exp (-t ^ 2 / 2) -
-                ((k + 1 : ℕ) : ℝ) * ((-t) ^ k * Real.exp (-t ^ 2 / 2))) t := by
-          intro t _
-          have h1 : HasDerivAt (fun u : ℝ => (-u) ^ (k + 1))
-              (-(((k + 1 : ℕ) : ℝ) * (-t) ^ k)) t := by
-            have hp := (hasDerivAt_neg t).pow (k + 1)
-            convert hp using 1
-            push_cast; ring
-          have h2 : HasDerivAt (fun u : ℝ => Real.exp (-u ^ 2 / 2)) (-t * Real.exp (-t ^ 2 / 2)) t := by
-            have hu : HasDerivAt (fun u : ℝ => -u ^ 2 / 2) (-t) t := by
-              have hp := (hasDerivAt_pow 2 t).neg.div_const (2 : ℝ)
-              convert hp using 1
-              ring
-            convert hu.exp using 1
-            ring
-          convert h1.mul h2 using 1
-          push_cast; ring
-        have hbot : Filter.Tendsto (fun u : ℝ => (-u) ^ (k + 1) * Real.exp (-u ^ 2 / 2))
-            Filter.atBot (𝓝 0) :=
-          tendsto_zero_of_hasDerivAt_of_integrableOn_Iic (a := -R)
-            (fun t ht => hderiv t ht)
-            ((hint_neg (k + 2)).sub ((hint_neg k).const_mul _))
-            (hint_neg (k + 1))
-        have hint : (∫ t in Set.Iic (-R), ((-t) ^ (k + 2) * Real.exp (-t ^ 2 / 2) -
-            ((k + 1 : ℕ) : ℝ) * ((-t) ^ k * Real.exp (-t ^ 2 / 2)))) =
-            R ^ (k + 1) * Real.exp (-R ^ 2 / 2) := by
-          have h := integral_Iic_of_hasDerivAt_of_tendsto' hderiv
-            ((hint_neg (k + 2)).sub ((hint_neg k).const_mul _)) hbot
-          simpa [neg_neg, neg_sq] using h
-        rw [integral_sub (hint_neg (k + 2)) ((hint_neg k).const_mul _),
-          integral_const_mul] at hint
-        have hstep : (∫ t in Set.Iic (-R), (-t) ^ (k + 2) * Real.exp (-t ^ 2 / 2)) =
-            R ^ (k + 1) * Real.exp (-R ^ 2 / 2) +
-              ((k + 1 : ℕ) : ℝ) * ∫ t in Set.Iic (-R), (-t) ^ k * Real.exp (-t ^ 2 / 2) := by
-          linarith
-        rw [show k + 1 + 1 = k + 2 by ring, hstep]
-        have hk := ih k (by omega)
-        gcongr
+  have heq : (∫ t in Set.Iic (-R), |t| ^ k * Real.exp (-t ^ 2 / 2)) =
+      ∫ t in Set.Ioi R, |t| ^ k * Real.exp (-t ^ 2 / 2) := by
+    have h1 := integral_comp_neg_Iic (c := -R) (f := fun t : ℝ => |t| ^ k * Real.exp (-t ^ 2 / 2))
+    simp only [neg_neg, abs_neg, neg_sq] at h1
+    exact h1
+  rw [heq]
+  exact integral_Ioi_abs_pow_mul_exp_neg_half_sq_le hR k
 
 theorem integral_Ioi_abs_pow_mul_gaussianPDFReal_le {R : ℝ} (hR : 0 < R) (k : ℕ) :
     (∫ t in Set.Ioi R, |t| ^ k * ProbabilityTheory.gaussianPDFReal 0 1 t) ≤
@@ -4525,57 +3634,12 @@ theorem integrableOn_gamma_of_polyGrowth {α C : ℝ} {m : ℕ} {f : ℝ → ℝ
     _ = (C * (2 : ℝ) ^ m) * (Real.exp (-x) * x ^ (α - 1) +
           Real.exp (-x) * x ^ (α + (m : ℝ) - 1)) := by rw [hxp]
 
-private theorem integrableOn_gamma_mono_helper {α : ℝ} (hα : 0 < α) :
-    AEStronglyMeasurable (fun x : ℝ => x ^ (α - 1) * Real.exp (-x))
-      (volume.restrict (Set.Ioi 0)) := by
-  have h := Real.GammaIntegral_convergent hα
-  exact h.aestronglyMeasurable.congr (ae_of_all _ fun x => by dsimp only; ring)
-
 theorem integrableOn_gamma_of_continuousOn {α C : ℝ} {m : ℕ} {f : ℝ → ℝ}
     (hα : 0 < α) (hC : 0 ≤ C)
     (hf : ContinuousOn f (Set.Ioi 0))
     (hbound : ∀ x ∈ Set.Ioi (0 : ℝ), |f x| ≤ C * (1 + x) ^ m) :
-    IntegrableOn (fun x : ℝ => x ^ (α - 1) * Real.exp (-x) * f x) (Set.Ioi 0) := by
-  have hint1 : IntegrableOn (fun x : ℝ => Real.exp (-x) * x ^ (α - 1)) (Set.Ioi 0) :=
-    Real.GammaIntegral_convergent hα
-  have hint2 : IntegrableOn (fun x : ℝ => Real.exp (-x) * x ^ (α + (m : ℝ) - 1)) (Set.Ioi 0) := by
-    simpa [add_sub_assoc] using Real.GammaIntegral_convergent (s := α + m) (by positivity)
-  have hdom : IntegrableOn (fun x : ℝ =>
-      (C * (2 : ℝ) ^ m) * (Real.exp (-x) * x ^ (α - 1) + Real.exp (-x) * x ^ (α + (m : ℝ) - 1)))
-      (Set.Ioi 0) :=
-    (hint1.add hint2).const_mul _
-  have hm_aestr : AEStronglyMeasurable
-      (fun x : ℝ => x ^ (α - 1) * Real.exp (-x) * f x) (volume.restrict (Set.Ioi 0)) :=
-    (integrableOn_gamma_mono_helper hα).mul (hf.aestronglyMeasurable measurableSet_Ioi)
-  refine hdom.mono' hm_aestr (ae_restrict_of_forall_mem measurableSet_Ioi fun x hx => ?_)
-  have hx0 : 0 < x := Set.mem_Ioi.mp hx
-  rw [Real.norm_eq_abs, abs_mul, abs_mul, abs_of_nonneg (Real.rpow_nonneg hx0.le _),
-    abs_of_nonneg (Real.exp_pos _).le]
-  have hpow1 : (1 + x) ^ m ≤ (2 : ℝ) ^ m * (1 + x ^ m) := by
-    rcases le_or_gt x 1 with hx1 | hx1
-    · have h12 : 1 + x ≤ 2 := by linarith
-      have h1x : (1 : ℝ) ≤ 1 + x ^ m := le_add_of_nonneg_right (pow_nonneg hx0.le m)
-      calc (1 + x) ^ m ≤ (2 : ℝ) ^ m := pow_le_pow_left₀ (by positivity) h12 m
-        _ = (2 : ℝ) ^ m * 1 := (mul_one _).symm
-        _ ≤ (2 : ℝ) ^ m * (1 + x ^ m) := mul_le_mul_of_nonneg_left h1x (by positivity)
-    · have h12 : 1 + x ≤ 2 * x := by linarith
-      have h1x : x ^ m ≤ 1 + x ^ m := le_add_of_nonneg_left (zero_le_one : (0 : ℝ) ≤ 1)
-      calc (1 + x) ^ m ≤ (2 * x) ^ m := pow_le_pow_left₀ (by positivity) h12 m
-        _ = (2 : ℝ) ^ m * x ^ m := mul_pow _ _ m
-        _ ≤ (2 : ℝ) ^ m * (1 + x ^ m) := mul_le_mul_of_nonneg_left h1x (by positivity)
-  have hxp : x ^ (α - 1) * x ^ m = x ^ (α + (m : ℝ) - 1) := by
-    rw [← Real.rpow_natCast x m, ← Real.rpow_add hx0]
-    congr 1; ring
-  calc x ^ (α - 1) * Real.exp (-x) * |f x|
-      ≤ x ^ (α - 1) * Real.exp (-x) * (C * (1 + x) ^ m) :=
-        mul_le_mul_of_nonneg_left (hbound x hx) (by positivity)
-    _ ≤ x ^ (α - 1) * Real.exp (-x) * (C * ((2 : ℝ) ^ m * (1 + x ^ m))) := by
-        have hx_nn : 0 ≤ x ^ (α - 1) * Real.exp (-x) := by positivity
-        gcongr
-    _ = (C * (2 : ℝ) ^ m) * (Real.exp (-x) * x ^ (α - 1) +
-          Real.exp (-x) * (x ^ (α - 1) * x ^ m)) := by ring
-    _ = (C * (2 : ℝ) ^ m) * (Real.exp (-x) * x ^ (α - 1) +
-          Real.exp (-x) * x ^ (α + (m : ℝ) - 1)) := by rw [hxp]
+    IntegrableOn (fun x : ℝ => x ^ (α - 1) * Real.exp (-x) * f x) (Set.Ioi 0) :=
+  integrableOn_gamma_of_polyGrowth hα hC (hf.aestronglyMeasurable measurableSet_Ioi) hbound
 
 /-- Analytic Taylor remainder bound on `(0, ε]` for `∫_{0..ε} t^(α-1) * exp(-t) * f(t)`. -/
 theorem gammaSmall_taylor_expectation_bound {α ε M : ℝ} {n0 : ℕ} {f : ℝ → ℝ}

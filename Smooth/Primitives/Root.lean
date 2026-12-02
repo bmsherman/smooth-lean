@@ -1110,7 +1110,7 @@ def firstRoot (p scanDepth refineSteps : Nat) (fI dfI : SInterval → SInterval)
     | .found posEnd lo hi => ⟨.found, posEnd, ⟨.finite lo, .finite hi⟩⟩
     | .inconclusive posEnd lo hi => ⟨.inconclusive, posEnd, ⟨.finite lo, .finite hi⟩⟩
 
-private theorem leftmost_root_props {f : ℝ → ℝ} (hcont : ContinuousOn f (Set.Icc 0 1))
+theorem leftmost_root_props {f : ℝ → ℝ} (hcont : ContinuousOn f (Set.Icc 0 1))
     (h0 : 0 < f 0)
     (hne : ({ x ∈ Set.Icc (0 : ℝ) 1 | f x ≤ 0 }).Nonempty) :
     let rStar := sInf { x ∈ Set.Icc (0 : ℝ) 1 | f x ≤ 0 }
@@ -1655,38 +1655,19 @@ theorem soundAt_iftJet1_fallback {p : Nat} {r : ℝ → ℝ} {t₀ : ℝ}
   simp only [hfail, Bool.false_eq_true, ↓reduceIte]
   refine ⟨by simpa [SoundAt] using hr0, fun h => by simp at h⟩
 
-/-- Non-smooth constant-value fallback `Carrier s` enclosing a real value at order 0
-    with `smooth := false` on every differentiation axis. -/
-def nonsmoothCarrier (r0 : SInterval) : (s : Shape) → Carrier s
-  | [] => r0
-  | _ :: ds => Jet.ofFn false fun k => if k.1 = 0 then nonsmoothCarrier r0 ds else Carrier.realLine ds
-
-theorem soundAt_nonsmoothCarrier {p : Nat} {s : Shape} {r0 : SInterval}
-    {x₀ : DomPoint s} {r : DomPoint s → ℝ} (hr0 : SInterval.mem p (r x₀) r0) :
-    SoundAt p s (nonsmoothCarrier r0 s) x₀ r := by
-  induction s with
-  | nil =>
-      cases x₀
-      exact hr0
-  | cons d ds ih =>
-      rcases x₀ with ⟨t₀, y₀⟩
-      refine ⟨by simpa [nonsmoothCarrier] using ih hr0, fun h => by simp [nonsmoothCarrier] at h⟩
-
 /-- Lift a root enclosure `r0` and partial derivative enclosures `dtI`, `drI` to an arbitrary
     differentiation shape `s`:
     - `s = []`: plain `SInterval` `r0`
     - `s = [0]`: `smooth := true` when `0 ∉ drI`, `smooth := false` fallback otherwise
     - `s = [1]`: `iftJet1 p r0 dtI drI` (`smooth := true` when `0 ∉ drI`, `smooth := false` fallback)
-    - higher orders or nested shapes: `smooth := false` fallback `nonsmoothCarrier r0 s`. -/
+    - higher orders or nested shapes: `smooth := false` fallback `Carrier.nonsmooth s r0`. -/
 def rootCarrier (p : Nat) (r0 dtI drI : SInterval) : (s : Shape) → Carrier s
   | [] => r0
   | [0] => Jet.ofFn (!drI.isEmpty && (drI.isPos || drI.isNeg)) (fun _ => r0)
   | [1] => iftJet1 p r0 dtI drI
-  | (_ + 2) :: ds => Jet.ofFn false fun k => if k.1 = 0 then nonsmoothCarrier r0 ds else Carrier.realLine ds
-  | 0 :: d' :: ds' => Jet.ofFn false fun k =>
-      if k.1 = 0 then nonsmoothCarrier r0 (d' :: ds') else Carrier.realLine (d' :: ds')
-  | 1 :: d' :: ds' => Jet.ofFn false fun k =>
-      if k.1 = 0 then nonsmoothCarrier r0 (d' :: ds') else Carrier.realLine (d' :: ds')
+  | (d + 2) :: ds => Carrier.nonsmooth ((d + 2) :: ds) r0
+  | 0 :: d' :: ds' => Carrier.nonsmooth (0 :: d' :: ds') r0
+  | 1 :: d' :: ds' => Carrier.nonsmooth (1 :: d' :: ds') r0
 
 /-- Predicate capturing the order-1 implicit function data needed when `rootCarrier` certifies
     `smooth = true` (which happens only for shapes `[0]` and `[1]` when `0 ∉ drI`). -/
@@ -1751,16 +1732,13 @@ theorem soundAt_rootCarrier {p : Nat} {s : Shape} {r0 dtI drI : SInterval}
         exact soundAt_congr heq_r (soundAt_iftJet1_fallback (r := fun t => r (t, ())) hfail hr0)
   | (d + 2) :: ds =>
       rcases x₀ with ⟨t₀, y₀⟩
-      refine ⟨by simpa [rootCarrier] using soundAt_nonsmoothCarrier hr0, fun h => by
-        simp [rootCarrier] at h⟩
+      exact Carrier.soundAt_nonsmooth hr0
   | 0 :: d' :: ds' =>
       rcases x₀ with ⟨t₀, y₀⟩
-      refine ⟨by simpa [rootCarrier] using soundAt_nonsmoothCarrier hr0, fun h => by
-        simp [rootCarrier] at h⟩
+      exact Carrier.soundAt_nonsmooth hr0
   | 1 :: d' :: ds' =>
       rcases x₀ with ⟨t₀, y₀⟩
-      refine ⟨by simpa [rootCarrier] using soundAt_nonsmoothCarrier hr0, fun h => by
-        simp [rootCarrier] at h⟩
+      exact Carrier.soundAt_nonsmooth hr0
 
 /-- End-to-end verified implicit root solver lifting `cutRootOn` to `Carrier s`. -/
 def cutRootCarrier (p steps : Nat) (s : Shape)

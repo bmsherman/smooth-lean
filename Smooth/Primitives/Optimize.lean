@@ -81,7 +81,7 @@ def isValidCoverFrom (cur hi : Int) : List (Int × Int) → Bool
       else if a ≤ b && b ≤ cur then isValidCoverFrom cur hi rest
       else false
 
-private theorem isValidCoverFrom_sound {p : Nat} {cur hi : Int} {cells : List (Int × Int)}
+theorem isValidCoverFrom_sound {p : Nat} {cur hi : Int} {cells : List (Int × Int)}
     (hlt : cur < hi) (hcov : isValidCoverFrom cur hi cells = true)
     {x : ℝ} (hx0 : BinaryGrid.value p cur ≤ x) (hx1 : x ≤ BinaryGrid.value p hi) :
     ∃ c ∈ cells, c.1 ≤ c.2 ∧
@@ -258,17 +258,25 @@ def forallAdaptivePredGo (pass prune : SInterval → Bool) :
       else
         none
 
+/-- Parameterized adaptive cover prover on `[lo, hi]`. -/
+def forallAdaptivePredBetween (lo hi : Int) (maxSteps : Nat) (pass prune : SInterval → Bool) :
+    Option (List (Int × Int)) :=
+  if lo ≤ hi then
+    forallAdaptivePredGo pass prune maxSteps [(lo, hi)] []
+  else none
+
 /-- Parameterized adaptive cover prover on `[0, 1]`. -/
 def forallAdaptivePred (p maxSteps : Nat) (pass prune : SInterval → Bool) :
     Option (List (Int × Int)) :=
   forallAdaptivePredGo pass prune maxSteps [(0, BinaryGrid.scale p)] []
 
-private theorem forallAdaptivePredGo_cert {p : Nat} {pass prune : SInterval → Bool}
+private theorem forallAdaptivePredGo_cover {lo hi : Int} {pass prune : SInterval → Bool}
     {steps : Nat} {work acc cells : List (Int × Int)}
-    (hpart : isValidPart 0 (BinaryGrid.scale p) (acc.reverse ++ work) = true)
+    (hpart : isValidPart lo hi (acc.reverse ++ work) = true)
     (hacc : ∀ c ∈ acc, pass (cellInterval c.1 c.2) = true)
     (hres : forallAdaptivePredGo pass prune steps work acc = some cells) :
-    coverCertPred p cells pass = true := by
+    isValidCoverFrom lo hi cells = true ∧
+      cells.all (fun c => pass (cellInterval c.1 c.2)) = true := by
   induction steps generalizing work acc with
   | zero =>
       cases work with
@@ -276,8 +284,7 @@ private theorem forallAdaptivePredGo_cert {p : Nat} {pass prune : SInterval → 
           simp only [forallAdaptivePredGo, Option.some.injEq] at hres
           subst hres
           simp only [List.append_nil] at hpart
-          unfold coverCertPred isValidCover01
-          rw [isValidCoverFrom_of_isValidPart hpart, Bool.true_or, Bool.true_and]
+          refine ⟨isValidCoverFrom_of_isValidPart hpart, ?_⟩
           rw [List.all_eq_true]
           intro c hc
           exact hacc c (List.mem_reverse.mp hc)
@@ -288,8 +295,7 @@ private theorem forallAdaptivePredGo_cert {p : Nat} {pass prune : SInterval → 
           simp only [forallAdaptivePredGo, Option.some.injEq] at hres
           subst hres
           simp only [List.append_nil] at hpart
-          unfold coverCertPred isValidCover01
-          rw [isValidCoverFrom_of_isValidPart hpart, Bool.true_or, Bool.true_and]
+          refine ⟨isValidCoverFrom_of_isValidPart hpart, ?_⟩
           rw [List.all_eq_true]
           intro c hc
           exact hacc c (List.mem_reverse.mp hc)
@@ -299,7 +305,7 @@ private theorem forallAdaptivePredGo_cert {p : Nat} {pass prune : SInterval → 
           dsimp only at hres
           split at hres
           · rename_i hpass
-            have hpart' : isValidPart 0 (BinaryGrid.scale p) (((a, b) :: acc).reverse ++ rest) = true := by
+            have hpart' : isValidPart lo hi (((a, b) :: acc).reverse ++ rest) = true := by
               simpa [List.reverse_cons, List.append_assoc] using hpart
             have hacc' : ∀ c ∈ (a, b) :: acc, pass (cellInterval c.1 c.2) = true := by
               intro c hc
@@ -316,13 +322,28 @@ private theorem forallAdaptivePredGo_cert {p : Nat} {pass prune : SInterval → 
                 exact ih (isValidPart_split_mid hpart hm1 hm2) hacc hres
               · simp at hres
 
+theorem forallAdaptivePredBetween_sound {lo hi : Int} {maxSteps : Nat}
+    {pass prune : SInterval → Bool} {cells : List (Int × Int)}
+    (hres : forallAdaptivePredBetween lo hi maxSteps pass prune = some cells) :
+    lo ≤ hi ∧ isValidCoverFrom lo hi cells = true ∧
+      cells.all (fun c => pass (cellInterval c.1 c.2)) = true := by
+  unfold forallAdaptivePredBetween at hres
+  split at hres
+  · rename_i hle
+    have hpart0 : isValidPart lo hi (List.reverse [] ++ [(lo, hi)]) = true := by
+      simp [isValidPart, hle]
+    obtain ⟨hcov, hall⟩ := forallAdaptivePredGo_cover hpart0 (fun _ hc => by simp at hc) hres
+    exact ⟨hle, hcov, hall⟩
+  · simp at hres
+
 private theorem forallAdaptivePred_cert {p maxSteps : Nat} {pass prune : SInterval → Bool}
     {cells : List (Int × Int)}
     (hres : forallAdaptivePred p maxSteps pass prune = some cells) :
     coverCertPred p cells pass = true := by
-  apply forallAdaptivePredGo_cert _ (fun _ hc => by simp at hc) hres
   have hle : (0 : Int) ≤ BinaryGrid.scale p := (BinaryGrid.scale_pos p).le
-  simp [isValidPart, hle]
+  obtain ⟨hcov, hall⟩ := forallAdaptivePredGo_cover (lo := 0) (hi := BinaryGrid.scale p)
+    (by simp [isValidPart, hle]) (fun _ hc => by simp at hc) hres
+  simp [coverCertPred, isValidCover01, hcov, hall]
 
 /-- Adaptive subdivision prover for `∀ x ∈ [0, 1], 0 < f x`.
     Produces an auditable certificate cell list when all subintervals satisfy `isPos`,
@@ -1828,17 +1849,6 @@ theorem mem_sInf_argmin01 {p maxSteps : Nat} {f : ℝ → ℝ}
 
 /-! ### Envelope Theorem and `Carrier s` Lifting (`max01Carrier`, `min01Carrier`) -/
 
-/-- Non-smooth scalar value carrier at arbitrary shape `s` (`smooth := false` at every level). -/
-def nonsmoothValue : (s : Shape) → SInterval → Carrier s
-  | [], I => I
-  | _ :: ds, I => Jet.ofFn false fun k =>
-      if k.1 = 0 then nonsmoothValue ds I else Carrier.realLine ds
-
-/-- Outermost smoothness flag of a `Carrier s` (`true` for scalar `s = []`). -/
-def carrierIsSmooth : (s : Shape) → Carrier s → Bool
-  | [], _ => true
-  | _ :: _, j => j.smooth
-
 private theorem valInterval_neg (s : Shape) (a : Carrier s) :
     Carrier.valInterval s (Carrier.neg s a) = SInterval.neg (Carrier.valInterval s a) := by
   induction s with
@@ -1846,15 +1856,6 @@ private theorem valInterval_neg (s : Shape) (a : Carrier s) :
   | cons d ds ih =>
       simp only [Carrier.valInterval, Carrier.neg, Jet.get_ofFn]
       exact ih _
-
-theorem soundAt_nonsmoothValue {p : Nat} {s : Shape} {I : SInterval} {y₀ : DomPoint s}
-    {g : DomPoint s → ℝ} (hg : SInterval.mem p (g y₀) I) :
-    SoundAt p s (nonsmoothValue s I) y₀ g := by
-  induction s with
-  | nil => exact hg
-  | cons d ds ih =>
-      rcases y₀ with ⟨t₀, y'⟩
-      refine ⟨by simpa [nonsmoothValue] using ih hg, fun h => by simp [nonsmoothValue] at h⟩
 
 /-- Parametric regularity and unique-maximizer predicate on `Set.Icc 0 1 ×ˢ U` around `t₀`
     supporting the Milgrom–Segal order-1 Envelope Theorem. -/
@@ -2117,8 +2118,8 @@ def isIsolatedHull (p : Nat) (I : SInterval) : Bool :=
     - `s = []`: scalar `max01`.
     - `s = [1]`: when a unique interior/boundary maximizer cell is isolated and `(f argHull).smooth`,
       lifts with `smooth := true` and order-1 envelope derivative; otherwise falls back to
-      `smooth := false` via `nonsmoothValue`.
-    - Any other `s`: tight value enclosure via `nonsmoothValue s` (`smooth := false`). -/
+      `smooth := false` via `Carrier.nonsmooth`.
+    - Any other `s`: tight value enclosure via `Carrier.nonsmooth s` (`smooth := false`). -/
 def max01Carrier (p maxSteps : Nat) : (s : Shape) →
     (SInterval → Carrier s) → (SInterval → Carrier [1]) → Carrier s
   | [], f, f1 => max01 p maxSteps (fun I => Carrier.valInterval [] (f I)) f1
@@ -2130,13 +2131,13 @@ def max01Carrier (p maxSteps : Nat) : (s : Shape) →
         let val0 := v0.join (jCand.get ⟨0, Nat.zero_lt_succ 1⟩)
         Jet.ofFn true fun k => if k.1 = 0 then val0 else jCand.get k
       else
-        nonsmoothValue [1] v0
+        Carrier.nonsmooth [1] v0
   | 0 :: ds, f, f1 =>
-      nonsmoothValue (0 :: ds) (max01 p maxSteps (fun I => Carrier.valInterval (0 :: ds) (f I)) f1)
+      Carrier.nonsmooth (0 :: ds) (max01 p maxSteps (fun I => Carrier.valInterval (0 :: ds) (f I)) f1)
   | (d + 2) :: ds, f, f1 =>
-      nonsmoothValue ((d + 2) :: ds) (max01 p maxSteps (fun I => Carrier.valInterval ((d + 2) :: ds) (f I)) f1)
+      Carrier.nonsmooth ((d + 2) :: ds) (max01 p maxSteps (fun I => Carrier.valInterval ((d + 2) :: ds) (f I)) f1)
   | 1 :: d' :: ds', f, f1 =>
-      nonsmoothValue (1 :: d' :: ds') (max01 p maxSteps (fun I => Carrier.valInterval (1 :: d' :: ds') (f I)) f1)
+      Carrier.nonsmooth (1 :: d' :: ds') (max01 p maxSteps (fun I => Carrier.valInterval (1 :: d' :: ds') (f I)) f1)
 
 /-- Value enclosure of `max01Carrier` is unconditionally sound for any `s : Shape` and any
     continuous `x ↦ f (x, y₀)` on `[0, 1]`. -/
@@ -2154,20 +2155,12 @@ theorem mem_valInterval_max01Carrier {p maxSteps : Nat} {s : Shape}
       (max01 p maxSteps (fun I => Carrier.valInterval s (fI I)) f1) :=
     mem_max01 (f := fun x => f (x, y₀))
       (fun I x hx => Carrier.mem_valInterval (hfI I x hx)) hf1 hcont
-  have hval_nonsmooth : ∀ (s : Shape) (I : SInterval),
-      Carrier.valInterval s (nonsmoothValue s I) = I := by
-    intro s I
-    induction s with
-    | nil => rfl
-    | cons d ds ih =>
-        simp only [Carrier.valInterval, nonsmoothValue, Jet.get_ofFn, ↓reduceIte]
-        exact ih
   cases s with
   | nil => exact hv0
   | cons d ds =>
       cases d with
       | zero =>
-          simp only [max01Carrier, hval_nonsmooth]
+          simp only [max01Carrier, Carrier.valInterval_nonsmooth]
           exact hv0
       | succ d' =>
           cases d' with
@@ -2199,13 +2192,13 @@ theorem mem_valInterval_max01Carrier {p maxSteps : Nat} {s : Shape}
                     rw [hsup_eq] at hv0 ⊢
                     exact SInterval.mem_join hv0 hcand
                   · simp only [hiso, Bool.false_eq_true, ↓reduceIte]
-                    rw [hval_nonsmooth]
+                    rw [Carrier.valInterval_nonsmooth]
                     exact hv0
               | cons d'' ds'' =>
-                  simp only [max01Carrier, hval_nonsmooth]
+                  simp only [max01Carrier, Carrier.valInterval_nonsmooth]
                   exact hv0
           | succ n =>
-              simp only [max01Carrier, hval_nonsmooth]
+              simp only [max01Carrier, Carrier.valInterval_nonsmooth]
               exact hv0
 
 /-- Unconditional soundness of `max01Carrier` whenever it takes the `smooth = false` fallback
@@ -2218,7 +2211,7 @@ theorem soundAt_max01Carrier_nonsmooth {p maxSteps : Nat} {s : Shape}
     (hf1 : ∀ (I : SInterval) (t₀ : ℝ), SInterval.mem p t₀ I →
       SoundAt p [1] (f1 I) (t₀, ()) (fun (t, _) => f (t, y₀)))
     (hcont : ContinuousOn (fun x => f (x, y₀)) (Set.Icc (0 : ℝ) 1))
-    (hnsm : s ≠ [] → carrierIsSmooth s (max01Carrier p maxSteps s fI f1) = false) :
+    (hnsm : s ≠ [] → Carrier.isSmooth s (max01Carrier p maxSteps s fI f1) = false) :
     SoundAt p s (max01Carrier p maxSteps s fI f1) y₀
       (fun y => sSup ((fun x => f (x, y)) '' Set.Icc (0 : ℝ) 1)) := by
   have hv := mem_valInterval_max01Carrier (maxSteps := maxSteps) hfI hf1 hcont
@@ -2235,8 +2228,8 @@ theorem soundAt_max01Carrier_nonsmooth {p maxSteps : Nat} {s : Shape}
           (fun I x hx => Carrier.mem_valInterval (hfI I x hx)) hf1 hcont
       cases d with
       | zero =>
-          simp only [max01Carrier, nonsmoothValue, Jet.get_ofFn, ↓reduceIte]
-          exact soundAt_nonsmoothValue (g := fun y =>
+          simp only [max01Carrier, Carrier.nonsmooth, Jet.get_ofFn]
+          exact Carrier.soundAt_nonsmooth (f := fun y =>
             sSup ((fun x => f (x, (t₀, y))) '' Set.Icc (0 : ℝ) 1)) hv0
       | succ d' =>
           cases d' with
@@ -2250,13 +2243,13 @@ theorem soundAt_max01Carrier_nonsmooth {p maxSteps : Nat} {s : Shape}
                       simp only [Carrier.valInterval] at hv
                       simpa [SoundAt] using hv
               | cons d'' ds'' =>
-                  simp only [max01Carrier, nonsmoothValue, Jet.get_ofFn, ↓reduceIte]
-                  exact soundAt_nonsmoothValue (g := fun y =>
-                    sSup ((fun x => f (x, (t₀, y))) '' Set.Icc (0 : ℝ) 1)) hv0
+                  simp only [max01Carrier]
+                  exact (Carrier.soundAt_nonsmooth (f := fun y =>
+                    sSup ((fun x => f (x, y)) '' Set.Icc (0 : ℝ) 1)) hv0).1
           | succ n =>
-              simp only [max01Carrier, nonsmoothValue, Jet.get_ofFn, ↓reduceIte]
-              exact soundAt_nonsmoothValue (g := fun y =>
-                sSup ((fun x => f (x, (t₀, y))) '' Set.Icc (0 : ℝ) 1)) hv0
+              simp only [max01Carrier]
+              exact (Carrier.soundAt_nonsmooth (f := fun y =>
+                sSup ((fun x => f (x, y)) '' Set.Icc (0 : ℝ) 1)) hv0).1
 
 /-- Full `SoundAt` soundness theorem for `max01Carrier` on `s = [1]` (with `EnvelopeSmoothOn`
     certifying the order-1 envelope derivative when `smooth = true`, and unconditional fallback
@@ -2289,7 +2282,7 @@ theorem soundAt_max01Carrier {p maxSteps : Nat} {s : Shape}
             mem_max01 (f := fun x => f (x, (t₀, y')))
               (fun I x hx => Carrier.mem_valInterval (hfI I x hx)) hf1 hcont
           simp only [max01Carrier]
-          exact soundAt_nonsmoothValue (g := fun y =>
+          exact Carrier.soundAt_nonsmooth (f := fun y =>
             sSup ((fun x => f (x, y)) '' Set.Icc (0 : ℝ) 1)) hv0
       | succ d' =>
           cases d' with
@@ -2368,12 +2361,13 @@ theorem soundAt_max01Carrier {p maxSteps : Nat} {s : Shape}
                           simpa [taylorCoeff_one, SoundAt] using (hcand_sound.2 hcand_sm).2.2 ⟨1, by omega⟩
                         rw [hderiv_V, ← hft_eq]
                         exact hd_mem
-                  · simp only [hcond, Bool.false_eq_true, ↓reduceIte, nonsmoothValue]
+                  · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
                     have hv0 : SInterval.mem p (sSup ((fun x => f (x, (t₀, ()))) '' Set.Icc (0 : ℝ) 1))
                         (max01 p maxSteps (fun I => Carrier.valInterval [1] (fI I)) f1) :=
                       mem_max01 (f := fun x => f (x, (t₀, ())))
                         (fun I x hx => Carrier.mem_valInterval (hfI I x hx)) hf1 hcont
-                    exact ⟨by simpa [SoundAt] using hv0, fun h => by simp at h⟩
+                    exact Carrier.soundAt_nonsmooth (f := fun y =>
+                      sSup ((fun x => f (x, y)) '' Set.Icc (0 : ℝ) 1)) hv0
               | cons d'' ds'' =>
                   rcases y₀ with ⟨t₀, y'⟩
                   have hv0 : SInterval.mem p (sSup ((fun x => f (x, (t₀, y'))) '' Set.Icc (0 : ℝ) 1))
@@ -2381,7 +2375,7 @@ theorem soundAt_max01Carrier {p maxSteps : Nat} {s : Shape}
                     mem_max01 (f := fun x => f (x, (t₀, y')))
                       (fun I x hx => Carrier.mem_valInterval (hfI I x hx)) hf1 hcont
                   simp only [max01Carrier]
-                  exact soundAt_nonsmoothValue (g := fun y =>
+                  exact Carrier.soundAt_nonsmooth (f := fun y =>
                     sSup ((fun x => f (x, y)) '' Set.Icc (0 : ℝ) 1)) hv0
           | succ n =>
               rcases y₀ with ⟨t₀, y'⟩
@@ -2390,7 +2384,7 @@ theorem soundAt_max01Carrier {p maxSteps : Nat} {s : Shape}
                 mem_max01 (f := fun x => f (x, (t₀, y')))
                   (fun I x hx => Carrier.mem_valInterval (hfI I x hx)) hf1 hcont
               simp only [max01Carrier]
-              exact soundAt_nonsmoothValue (g := fun y =>
+              exact Carrier.soundAt_nonsmooth (f := fun y =>
                 sSup ((fun x => f (x, y)) '' Set.Icc (0 : ℝ) 1)) hv0
 
 /-- Parametric minimum lifted to `Carrier s` via exact negation duality. -/

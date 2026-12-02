@@ -519,26 +519,35 @@ theorem mem_sub {p : ℕ} {ε : ℕ → ℝ} {a b : Aff} {u v : ℝ}
   rw [e]
   exact (abs_sub _ _).trans (add_le_add hu hv)
 
-private theorem abs_scaleGLen_err (p : ℕ) {ε : ℕ → ℝ} (hε : ∀ j, |ε j| ≤ 1) (s : Int)
+private theorem abs_mapGLen_err (p : ℕ) {ε : ℕ → ℝ} (hε : ∀ j, |ε j| ≤ 1)
+    (α : ℝ) (op : Int → Int) (mapFn : List Int → List Int × ℕ)
+    (hnil : mapFn [] = ([], 0))
+    (hcons : ∀ x xs, mapFn (x :: xs) = (op x :: (mapFn xs).1, (mapFn xs).2 + 1))
+    (hstep : ∀ x, |α * value p x - value p (op x)| ≤ nval p 1)
     (k : ℕ) (g : List Int) :
-    |value p s * evalG p ε k g - evalG p ε k (scaleGLen p s g).1| ≤ nval p (scaleGLen p s g).2 := by
+    |α * evalG p ε k g - evalG p ε k (mapFn g).1| ≤ nval p (mapFn g).2 := by
   induction g generalizing k with
-  | nil => simp [scaleGLen, evalG, nval]
+  | nil => simp [hnil, evalG, nval]
   | cons x xs ih =>
-      simp only [scaleGLen, evalG]
-      have e : value p s * (value p x * ε k + evalG p ε (k + 1) xs) -
-          (value p (Z.shiftRight (Z.mul s x) p) * ε k + evalG p ε (k + 1) (scaleGLen p s xs).1) =
-          (value (p + p) (s * x) - value p (Z.shiftRight (s * x) p)) * ε k +
-          (value p s * evalG p ε (k + 1) xs - evalG p ε (k + 1) (scaleGLen p s xs).1) := by
-        rw [value_mul, Z.mul_eq]
-        ring
-      rw [e, nval_natAdd, add_comm (nval p (scaleGLen p s xs).2) (nval p 1)]
+      rw [hcons]
+      simp only [evalG]
+      have e : α * (value p x * ε k + evalG p ε (k + 1) xs) -
+          (value p (op x) * ε k + evalG p ε (k + 1) (mapFn xs).1) =
+          (α * value p x - value p (op x)) * ε k +
+          (α * evalG p ε (k + 1) xs - evalG p ε (k + 1) (mapFn xs).1) := by ring
+      rw [e, nval_add, add_comm (nval p (mapFn xs).2) (nval p 1)]
       refine (abs_add_le _ _).trans (add_le_add ?_ (ih (k + 1)))
       rw [abs_mul]
       calc _ ≤ nval p 1 * 1 :=
-            mul_le_mul (abs_sub_value_shiftRight_le p (s * x)) (hε k) (abs_nonneg _)
-              (value_nonneg_of_nat p 1)
+            mul_le_mul (hstep x) (hε k) (abs_nonneg _) (value_nonneg_of_nat p 1)
         _ = nval p 1 := mul_one _
+
+private theorem abs_scaleGLen_err (p : ℕ) {ε : ℕ → ℝ} (hε : ∀ j, |ε j| ≤ 1) (s : Int)
+    (k : ℕ) (g : List Int) :
+    |value p s * evalG p ε k g - evalG p ε k (scaleGLen p s g).1| ≤ nval p (scaleGLen p s g).2 :=
+  abs_mapGLen_err p hε (value p s) (fun x => Z.shiftRight (Z.mul s x) p) (scaleGLen p s)
+    rfl (fun _ _ => rfl)
+    (fun x => by rw [← value_mul, Z.mul_eq]; exact abs_sub_value_shiftRight_le p (s * x)) k g
 
 private theorem abs_zipMulLinLen_err (p : ℕ) {ε : ℕ → ℝ} (hε : ∀ j, |ε j| ≤ 1) (ac bc : Int)
     (k : ℕ) (a b : List Int) :
@@ -686,23 +695,10 @@ private theorem abs_mapShiftLen_err (p k : ℕ) {ε : ℕ → ℝ} (hε : ∀ j,
     (idx : ℕ) (g : List Int) :
     |evalG p ε idx g / ((2 ^ k : ℕ) : ℝ) - evalG p ε idx (mapShiftLen k g).1| ≤
       nval p (mapShiftLen k g).2 := by
-  induction g generalizing idx with
-  | nil => simp [mapShiftLen, evalG, nval]
-  | cons x xs ih =>
-      simp only [mapShiftLen, evalG]
-      have e : (value p x * ε idx + evalG p ε (idx + 1) xs) / ((2 ^ k : ℕ) : ℝ) -
-          (value p (Z.shiftRight x k) * ε idx + evalG p ε (idx + 1) (mapShiftLen k xs).1) =
-          (value p x / ((2 ^ k : ℕ) : ℝ) - value p (Z.shiftRight x k)) * ε idx +
-          (evalG p ε (idx + 1) xs / ((2 ^ k : ℕ) : ℝ) -
-            evalG p ε (idx + 1) (mapShiftLen k xs).1) := by
-        ring
-      rw [e, nval_natAdd, add_comm (nval p (mapShiftLen k xs).2) (nval p 1)]
-      refine (abs_add_le _ _).trans (add_le_add ?_ (ih (idx + 1)))
-      rw [abs_mul]
-      calc _ ≤ nval p 1 * 1 :=
-            mul_le_mul (abs_div_pow2_sub_shiftRight_le p k x) (hε idx) (abs_nonneg _)
-              (value_nonneg_of_nat p 1)
-        _ = nval p 1 := mul_one _
+  have h := abs_mapGLen_err p hε (((2 ^ k : ℕ) : ℝ)⁻¹) (fun x => Z.shiftRight x k) (mapShiftLen k)
+    rfl (fun _ _ => rfl)
+    (fun x => by rw [inv_mul_eq_div]; exact abs_div_pow2_sub_shiftRight_le p k x) idx g
+  rwa [inv_mul_eq_div] at h
 
 theorem mem_shiftRight {p k : ℕ} {ε : ℕ → ℝ} (hε : ∀ j, |ε j| ≤ 1) {a : Aff} {v : ℝ}
     (h : a.Mem p ε v) : (a.shiftRight k).Mem p ε (v / ((2 ^ k : ℕ) : ℝ)) := by
@@ -737,22 +733,10 @@ private theorem abs_mapFloorDivLen_err (p : ℕ) {ε : ℕ → ℝ} (hε : ∀ j
     {d : ℕ} (hd : 0 < d) (k : ℕ) (g : List Int) :
     |evalG p ε k g / (d : ℝ) - evalG p ε k (mapFloorDivLen d g).1| ≤
       nval p (mapFloorDivLen d g).2 := by
-  induction g generalizing k with
-  | nil => simp [mapFloorDivLen, evalG, nval]
-  | cons x xs ih =>
-      simp only [mapFloorDivLen, evalG]
-      have e : (value p x * ε k + evalG p ε (k + 1) xs) / (d : ℝ) -
-          (value p (Z.floorDiv x d) * ε k + evalG p ε (k + 1) (mapFloorDivLen d xs).1) =
-          (value p x / (d : ℝ) - value p (Z.floorDiv x d)) * ε k +
-          (evalG p ε (k + 1) xs / (d : ℝ) - evalG p ε (k + 1) (mapFloorDivLen d xs).1) := by
-        ring
-      rw [e, nval_natAdd, add_comm (nval p (mapFloorDivLen d xs).2) (nval p 1)]
-      refine (abs_add_le _ _).trans (add_le_add ?_ (ih (k + 1)))
-      rw [abs_mul]
-      calc _ ≤ nval p 1 * 1 :=
-            mul_le_mul (abs_div_sub_floorDiv_le p x hd) (hε k) (abs_nonneg _)
-              (value_nonneg_of_nat p 1)
-        _ = nval p 1 := mul_one _
+  have h := abs_mapGLen_err p hε ((d : ℝ)⁻¹) (fun x => Z.floorDiv x d) (mapFloorDivLen d)
+    rfl (fun _ _ => rfl)
+    (fun x => by rw [inv_mul_eq_div]; exact abs_div_sub_floorDiv_le p x hd) k g
+  rwa [inv_mul_eq_div] at h
 
 theorem mem_divNat {p : ℕ} {ε : ℕ → ℝ} (hε : ∀ j, |ε j| ≤ 1) {a : Aff} {v : ℝ}
     (h : a.Mem p ε v) {k : ℕ} (hk : 0 < k) : (a.divNat k).Mem p ε (v / (k : ℝ)) := by
@@ -825,36 +809,33 @@ theorem lieCoeff_zero {n : ℕ} (f : Fin n → MExpr n) (e : MExpr n) (x : Fin n
     lieCoeff f 0 e x = e.denote x := by
   simp [lieCoeff, lieN]
 
-/-- Helper: `lie f e` denotes the directional derivative along `field f`. -/
-private theorem denote_lie_const {n : ℕ} (f : Fin n → MExpr n) (q : ℚ) (x : Fin n → ℝ) :
-    (lie f (.const q)).denote x = 0 := by
-  let v : Fin n → ℝ := field f x
-  let z : ℝ → Fin n → ℝ := fun s i => x i + s * v i
-  have hz : ∀ i, HasDerivAt (fun s => z s i) ((f i).denote (z 0)) 0 := by
-    intro i
-    have h0 : z 0 = x := by funext j; simp [z]
-    rw [h0]
-    simpa [z, v, field] using ((hasDerivAt_id (0 : ℝ)).mul_const (v i)).const_add (x i)
-  have h1 := hasDerivAt_lie f (.const q) hz
-  have h2 : HasDerivAt (fun s => (MExpr.const (n := n) q).denote (z s)) 0 0 := by
-    simpa [MExpr.denote] using hasDerivAt_const (0 : ℝ) (q : ℝ)
-  have h0 : z 0 = x := by funext j; simp [z]
-  rw [h0] at h1
-  exact h1.unique h2
-
-private theorem denote_lie_var {n : ℕ} (f : Fin n → MExpr n) (i : Fin n) (x : Fin n → ℝ) :
-    (lie f (.var i)).denote x = (f i).denote x := by
-  let v : Fin n → ℝ := field f x
-  let z : ℝ → Fin n → ℝ := fun s j => x j + s * v j
+/-- Helper: `lie f e` denotes the directional derivative along `field f`, proved via the linear
+    probe `s ↦ x + s • field f x`. -/
+private theorem denote_lie_of_probe {n : ℕ} (f : Fin n → MExpr n) (e : MExpr n) (x : Fin n → ℝ)
+    {v : ℝ}
+    (hv : ∀ (z : ℝ → Fin n → ℝ), z 0 = x →
+      (∀ j, HasDerivAt (fun s => z s j) ((f j).denote x) 0) →
+      HasDerivAt (fun s => e.denote (z s)) v 0) :
+    (lie f e).denote x = v := by
+  let z : ℝ → Fin n → ℝ := fun s j => x j + s * field f x j
   have h0 : z 0 = x := by funext j; simp [z]
   have hz : ∀ j, HasDerivAt (fun s => z s j) ((f j).denote (z 0)) 0 := by
     intro j
     rw [h0]
-    simpa [z, v, field] using ((hasDerivAt_id (0 : ℝ)).mul_const (v j)).const_add (x j)
-  have h1 := hasDerivAt_lie f (.var i) hz
-  have h2 := hz i
-  rw [h0] at h1 h2
+    simpa [z, field] using ((hasDerivAt_id (0 : ℝ)).mul_const (field f x j)).const_add (x j)
+  have h1 := hasDerivAt_lie f e hz
+  have h2 := hv z h0 (by simpa [h0] using hz)
+  rw [h0] at h1
   exact h1.unique h2
+
+private theorem denote_lie_const {n : ℕ} (f : Fin n → MExpr n) (q : ℚ) (x : Fin n → ℝ) :
+    (lie f (.const q)).denote x = 0 :=
+  denote_lie_of_probe f (.const q) x fun _ _ _ => by
+    simpa [MExpr.denote] using hasDerivAt_const (0 : ℝ) (q : ℝ)
+
+private theorem denote_lie_var {n : ℕ} (f : Fin n → MExpr n) (i : Fin n) (x : Fin n → ℝ) :
+    (lie f (.var i)).denote x = (f i).denote x :=
+  denote_lie_of_probe f (.var i) x fun _ _ hz => hz i
 
 private theorem denote_lie_congr {n : ℕ} (f : Fin n → MExpr n) {a b : MExpr n}
     (h : ∀ y, a.denote y = b.denote y) (x : Fin n → ℝ) :
@@ -870,47 +851,23 @@ private theorem denote_lieN_congr {n : ℕ} (f : Fin n → MExpr n) (k : ℕ) {a
   | succ k ih => exact ih (fun y => denote_lie_congr f h y)
 
 private theorem denote_lie_add {n : ℕ} (f : Fin n → MExpr n) (a b : MExpr n) (x : Fin n → ℝ) :
-    (lie f (.add a b)).denote x = (lie f a).denote x + (lie f b).denote x := by
-  let v : Fin n → ℝ := field f x
-  let z : ℝ → Fin n → ℝ := fun s j => x j + s * v j
-  have h0 : z 0 = x := by funext j; simp [z]
-  have hz : ∀ j, HasDerivAt (fun s => z s j) ((f j).denote (z 0)) 0 := by
-    intro j
-    rw [h0]
-    simpa [z, v, field] using ((hasDerivAt_id (0 : ℝ)).mul_const (v j)).const_add (x j)
-  have h1 := hasDerivAt_lie f (.add a b) hz
-  have h2 := (hasDerivAt_lie f a hz).add (hasDerivAt_lie f b hz)
-  rw [h0] at h1 h2
-  exact h1.unique h2
+    (lie f (.add a b)).denote x = (lie f a).denote x + (lie f b).denote x :=
+  denote_lie_of_probe f (.add a b) x fun z h0 hz => by
+    have hz' : ∀ j, HasDerivAt (fun s => z s j) ((f j).denote (z 0)) 0 := by simpa [h0] using hz
+    simpa [MExpr.denote, h0] using (hasDerivAt_lie f a hz').fun_add (hasDerivAt_lie f b hz')
 
 private theorem denote_lie_sub {n : ℕ} (f : Fin n → MExpr n) (a b : MExpr n) (x : Fin n → ℝ) :
-    (lie f (.sub a b)).denote x = (lie f a).denote x - (lie f b).denote x := by
-  let v : Fin n → ℝ := field f x
-  let z : ℝ → Fin n → ℝ := fun s j => x j + s * v j
-  have h0 : z 0 = x := by funext j; simp [z]
-  have hz : ∀ j, HasDerivAt (fun s => z s j) ((f j).denote (z 0)) 0 := by
-    intro j
-    rw [h0]
-    simpa [z, v, field] using ((hasDerivAt_id (0 : ℝ)).mul_const (v j)).const_add (x j)
-  have h1 := hasDerivAt_lie f (.sub a b) hz
-  have h2 := (hasDerivAt_lie f a hz).sub (hasDerivAt_lie f b hz)
-  rw [h0] at h1 h2
-  exact h1.unique h2
+    (lie f (.sub a b)).denote x = (lie f a).denote x - (lie f b).denote x :=
+  denote_lie_of_probe f (.sub a b) x fun z h0 hz => by
+    have hz' : ∀ j, HasDerivAt (fun s => z s j) ((f j).denote (z 0)) 0 := by simpa [h0] using hz
+    simpa [MExpr.denote, h0] using (hasDerivAt_lie f a hz').fun_sub (hasDerivAt_lie f b hz')
 
 private theorem denote_lie_mul {n : ℕ} (f : Fin n → MExpr n) (a b : MExpr n) (x : Fin n → ℝ) :
     (lie f (.mul a b)).denote x =
-      (lie f a).denote x * b.denote x + a.denote x * (lie f b).denote x := by
-  let v : Fin n → ℝ := field f x
-  let z : ℝ → Fin n → ℝ := fun s j => x j + s * v j
-  have h0 : z 0 = x := by funext j; simp [z]
-  have hz : ∀ j, HasDerivAt (fun s => z s j) ((f j).denote (z 0)) 0 := by
-    intro j
-    rw [h0]
-    simpa [z, v, field] using ((hasDerivAt_id (0 : ℝ)).mul_const (v j)).const_add (x j)
-  have h1 := hasDerivAt_lie f (.mul a b) hz
-  have h2 := (hasDerivAt_lie f a hz).mul (hasDerivAt_lie f b hz)
-  rw [h0] at h1 h2
-  exact h1.unique h2
+      (lie f a).denote x * b.denote x + a.denote x * (lie f b).denote x :=
+  denote_lie_of_probe f (.mul a b) x fun z h0 hz => by
+    have hz' : ∀ j, HasDerivAt (fun s => z s j) ((f j).denote (z 0)) 0 := by simpa [h0] using hz
+    simpa [MExpr.denote, h0] using (hasDerivAt_lie f a hz').fun_mul (hasDerivAt_lie f b hz')
 
 theorem lieCoeff_const {n : ℕ} (f : Fin n → MExpr n) (k : ℕ) (q : ℚ) (x : Fin n → ℝ) :
     lieCoeff f k (.const q) x = if k = 0 then (q : ℝ) else 0 := by
@@ -2894,35 +2851,14 @@ theorem zstep_sound {n : ℕ} {f : Fin n → MExpr n} {h : ℚ}
 /-! ### Multi-step runs, checkpoint chains, and target bounds -/
 
 /-- Run `N + 1` validated zonotope steps. -/
-def zrun {n : ℕ} (σ : ZScheme n) : ℕ → ZSt → Option ZSt
-  | 0, S => zstep σ S
-  | N + 1, S =>
-      match zstep σ S with
-      | some S₁ => zrun σ N S₁
-      | none => none
+def zrun {n : ℕ} (σ : ZScheme n) : ℕ → ZSt → Option ZSt :=
+  runSteps (zstep σ)
 
 theorem zrun_reach {n : ℕ} {f : Fin n → MExpr n} {h : ℚ}
     {order prec fuel maxGens : ℕ} {lo hi : Fin n → ℚ} (hh : 0 ≤ h) (N : ℕ) {S S' : ZSt}
     (hr : zrun (ZScheme.ofField f h order prec fuel maxGens lo hi) N S = some S') :
-    Reach f (((N + 1 : ℕ) : ℝ) * h) lo hi (InZ prec S) (InZ prec S') := by
-  have hh' : (0 : ℝ) ≤ h := by exact_mod_cast hh
-  induction N generalizing S with
-  | zero =>
-      intro x₀ hx₀
-      simpa using zstep_sound hh hr hx₀
-  | succ N ih =>
-      rw [zrun] at hr
-      cases hst : zstep (ZScheme.ofField f h order prec fuel maxGens lo hi) S with
-      | none => simp [hst] at hr
-      | some S₁ =>
-          simp only [hst] at hr
-          have hstep : Reach f h lo hi (InZ prec S) (InZ prec S₁) :=
-            fun x₀ hx₀ => zstep_sound hh hst hx₀
-          have hT : (0 : ℝ) ≤ ((N + 1 : ℕ) : ℝ) * h := by positivity
-          have hc := Reach.trans hh' hT hstep (ih hr)
-          have e : (h : ℝ) + ((N + 1 : ℕ) : ℝ) * h = ((N + 1 + 1 : ℕ) : ℝ) * h := by
-            push_cast; ring
-          rwa [e] at hc
+    Reach f (((N + 1 : ℕ) : ℝ) * h) lo hi (InZ prec S) (InZ prec S') :=
+  runSteps_reach hh (fun hst _ hx₀ => zstep_sound hh hst hx₀) N hr
 
 /-- Exact equality check for `Aff` (structurally fast for kernel). -/
 def affEq (a b : Aff) : Bool :=

@@ -24,28 +24,13 @@ one-pass computable `Bool` checkers, and full Mathlib `ℝ` soundness theorems w
 namespace Smooth.Cert
 
 open Smooth
+open Smooth.Integral
 open Smooth.Probability
 open FloatLib.Numerics.Interval
 open FloatLib.Numerics.Kernel
 open MeasureTheory
 
 /-! ### Measure & Interval Helpers -/
-
-private theorem nonneg_of_isNonneg {p : Nat} {x : ℝ} {I : SInterval}
-    (hnn : I.lo.isNonneg = true) (hx : SInterval.mem p x I) : 0 ≤ x :=
-  SInterval.nonneg_of_isNonneg hnn hx
-
-private theorem mem_midpointInterval (p : Nat) (a b : Int) :
-    SInterval.mem p ((BinaryGrid.value p a + BinaryGrid.value p b) / 2)
-      (SInterval.mulPow2 (-1) (SInterval.point (a + b))) := by
-  have hm := SInterval.mem_mulPow2 (p := p) (-1 : Int)
-    (x := BinaryGrid.value p (a + b)) (I := SInterval.point (a + b))
-    (by rw [SInterval.mem_point_iff])
-  have heq : BinaryGrid.value p (a + b) * (2 : ℝ) ^ (-1 : Int) =
-      (BinaryGrid.value p a + BinaryGrid.value p b) / 2 := by
-    rw [BinaryGrid.value_add, show (2 : ℝ) ^ (-1 : Int) = 2⁻¹ by norm_num]
-    ring
-  rwa [heq] at hm
 
 private theorem mem_cellSInterval {p : Nat} {a b : Int} {t : ℝ}
     (ht : t ∈ Set.Icc (BinaryGrid.value p a) (BinaryGrid.value p b)) :
@@ -136,85 +121,18 @@ private theorem mem_gammaKernelBase {p terms : Nat} {x : Rat} (hx1 : 1 ≤ x) (h
     SInterval.mem p (Real.Gamma (x : ℝ)) (gammaKernelBase p terms x) :=
   SInterval.mem_coarsen (mem_gammaEulerOn12 (by omega) hx1 hx2)
 
-def gammaKernelAboveOne (p terms : Nat) (q : Rat) : Nat → SInterval
-  | 0 => gammaKernelBase p terms q
-  | fuel + 1 =>
-      if q ≤ 2 then gammaKernelBase p terms q
-      else SInterval.mul p (SInterval.ofRat p (q - 1))
-        (gammaKernelAboveOne p terms (q - 1) fuel)
-
-private theorem mem_gammaKernelAboveOne {p terms : Nat} :
-    ∀ (fuel : Nat) {q : Rat}, 1 ≤ q → q ≤ (fuel : Rat) + 2 →
-      SInterval.mem p (Real.Gamma (q : ℝ)) (gammaKernelAboveOne p terms q fuel) := by
-  intro fuel
-  induction fuel with
-  | zero =>
-      intro q h1 h2
-      simp only [Nat.cast_zero, zero_add] at h2
-      simpa [gammaKernelAboveOne] using mem_gammaKernelBase h1 h2
-  | succ fuel ih =>
-      intro q h1 h2
-      unfold gammaKernelAboveOne
-      by_cases hq2 : q ≤ 2
-      · simp only [hq2, ↓reduceIte]
-        exact mem_gammaKernelBase h1 hq2
-      · simp only [hq2, ↓reduceIte]
-        have hqgt2 : 2 < q := lt_of_not_ge hq2
-        have hq1_ge : 1 ≤ q - 1 := by linarith
-        have hq1_le : q - 1 ≤ (fuel : Rat) + 2 := by push_cast at h2 ⊢; linarith
-        have hrec := ih hq1_ge hq1_le
-        have hm := SInterval.mem_mul
-          (by have h := SInterval.mem_ofRat p (q - 1); push_cast at h; exact h) hrec
-        push_cast at hm
-        have hne : (q : ℝ) - 1 ≠ 0 := by
-          have : (1 : ℝ) < (q : ℝ) := by exact_mod_cast (by linarith : (1 : ℚ) < q)
-          linarith
-        have heq : ((q : ℝ) - 1) * Real.Gamma ((q : ℝ) - 1) = Real.Gamma (q : ℝ) := by
-          have hadd := Real.Gamma_add_one hne
-          simpa [sub_add_cancel] using hadd.symm
-        rwa [heq] at hm
-
 /-- Kernel-friendly `Real.Gamma` enclosure on `(0, ∞)` using `gammaEulerOn12` for `p ≤ 16`
     and `Smooth.Probability.gammaPoint` for higher precisions. -/
 def gammaKernelPoint (p terms : Nat) (x : Rat) : SInterval :=
   if 16 < p then gammaPoint p terms x
-  else if x ≤ 0 then SInterval.realLine
-  else if x < 1 then
-    SInterval.div p (gammaKernelBase p terms (x + 1)) (SInterval.ofRat p x)
-  else
-    gammaKernelAboveOne p terms x ⌈x⌉.toNat
+  else gammaPointWith p (gammaKernelBase p terms) x
 
 theorem mem_gammaKernelPoint (p terms : Nat) (x : Rat) :
     SInterval.mem p (Real.Gamma (x : ℝ)) (gammaKernelPoint p terms x) := by
   unfold gammaKernelPoint
-  by_cases hp : 16 < p
-  · simp only [hp, ↓reduceIte]
-    exact mem_gammaPoint p terms x
-  · simp only [hp, ↓reduceIte]
-    by_cases hx0 : x ≤ 0
-    · simp only [hx0, ↓reduceIte]
-      exact SInterval.mem_realLine p _
-    · simp only [hx0, ↓reduceIte]
-      have hxpos : 0 < x := lt_of_not_ge hx0
-      have hxr : (0 : ℝ) < (x : ℝ) := by exact_mod_cast hxpos
-      by_cases hx1 : x < 1
-      · simp only [hx1, ↓reduceIte]
-        have hg : SInterval.mem p (Real.Gamma ((x : ℝ) + 1)) (gammaKernelBase p terms (x + 1)) := by
-          have hb := mem_gammaKernelBase (p := p) (terms := terms) (x := x + 1)
-            (by linarith) (by linarith)
-          simpa [Rat.cast_add, Rat.cast_one] using hb
-        have hdiv := SInterval.mem_div hg (SInterval.mem_ofRat p x)
-        rw [Real.Gamma_add_one hxr.ne', mul_div_cancel_left₀ _ hxr.ne'] at hdiv
-        exact hdiv
-      · simp only [hx1, ↓reduceIte]
-        have hge1 : 1 ≤ x := le_of_not_gt hx1
-        have hle : x ≤ (⌈x⌉.toNat : Rat) + 2 := by
-          have hceil : x ≤ (⌈x⌉ : Rat) := Int.le_ceil x
-          have hceil_nn : 0 ≤ ⌈x⌉ := Int.ceil_nonneg (by linarith)
-          have hcast : (⌈x⌉.toNat : Rat) = (⌈x⌉ : Rat) := by
-            exact_mod_cast Int.toNat_of_nonneg hceil_nn
-          linarith
-        exact mem_gammaKernelAboveOne ⌈x⌉.toNat hge1 hle
+  split
+  · exact mem_gammaPoint p terms x
+  · exact mem_gammaPointWith (fun _ h1 h2 => mem_gammaKernelBase h1 h2) x
 
 /-- Certificate for `Real.Gamma (x : ℝ) ∈ Set.Icc (lo : ℝ) (hi : ℝ)` on `x > 0`. -/
 structure GammaFnBoundCert where
@@ -440,7 +358,7 @@ theorem checkGaussianIntCert_sound {cert : GaussianIntCert} {f : ℝ → ℝ}
         hcd hj0 hdN
         (fun c _ => heval cert.order (SInterval.mulPow2 (-1) (SInterval.point (c.1 + c.2)))
           ((BinaryGrid.value pWork c.1 + BinaryGrid.value pWork c.2) / 2)
-          (mem_midpointInterval pWork c.1 c.2))
+          (mem_midInterval pWork c.1 c.2))
         (fun c _ t ht => heval (cert.order + 1) ⟨.finite c.1, .finite c.2⟩ t (mem_cellSInterval ht))
       exact ⟨hint, mem_Icc_of_checkRealBound hbound hmem⟩
 
@@ -483,7 +401,7 @@ theorem checkPoissonExpCert_sound {cert : PoissonExpCert} {C : ℝ} {cI : SInter
   simp only [checkPoissonExpCert, Bool.and_eq_true, decide_eq_true_eq] at hchk
   rcases hchk with ⟨⟨⟨⟨hlam_q, _⟩, hc_nn_b⟩, _⟩, hreal⟩
   have hlam_nn : (0 : ℝ) ≤ (cert.lam : ℝ) := by exact_mod_cast hlam_q
-  have hC_nn : 0 ≤ C := nonneg_of_isNonneg hc_nn_b hC
+  have hC_nn : 0 ≤ C := SInterval.nonneg_of_isNonneg hc_nn_b hC
   have hsum : Summable (fun k : ℕ =>
       Real.exp (-(cert.lam : ℝ)) * (cert.lam : ℝ) ^ k / (k.factorial : ℝ) * f (k : ℝ)) := by
     simpa [poissonPMF] using
@@ -581,7 +499,7 @@ theorem checkGammaExpCert_sound {cert : GammaExpCert} {C : ℝ} {cI : SInterval}
     by_contra hneg
     have hf : αI.isBounded = false := Bool.eq_false_iff.mpr hneg
     exact hbad (by simp [αI, pWork, hf])
-  have hC_nn : 0 ≤ C := nonneg_of_isNonneg hc_nn_b hC
+  have hC_nn : 0 ≤ C := SInterval.nonneg_of_isNonneg hc_nn_b hC
   have hf_cont : ContinuousOn f (Set.Ioi 0) := fun x hx => by
     have hmem : SInterval.mem pWork x SInterval.nonnegRay := by
       constructor <;> simp [SInterval.nonnegRay, BinaryGrid.value_zero]
@@ -659,7 +577,7 @@ theorem checkGammaExpCert_sound {cert : GammaExpCert} {C : ℝ} {cI : SInterval}
             (heval (cert.terms + 1) ⟨.finite 0, .finite (BinaryGrid.scale (cert.p + 29))⟩ x hmemx))
         (fun c _ => heval cert.terms (SInterval.mulPow2 (-1) (SInterval.point (c.1 + c.2)))
           ((BinaryGrid.value pWork c.1 + BinaryGrid.value pWork c.2) / 2)
-          (mem_midpointInterval pWork c.1 c.2))
+          (mem_midInterval pWork c.1 c.2))
         (fun c _ t ht => heval (cert.terms + 1) ⟨.finite c.1, .finite c.2⟩ t (mem_cellSInterval ht))
       exact ⟨hint, mem_Icc_of_checkRealBound hchk hmem⟩
 

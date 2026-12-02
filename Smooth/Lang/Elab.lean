@@ -703,19 +703,19 @@ partial def elabAppSpine (ctx : List (Name × Expr)) (head : TSyntax `smooth_ter
   let bl := Lean.mkConst ``STy.bool
   let fnRR := mkApp2 (mkConst ``STy.fn) r r
   let fnRS := mkApp2 (mkConst ``STy.fn) r sb
-  let elab1 (dom cod : Expr) (ctor : Name) : TermElabM ElabRes := do
+  let elab1With (dom cod : Expr) (mkBody : Expr → Expr → Expr) : TermElabM ElabRes := do
     match args with
     | [] =>
         let γ1 := mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) dom γ
         let v0 := mkApp3 (mkConst ``Term.var) γ1 dom (mkApp2 (mkConst ``Member.here) dom γ)
-        let body := mkApp2 (mkConst ctor) γ1 v0
-        let tm := mkApp4 (mkConst ``Term.lam) γ dom cod body
+        let tm := mkApp4 (mkConst ``Term.lam) γ dom cod (mkBody γ1 v0)
         return ⟨mkApp2 (mkConst ``STy.fn) dom cod, tm⟩
     | a :: rest =>
         let aRes ← elabSmoothTerm ctx a (some dom)
-        let tm := mkApp2 (mkConst ctor) γ aRes.tm
-        applyArgs ctx ⟨cod, tm⟩ rest head
-  let elab2 (dom1 dom2 cod : Expr) (ctor : Name) : TermElabM ElabRes := do
+        applyArgs ctx ⟨cod, mkBody γ aRes.tm⟩ rest head
+  let elab1 (dom cod : Expr) (ctor : Name) : TermElabM ElabRes :=
+    elab1With dom cod (fun g a => mkApp2 (mkConst ctor) g a)
+  let elab2With (dom1 dom2 cod : Expr) (mkBody : Expr → Expr → Expr → Expr) : TermElabM ElabRes := do
     match args with
     | [] =>
         let γ1 := mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) dom1 γ
@@ -723,8 +723,7 @@ partial def elabAppSpine (ctx : List (Name × Expr)) (head : TSyntax `smooth_ter
         let v1 := mkApp3 (mkConst ``Term.var) γ2 dom1
           (mkApp4 (mkConst ``Member.there) dom1 dom2 γ1 (mkApp2 (mkConst ``Member.here) dom1 γ))
         let v0 := mkApp3 (mkConst ``Term.var) γ2 dom2 (mkApp2 (mkConst ``Member.here) dom2 γ1)
-        let body := mkApp3 (mkConst ctor) γ2 v1 v0
-        let inner := mkApp4 (mkConst ``Term.lam) γ1 dom2 cod body
+        let inner := mkApp4 (mkConst ``Term.lam) γ1 dom2 cod (mkBody γ2 v1 v0)
         let outer := mkApp4 (mkConst ``Term.lam) γ dom1 (mkApp2 (mkConst ``STy.fn) dom2 cod) inner
         return ⟨mkApp2 (mkConst ``STy.fn) dom1 (mkApp2 (mkConst ``STy.fn) dom2 cod), outer⟩
     | [a] =>
@@ -732,14 +731,14 @@ partial def elabAppSpine (ctx : List (Name × Expr)) (head : TSyntax `smooth_ter
         let γ1 := mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) dom2 γ
         let aWk := stepOne γ dom2 dom1 aRes.tm
         let v0 := mkApp3 (mkConst ``Term.var) γ1 dom2 (mkApp2 (mkConst ``Member.here) dom2 γ)
-        let body := mkApp3 (mkConst ctor) γ1 aWk v0
-        let tm := mkApp4 (mkConst ``Term.lam) γ dom2 cod body
+        let tm := mkApp4 (mkConst ``Term.lam) γ dom2 cod (mkBody γ1 aWk v0)
         return ⟨mkApp2 (mkConst ``STy.fn) dom2 cod, tm⟩
     | a :: b :: rest =>
         let aRes ← elabSmoothTerm ctx a (some dom1)
         let bRes ← elabSmoothTerm ctx b (some dom2)
-        let tm := mkApp3 (mkConst ctor) γ aRes.tm bRes.tm
-        applyArgs ctx ⟨cod, tm⟩ rest head
+        applyArgs ctx ⟨cod, mkBody γ aRes.tm bRes.tm⟩ rest head
+  let elab2 (dom1 dom2 cod : Expr) (ctor : Name) : TermElabM ElabRes :=
+    elab2With dom1 dom2 cod (fun g a b => mkApp3 (mkConst ctor) g a b)
   match head with
   | `(smooth_term| $id:ident) =>
       let name := id.getId
@@ -748,45 +747,10 @@ partial def elabAppSpine (ctx : List (Name × Expr)) (head : TSyntax `smooth_ter
         finish (← applyArgs ctx ⟨varTy, mkApp3 (mkConst ``Term.var) γ varTy mem⟩ args head)
       -- 2. Unary real operations.
       else if let some opExpr := unaryOpExprOfName? name then
-        let res ← match args with
-          | [] =>
-              let γ1 := mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) r γ
-              let v0 := mkApp3 (mkConst ``Term.var) γ1 r (mkApp2 (mkConst ``Member.here) r γ)
-              let body := mkApp3 (mkConst ``Term.unaryOp) γ1 opExpr v0
-              let tm := mkApp4 (mkConst ``Term.lam) γ r r body
-              pure ⟨fnRR, tm⟩
-          | a :: rest =>
-              let aRes ← elabSmoothTerm ctx a (some r)
-              let tm := mkApp3 (mkConst ``Term.unaryOp) γ opExpr aRes.tm
-              applyArgs ctx ⟨r, tm⟩ rest head
-        finish res
+        finish (← elab1With r r (fun g a => mkApp3 (mkConst ``Term.unaryOp) g opExpr a))
       -- 3. Binary real operations.
       else if let some opExpr := binaryOpExprOfName? name then
-        let res ← match args with
-          | [] =>
-              let γ1 := mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) r γ
-              let γ2 := mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) r γ1
-              let v1 := mkApp3 (mkConst ``Term.var) γ2 r
-                (mkApp4 (mkConst ``Member.there) r r γ1 (mkApp2 (mkConst ``Member.here) r γ))
-              let v0 := mkApp3 (mkConst ``Term.var) γ2 r (mkApp2 (mkConst ``Member.here) r γ1)
-              let body := mkApp4 (mkConst ``Term.binaryOp) γ2 opExpr v1 v0
-              let inner := mkApp4 (mkConst ``Term.lam) γ1 r r body
-              let outer := mkApp4 (mkConst ``Term.lam) γ r fnRR inner
-              pure ⟨mkApp2 (mkConst ``STy.fn) r fnRR, outer⟩
-          | [a] =>
-              let aRes ← elabSmoothTerm ctx a (some r)
-              let γ1 := mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) r γ
-              let aWk := stepOne γ r r aRes.tm
-              let v0 := mkApp3 (mkConst ``Term.var) γ1 r (mkApp2 (mkConst ``Member.here) r γ)
-              let body := mkApp4 (mkConst ``Term.binaryOp) γ1 opExpr aWk v0
-              let tm := mkApp4 (mkConst ``Term.lam) γ r r body
-              pure ⟨fnRR, tm⟩
-          | a :: b :: rest =>
-              let aRes ← elabSmoothTerm ctx a (some r)
-              let bRes ← elabSmoothTerm ctx b (some r)
-              let tm := mkApp4 (mkConst ``Term.binaryOp) γ opExpr aRes.tm bRes.tm
-              applyArgs ctx ⟨r, tm⟩ rest head
-        finish res
+        finish (← elab2With r r r (fun g a b => mkApp4 (mkConst ``Term.binaryOp) g opExpr a b))
       else
         match name with
         | `pi | `π =>

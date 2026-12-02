@@ -32,171 +32,18 @@ open FloatLib.Numerics.Kernel
 
 /-! ### Adaptive Partition & Cover Helpers -/
 
-private theorem isValidPartition_bisectAt {lo hi : Int} {cells : List (Int × Int)} (idx : Nat)
-    (hpart : Smooth.Integral.isValidPartition lo hi cells = true) :
-    Smooth.Integral.isValidPartition lo hi (Smooth.Integral.bisectAt idx cells) = true := by
-  induction cells generalizing lo idx with
-  | nil => simpa [Smooth.Integral.bisectAt] using hpart
-  | cons c rest ih =>
-      rcases c with ⟨a, b⟩
-      simp only [Smooth.Integral.isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at hpart
-      cases idx with
-      | zero =>
-          simp only [Smooth.Integral.bisectAt, Smooth.Integral.isValidPartition,
-            Bool.and_eq_true, decide_eq_true_eq, true_and]
-          have h1 : a ≤ (a + b) / 2 := by omega
-          have h2 : (a + b) / 2 ≤ b := by omega
-          exact ⟨⟨hpart.1.1, h1⟩, h2, hpart.2⟩
-      | succ i =>
-          simp only [Smooth.Integral.bisectAt, Smooth.Integral.isValidPartition,
-            Bool.and_eq_true, decide_eq_true_eq]
-          exact ⟨hpart.1, ih i hpart.2⟩
-
-private theorem map_fst_bisectScoredAt (scoreFn : Int × Int → Bool × Nat × Nat)
-    (idx : Nat) (items : List ((Int × Int) × (Bool × Nat × Nat))) :
-    (Smooth.Integral.bisectScoredAt scoreFn idx items).map Prod.fst =
-      Smooth.Integral.bisectAt idx (items.map Prod.fst) := by
-  induction items generalizing idx with
-  | nil => simp [Smooth.Integral.bisectScoredAt, Smooth.Integral.bisectAt]
-  | cons item rest ih =>
-      rcases item with ⟨⟨a, b⟩, _⟩
-      cases idx with
-      | zero => simp [Smooth.Integral.bisectScoredAt, Smooth.Integral.bisectAt]
-      | succ i => simp [Smooth.Integral.bisectScoredAt, Smooth.Integral.bisectAt, ih i]
-
-private theorem isValidPartition_adaptiveLoop (scoreFn : Int × Int → Bool × Nat × Nat) (tol : Nat)
-    (steps : Nat) {lo hi : Int} (items : List ((Int × Int) × (Bool × Nat × Nat)))
-    (hpart : Smooth.Integral.isValidPartition lo hi (items.map Prod.fst) = true) :
-    Smooth.Integral.isValidPartition lo hi (Smooth.Integral.adaptiveLoop scoreFn tol steps items) = true := by
-  induction steps generalizing items with
-  | zero => exact hpart
-  | succ s ih =>
-      cases items with
-      | nil => exact hpart
-      | cons hd rest =>
-          rcases hd with ⟨c0, sc0⟩
-          simp only [Smooth.Integral.adaptiveLoop]
-          split
-          · exact hpart
-          · apply ih
-            rw [map_fst_bisectScoredAt]
-            exact isValidPartition_bisectAt _ hpart
-
-private theorem isValidPart_split_mid {lo hi a b : Int} {pfx rest : List (Int × Int)}
-    (h : Smooth.Optimize.isValidPart lo hi (pfx ++ (a, b) :: rest) = true)
-    (hm1 : a ≤ (a + b) / 2) (hm2 : (a + b) / 2 ≤ b) :
-    Smooth.Optimize.isValidPart lo hi (pfx ++ (a, (a + b) / 2) :: ((a + b) / 2, b) :: rest) = true := by
-  induction pfx generalizing lo with
-  | nil =>
-      simp only [List.nil_append, Smooth.Optimize.isValidPart,
-        Bool.and_eq_true, decide_eq_true_eq] at h ⊢
-      exact ⟨⟨h.1.1, hm1⟩, ⟨trivial, hm2⟩, h.2⟩
-  | cons c tl ih =>
-      rcases c with ⟨u, v⟩
-      simp only [List.cons_append, Smooth.Optimize.isValidPart,
-        Bool.and_eq_true, decide_eq_true_eq] at h ⊢
-      exact ⟨h.1, ih h.2⟩
-
-private theorem isValidCoverFrom_of_isValidPart {cur hi : Int} {cells : List (Int × Int)}
-    (hp : Smooth.Optimize.isValidPart cur hi cells = true) :
-    Smooth.Optimize.isValidCoverFrom cur hi cells = true := by
-  induction cells generalizing cur with
-  | nil =>
-      simp only [Smooth.Optimize.isValidPart, decide_eq_true_eq] at hp
-      simp [Smooth.Optimize.isValidCoverFrom, hp]
-  | cons cell rest ih =>
-      rcases cell with ⟨a, b⟩
-      simp only [Smooth.Optimize.isValidPart, Bool.and_eq_true, decide_eq_true_eq] at hp
-      rcases hp with ⟨⟨rfl, hab⟩, hrest⟩
-      unfold Smooth.Optimize.isValidCoverFrom
-      have h1 : (a ≤ a && a ≤ b) = true := by simp [hab]
-      simp only [h1, ↓reduceIte]
-      exact ih hrest
-
-/-- Adaptive DFS cover builder on `[lo, hi]` for a cell predicate `pred`. -/
-def adaptiveCoverBetweenGo (pred : SInterval → Bool) :
-    Nat → List (Int × Int) → List (Int × Int) → Option (List (Int × Int))
-  | _, [], acc => some acc.reverse
-  | 0, _, _ => none
-  | steps + 1, (a, b) :: rest, acc =>
-      let cell := Smooth.Optimize.cellInterval a b
-      if pred cell then
-        adaptiveCoverBetweenGo pred steps rest ((a, b) :: acc)
-      else if a + 1 < b then
-        let m := (a + b) / 2
-        adaptiveCoverBetweenGo pred steps ((a, m) :: (m, b) :: rest) acc
-      else
-        none
-
-/-- Synthesize a verified cover of `[lo, hi]` whose every cell satisfies `pred`. -/
+/-- Synthesize a verified cover of `[lo, hi]` whose every cell satisfies `pred`,
+    delegating to `Smooth.Optimize.forallAdaptivePredBetween`. -/
 def adaptiveCoverBetween (lo hi maxSteps : Int) (pred : SInterval → Bool) :
     Option (List (Int × Int)) :=
-  if lo ≤ hi then
-    adaptiveCoverBetweenGo pred maxSteps.toNat [(lo, hi)] []
-  else none
-
-private theorem adaptiveCoverBetweenGo_sound {lo hi : Int} {pred : SInterval → Bool}
-    {steps : Nat} {work acc cells : List (Int × Int)}
-    (hpart : Smooth.Optimize.isValidPart lo hi (acc.reverse ++ work) = true)
-    (hacc : ∀ c ∈ acc, pred (Smooth.Optimize.cellInterval c.1 c.2) = true)
-    (hres : adaptiveCoverBetweenGo pred steps work acc = some cells) :
-    Smooth.Optimize.isValidCoverFrom lo hi cells = true ∧
-      cells.all (fun c => pred (Smooth.Optimize.cellInterval c.1 c.2)) = true := by
-  induction steps generalizing work acc with
-  | zero =>
-      cases work with
-      | nil =>
-          simp only [adaptiveCoverBetweenGo, Option.some.injEq] at hres
-          subst hres
-          simp only [List.append_nil] at hpart
-          refine ⟨isValidCoverFrom_of_isValidPart hpart, ?_⟩
-          rw [List.all_eq_true]
-          intro c hc
-          exact hacc c (List.mem_reverse.mp hc)
-      | cons _ _ => simp [adaptiveCoverBetweenGo] at hres
-  | succ s ih =>
-      cases work with
-      | nil =>
-          simp only [adaptiveCoverBetweenGo, Option.some.injEq] at hres
-          subst hres
-          simp only [List.append_nil] at hpart
-          refine ⟨isValidCoverFrom_of_isValidPart hpart, ?_⟩
-          rw [List.all_eq_true]
-          intro c hc
-          exact hacc c (List.mem_reverse.mp hc)
-      | cons cell rest =>
-          rcases cell with ⟨a, b⟩
-          unfold adaptiveCoverBetweenGo at hres
-          dsimp only at hres
-          split at hres
-          · rename_i hpass
-            have hpart' : Smooth.Optimize.isValidPart lo hi (((a, b) :: acc).reverse ++ rest) = true := by
-              simpa [List.reverse_cons, List.append_assoc] using hpart
-            have hacc' : ∀ c ∈ (a, b) :: acc, pred (Smooth.Optimize.cellInterval c.1 c.2) = true := by
-              intro c hc
-              rcases List.mem_cons.mp hc with rfl | hc'
-              · exact hpass
-              · exact hacc c hc'
-            exact ih hpart' hacc' hres
-          · split at hres
-            · have hm1 : a ≤ (a + b) / 2 := by omega
-              have hm2 : (a + b) / 2 ≤ b := by omega
-              exact ih (isValidPart_split_mid hpart hm1 hm2) hacc hres
-            · simp at hres
+  Smooth.Optimize.forallAdaptivePredBetween lo hi maxSteps.toNat pred (fun _ => false)
 
 theorem adaptiveCoverBetween_sound {lo hi maxSteps : Int} {pred : SInterval → Bool}
     {cells : List (Int × Int)}
     (hres : adaptiveCoverBetween lo hi maxSteps pred = some cells) :
     lo ≤ hi ∧ Smooth.Optimize.isValidCoverFrom lo hi cells = true ∧
-      cells.all (fun c => pred (Smooth.Optimize.cellInterval c.1 c.2)) = true := by
-  unfold adaptiveCoverBetween at hres
-  split at hres
-  · rename_i hle
-    have hpart0 : Smooth.Optimize.isValidPart lo hi (List.reverse [] ++ [(lo, hi)]) = true := by
-      simp [Smooth.Optimize.isValidPart, hle]
-    obtain ⟨hcov, hall⟩ := adaptiveCoverBetweenGo_sound hpart0 (fun _ hc => by simp at hc) hres
-    exact ⟨hle, hcov, hall⟩
-  · simp at hres
+      cells.all (fun c => pred (Smooth.Optimize.cellInterval c.1 c.2)) = true :=
+  Smooth.Optimize.forallAdaptivePredBetween_sound hres
 
 /-! ### 1. Quantification Certificate Generators (`Forall01Cert`, `Exists01Cert`) -/
 
@@ -398,7 +245,7 @@ theorem isValidPartition_adaptiveRiemannPartition (p : Nat) (fI : SInterval → 
     {lo hi : Int} (h : lo ≤ hi) (maxCells : Nat) (tol : Nat := 0) :
     Smooth.Integral.isValidPartition lo hi
       (adaptiveRiemannPartition p fI lo hi maxCells tol) = true := by
-  apply isValidPartition_adaptiveLoop
+  apply Smooth.Integral.isValidPartition_adaptiveLoop
   simp [Smooth.Integral.isValidPartition, h]
 
 /-- Generate a compact adaptive Riemann quadrature certificate on `[0, 1]` evaluating each cell once. -/

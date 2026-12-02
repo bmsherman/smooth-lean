@@ -45,7 +45,7 @@ def uniformPartition (depth : Nat) (lo hi : Int) : List (Int × Int) :=
       let m := (lo + hi) / 2
       uniformPartition d lo m ++ uniformPartition d m hi
 
-private theorem isValidPartition_append {a b c : Int} {xs ys : List (Int × Int)}
+theorem isValidPartition_append {a b c : Int} {xs ys : List (Int × Int)}
     (hx : isValidPartition a b xs = true) (hy : isValidPartition b c ys = true) :
     isValidPartition a c (xs ++ ys) = true := by
   induction xs generalizing a with
@@ -68,7 +68,40 @@ theorem isValidPartition_uniformPartition (depth : Nat) {lo hi : Int} (h : lo �
       have h2 : (lo + hi) / 2 ≤ hi := by omega
       exact isValidPartition_append (ih h1) (ih h2)
 
-private theorem intervalIntegrable_of_partition {p : Nat} {lo hi : Int} {cells : List (Int × Int)}
+theorem uniformPartition_ne_nil (depth : Nat) (lo hi : Int) :
+    uniformPartition depth lo hi ≠ [] := by
+  induction depth generalizing lo hi with
+  | zero => simp [uniformPartition]
+  | succ d ih =>
+      simp only [uniformPartition]
+      exact List.append_ne_nil_of_left_ne_nil (ih _ _) _
+
+theorem le_hi_of_isValidPartition {b hi : Int} {rest : List (Int × Int)}
+    (h : isValidPartition b hi rest = true) : b ≤ hi := by
+  induction rest generalizing b with
+  | nil =>
+      simp only [isValidPartition, decide_eq_true_eq] at h
+      omega
+  | cons c xs ih =>
+      simp only [isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact h.1.1 ▸ h.1.2.trans (ih h.2)
+
+theorem mem_isValidPartition_bounds {lo hi : Int} {cells : List (Int × Int)}
+    (hpart : isValidPartition lo hi cells = true) :
+    ∀ c ∈ cells, lo ≤ c.1 ∧ c.1 ≤ c.2 ∧ c.2 ≤ hi := by
+  induction cells generalizing lo with
+  | nil => intro c hc; simp at hc
+  | cons cell rest ih =>
+      rcases cell with ⟨a, b⟩
+      simp only [isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at hpart
+      rcases hpart with ⟨⟨rfl, hab⟩, hrest⟩
+      intro c hc
+      rcases List.mem_cons.mp hc with rfl | hmem
+      · exact ⟨le_rfl, hab, le_hi_of_isValidPartition hrest⟩
+      · obtain ⟨h1, h2, h3⟩ := ih hrest c hmem
+        exact ⟨hab.trans h1, h2, h3⟩
+
+theorem intervalIntegrable_of_partition {p : Nat} {lo hi : Int} {cells : List (Int × Int)}
     (hpart : isValidPartition lo hi cells = true)
     {f : ℝ → ℝ}
     (hint : ∀ c ∈ cells, IntervalIntegrable f volume (BinaryGrid.value p c.1) (BinaryGrid.value p c.2)) :
@@ -694,7 +727,7 @@ def sumRiemannCells (p : Nat) (f : SInterval → SInterval) (cells : List (Int �
   cells.foldl (fun acc c =>
     SInterval.add acc (riemannCell p c.1 c.2 (f ⟨.finite c.1, .finite c.2⟩))) SInterval.zero
 
-private theorem le_of_isValidPartition {lo hi : Int} {cells : List (Int × Int)}
+theorem le_of_isValidPartition {lo hi : Int} {cells : List (Int × Int)}
     (hpart : isValidPartition lo hi cells = true) : ∀ c ∈ cells, c.1 ≤ c.2 := by
   induction cells generalizing lo with
   | nil => intro c hc; simp at hc
@@ -756,7 +789,7 @@ theorem mem_sumRiemannCells {p : Nat} {lo hi : Int} {cells : List (Int × Int)}
 def integral01Uniform (p depth : Nat) (f : SInterval → SInterval) : SInterval :=
   sumRiemannCells p f (uniformPartition depth 0 (BinaryGrid.scale p))
 
-private theorem mem_uniformPartition_bounds (depth : Nat) {lo hi : Int} (h : lo ≤ hi) :
+theorem mem_uniformPartition_bounds (depth : Nat) {lo hi : Int} (h : lo ≤ hi) :
     ∀ c ∈ uniformPartition depth lo hi, lo ≤ c.1 ∧ c.1 ≤ c.2 ∧ c.2 ≤ hi := by
   induction depth generalizing lo hi with
   | zero =>
@@ -874,7 +907,7 @@ def bisectAt : Nat → List (Int × Int) → List (Int × Int)
       (a, m) :: (m, b) :: rest
   | i + 1, c :: rest => c :: bisectAt i rest
 
-private theorem isValidPartition_bisectAt {lo hi : Int} {cells : List (Int × Int)} (idx : Nat)
+theorem isValidPartition_bisectAt {lo hi : Int} {cells : List (Int × Int)} (idx : Nat)
     (hpart : isValidPartition lo hi cells = true) :
     isValidPartition lo hi (bisectAt idx cells) = true := by
   induction cells generalizing lo idx with
@@ -892,7 +925,7 @@ private theorem isValidPartition_bisectAt {lo hi : Int} {cells : List (Int × In
           simp only [bisectAt, isValidPartition, Bool.and_eq_true, decide_eq_true_eq]
           exact ⟨hpart.1, ih i hpart.2⟩
 
-private theorem mem_bisectAt_bounds {lo hi : Int} {cells : List (Int × Int)} (idx : Nat)
+theorem mem_bisectAt_bounds {lo hi : Int} {cells : List (Int × Int)} (idx : Nat)
     (hb : ∀ c ∈ cells, lo ≤ c.1 ∧ c.1 ≤ c.2 ∧ c.2 ≤ hi) :
     ∀ c ∈ bisectAt idx cells, lo ≤ c.1 ∧ c.1 ≤ c.2 ∧ c.2 ≤ hi := by
   induction cells generalizing idx with
@@ -994,7 +1027,7 @@ def adaptiveLoop (scoreFn : Int × Int → Bool × Nat × Nat) (tol : Nat) :
           else
             adaptiveLoop scoreFn tol steps (bisectScoredAt scoreFn idx items)
 
-private theorem isValidPartition_adaptiveLoop (scoreFn : Int × Int → Bool × Nat × Nat) (tol : Nat)
+theorem isValidPartition_adaptiveLoop (scoreFn : Int × Int → Bool × Nat × Nat) (tol : Nat)
     (steps : Nat) {lo hi : Int} (items : List ((Int × Int) × (Bool × Nat × Nat)))
     (hpart : isValidPartition lo hi (items.map Prod.fst) = true) :
     isValidPartition lo hi (adaptiveLoop scoreFn tol steps items) = true := by
@@ -1557,32 +1590,6 @@ theorem soundAt_riemannCellCarrier {p : Nat} {s : Shape} {a b : Int} (hab : a �
           simp only [taylorCoeff]
           rw [heq, intervalIntegral.integral_div]
 
-private theorem le_hi_of_isValidPartition {b hi : Int} {rest : List (Int × Int)}
-    (h : isValidPartition b hi rest = true) : b ≤ hi := by
-  induction rest generalizing b with
-  | nil =>
-      simp only [isValidPartition, decide_eq_true_eq] at h
-      omega
-  | cons c rest' ih =>
-      rcases c with ⟨u, v⟩
-      simp only [isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at h
-      exact h.1.1 ▸ h.1.2.trans (ih h.2)
-
-private theorem mem_isValidPartition_bounds {lo hi : Int} {cells : List (Int × Int)}
-    (hpart : isValidPartition lo hi cells = true) :
-    ∀ c ∈ cells, lo ≤ c.1 ∧ c.1 ≤ c.2 ∧ c.2 ≤ hi := by
-  induction cells generalizing lo with
-  | nil => intro c hc; simp at hc
-  | cons c0 rest ih =>
-      rcases c0 with ⟨a, b⟩
-      simp only [isValidPartition, Bool.and_eq_true, decide_eq_true_eq] at hpart
-      rcases hpart with ⟨⟨rfl, hab⟩, hrest⟩
-      intro c hc
-      rcases List.mem_cons.mp hc with rfl | hm
-      · exact ⟨le_rfl, hab, le_hi_of_isValidPartition hrest⟩
-      · obtain ⟨h1, h2, h3⟩ := ih hrest c hm
-        exact ⟨hab.trans h1, h2, h3⟩
-
 /-- Soundness of `sumRiemannCellsCarrier` over any valid grid partition of `[lo, hi]`. -/
 theorem soundAt_sumRiemannCellsCarrier {p : Nat} {s : Shape} {lo hi : Int}
     {cells : List (Int × Int)} (hpart : isValidPartition lo hi cells = true)
@@ -1716,24 +1723,6 @@ section ParametricTaylorIntegral
 
 open scoped ContDiff
 
-def allUpTo (p : Nat → Bool) : Nat → Bool
-  | 0 => true
-  | n + 1 => p n && allUpTo p n
-
-private theorem allUpTo_eq_true {p : Nat → Bool} {n : Nat} :
-    allUpTo p n = true ↔ ∀ i, i < n → p i = true := by
-  induction n with
-  | zero => simp [allUpTo]
-  | succ n ih =>
-      simp only [allUpTo, Bool.and_eq_true, ih]
-      constructor
-      · rintro ⟨hn, hlt⟩ i hi
-        rcases Nat.lt_succ_iff_lt_or_eq.mp hi with h | rfl
-        · exact hlt i h
-        · exact hn
-      · intro h
-        exact ⟨h n (Nat.lt_succ_self n), fun i hi => h i (Nat.lt_succ_of_lt hi)⟩
-
 /-- Check whether `j : Carrier (m :: d :: ds)` and every inner degree-`d` sub-jet carry `smooth = true`. -/
 def jetAndSubJetsSmooth {m d : Nat} {ds : Shape} (j : Carrier (m :: d :: ds)) : Bool :=
   j.smooth && allUpTo (fun k =>
@@ -1749,35 +1738,12 @@ theorem jetAndSubJetsSmooth_iff {m d : Nat} {ds : Shape} (j : Carrier (m :: d ::
   · rintro ⟨hsm, hsub⟩
     exact ⟨hsm, fun k hk => by simpa [hk] using hsub ⟨k, hk⟩⟩
 
-/-- Wrap a scalar `SInterval` into a non-smooth `Carrier s` (`smooth = false` at every level). -/
-def nonsmoothCarrier : (s : Shape) → SInterval → Carrier s
-  | [], I => I
-  | _ :: ds, I => Jet.ofFn false fun _ => nonsmoothCarrier ds I
-
-theorem valInterval_nonsmoothCarrier (s : Shape) (I : SInterval) :
-    Carrier.valInterval s (nonsmoothCarrier s I) = I := by
-  induction s with
-  | nil => rfl
-  | cons _ ds ih =>
-      simp only [Carrier.valInterval, nonsmoothCarrier, Jet.get_ofFn]
-      exact ih
-
-theorem soundAt_nonsmoothCarrier {p : Nat} {s : Shape} {I : SInterval}
-    {x₀ : DomPoint s} {f : DomPoint s → ℝ} (h : SInterval.mem p (f x₀) I) :
-    SoundAt p s (nonsmoothCarrier s I) x₀ f := by
-  induction s with
-  | nil => exact h
-  | cons _ ds ih =>
-      rcases x₀ with ⟨t₀, y₀⟩
-      refine ⟨?_, fun hsm => by simp [nonsmoothCarrier] at hsm⟩
-      simpa [nonsmoothCarrier, Jet.get_ofFn] using ih (x₀ := y₀) h
-
 /-- Lift `taylorQuadCell` to arbitrary outer differentiation shape `s : Shape`:
     - `s = []`: evaluates `taylorQuadCell p n a b midJet cellJet`.
     - `s = d :: ds`: when `midJet` and `cellJet` and all their degree-`d` sub-jets are smooth,
       transposes the `n` / `(n + 1)` inner quadrature axis with the outer `d` derivative axis
       and evaluates `taylorQuadCellCarrier p n ds` for each outer derivative slot `j : Fin (d + 1)`.
-      Otherwise falls back cleanly to `riemannCellCarrier` (when `cell0.smooth`) or `nonsmoothCarrier`. -/
+      Otherwise falls back cleanly to `riemannCellCarrier` (when `cell0.smooth`) or `Carrier.nonsmooth`. -/
 def taylorQuadCellCarrier (p n : Nat) : (s : Shape) → Int → Int →
     Carrier (n :: s) → Carrier ((n + 1) :: s) → Carrier s
   | [], a, b, midJet, cellJet => taylorQuadCell p n a b midJet cellJet
@@ -1793,7 +1759,7 @@ def taylorQuadCellCarrier (p n : Nat) : (s : Shape) → Int → Int →
       else if cell0.smooth then
         riemannCellCarrier p (d :: ds) a b cell0
       else
-        nonsmoothCarrier (d :: ds) (riemannCell p a b (Carrier.valInterval (d :: ds) cell0))
+        Carrier.nonsmooth (d :: ds) (riemannCell p a b (Carrier.valInterval (d :: ds) cell0))
 
 /-- Sum `taylorQuadCellCarrier` enclosures over a list of grid subintervals. -/
 def sumTaylorCellsCarrier (p n : Nat) (s : Shape)
@@ -2156,7 +2122,7 @@ theorem mem_valInterval_taylorQuadCellCarrier {p n : Nat} {s : Shape} {a b : Int
         have hriem := mem_riemannCell hab hint
           (fun x hx => Carrier.mem_valInterval (hfCell x hx).1)
         split_ifs <;>
-          simp only [valInterval_riemannCellCarrier, valInterval_nonsmoothCarrier] <;>
+          simp only [valInterval_riemannCellCarrier, Carrier.valInterval_nonsmooth] <;>
           exact hriem
 
 private theorem valInterval_sumTaylorCellsCarrier {p n : Nat} {s : Shape}
@@ -2423,7 +2389,7 @@ theorem soundAt_taylorQuadCellCarrier {p n : Nat} {s : Shape} {a b : Int} (hab :
             apply ContinuousOn.intervalIntegrable
             rw [Set.uIcc_of_le habR]
             exact hcont
-          exact soundAt_nonsmoothCarrier (mem_riemannCell hab hint
+          exact Carrier.soundAt_nonsmooth (mem_riemannCell hab hint
             (fun x hx => Carrier.mem_valInterval (hfCell x hx).1))
 
 private theorem eventually_continuousOn_of_cells_cons {p d : Nat} {ds : Shape} {lo hi : Int}
@@ -2478,12 +2444,12 @@ private def isAllNonsmooth : (s : Shape) → Carrier s → Bool
   | [], _ => true
   | d :: ds, j => !j.smooth && isAllNonsmooth ds (j.get ⟨0, Nat.zero_lt_succ d⟩)
 
-private theorem isAllNonsmooth_nonsmoothCarrier (s : Shape) (I : SInterval) :
-    isAllNonsmooth s (nonsmoothCarrier s I) = true := by
+private theorem isAllNonsmooth_nonsmooth (s : Shape) (I : SInterval) :
+    isAllNonsmooth s (Carrier.nonsmooth s I) = true := by
   induction s with
   | nil => rfl
   | cons d ds ih =>
-      simp only [isAllNonsmooth, nonsmoothCarrier, Jet.smooth_ofFn, Jet.get_ofFn, Bool.not_false,
+      simp only [isAllNonsmooth, Carrier.nonsmooth, Jet.smooth_ofFn, Jet.get_ofFn, Bool.not_false,
         Bool.true_and]
       exact ih
 
@@ -2616,7 +2582,7 @@ private theorem isAllNonsmooth_foldl_taylorQuadCellCarrier {p n d : Nat} {ds : S
           unfold taylorQuadCellCarrier
           dsimp only
           simp only [hjf, Bool.false_eq_true, ↓reduceIte, hc0f]
-          exact isAllNonsmooth_nonsmoothCarrier (d :: ds) _
+          exact isAllNonsmooth_nonsmooth (d :: ds) _
         have hacc' : isAllNonsmooth (d :: ds) (Carrier.add (d :: ds) acc
             (taylorQuadCellCarrier p n (d :: ds) c'.1 c'.2 (fMid c'.1 c'.2) (fCell c'.1 c'.2))) = true :=
           isAllNonsmooth_add_right hcell_ns
