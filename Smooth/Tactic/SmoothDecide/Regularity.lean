@@ -1,19 +1,10 @@
 module
 
-public import Smooth.Lang.Eval
 public meta import Smooth.Lang.Eval
-public import Smooth.Lang.Elab
-public meta import Smooth.Lang.Elab
-public import Smooth.Cert.Basic
 public meta import Smooth.Cert.Basic
-public import Smooth.Cert.Generate
-public meta import Smooth.Cert.Generate
-public import Smooth.Tactic.Reify
 public meta import Smooth.Tactic.Reify
 public meta import Smooth.Tactic.Rat
-public import Smooth.Tactic.Reflect
 public meta import Smooth.Tactic.Reflect
-public import Smooth.Lang.Typed
 public meta import Smooth.Lang.Typed
 public meta import Lean
 public meta import Lean.Meta.Native

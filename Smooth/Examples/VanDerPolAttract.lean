@@ -1,6 +1,7 @@
 module
 
 public import Smooth.Dynamics.Attract
+meta import Smooth.Tactic.AxiomCheck
 
 @[expose] public section
 
@@ -188,4 +189,4 @@ theorem reversedVanDerPol_converges :
 
 end Smooth.Examples.VanDerPolAttract
 
-#print axioms Smooth.Examples.VanDerPolAttract.reversedVanDerPol_converges
+#assert_standard_axioms Smooth.Examples.VanDerPolAttract.reversedVanDerPol_converges

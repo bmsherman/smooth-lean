@@ -1,6 +1,7 @@
 module
 
 public import Smooth.Dynamics.Zonotope
+meta import Smooth.Tactic.AxiomCheck
 
 @[expose] public section
 
@@ -329,4 +330,4 @@ theorem lorenz_exists :
 
 end Smooth.Examples.LorenzZonotope
 
-#print axioms Smooth.Examples.LorenzZonotope.lorenz_exists
+#assert_standard_axioms Smooth.Examples.LorenzZonotope.lorenz_exists

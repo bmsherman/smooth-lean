@@ -101,19 +101,7 @@ private def matchExistsIcc? (P : Expr) :
 private def mkForallRescaledTerm (γExpr taExpr tbExpr tpTerm : Expr) : Expr :=
   let rTy := mkSTyExpr .real
   let sbTy := mkSTyExpr .sbool
-  let fnRS := mkSTyExpr (.fn .real .sbool)
-  let γ1 := mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) rTy γExpr
-  let wkStep := mkAppN (mkConst ``Wk.step) #[γExpr, γExpr, rTy, mkApp (mkConst ``Wk.id) γExpr]
-  let tLam := mkAppN (mkConst ``Term.lam) #[γExpr, rTy, sbTy, tpTerm]
-  let tfWk := mkAppN (mkConst ``Term.wk) #[γExpr, γ1, fnRS, wkStep, tLam]
-  let taWk := mkAppN (mkConst ``Term.wk) #[γExpr, γ1, rTy, wkStep, taExpr]
-  let tbWk := mkAppN (mkConst ``Term.wk) #[γExpr, γ1, rTy, wkStep, tbExpr]
-  let var0 := mkApp3 (mkConst ``Term.var) γ1 rTy (mkApp2 (mkConst ``Member.here) rTy γExpr)
-  let diffBA := mkAppN (mkConst ``Term.binaryOp) #[γ1, mkConst ``BinaryOp.sub, tbWk, taWk]
-  let scaled := mkAppN (mkConst ``Term.binaryOp) #[γ1, mkConst ``BinaryOp.mul, diffBA, var0]
-  let arg := mkAppN (mkConst ``Term.binaryOp) #[γ1, mkConst ``BinaryOp.add, taWk, scaled]
-  let appTerm := mkAppN (mkConst ``Term.app) #[γ1, rTy, sbTy, tfWk, arg]
-  mkAppN (mkConst ``Term.lam) #[γExpr, rTy, sbTy, appTerm]
+  mkRescaledFnTerm γExpr sbTy taExpr tbExpr (mkAppN (mkConst ``Term.lam) #[γExpr, rTy, sbTy, tpTerm])
 
 private def reifyRelReal (ctx : List (FVarId × STy)) (envExpr γExpr : Expr)
     (termCtor lemmaName : Name) (α a b : Expr) : MetaM (Option ReifyResult) := do

@@ -23,7 +23,7 @@ roots = [
   "Smooth.Examples.Showcase",
   "Smooth.Examples.LorenzZonotope",
   "Smooth.Examples.SpringSafety",
-  "Smooth.Dynamics.Elementary",
+  "Smooth.Examples.ElementaryOde",
 ]
 
 # Extracted smoke tests and kernel-checked examples, run by default `lake build` without bloating `import Smooth`.

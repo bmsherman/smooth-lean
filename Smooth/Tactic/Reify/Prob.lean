@@ -93,6 +93,22 @@ def mkDenoteEnvNil : Expr :=
 def mkDenoteEnvCons (τExpr γExpr valExpr envExpr : Expr) : Expr :=
   mkAppN (mkConst ``DenoteEnv.cons) #[τExpr, γExpr, valExpr, envExpr]
 
+/-- Build the `[0, 1] → [a, b]` affine rescaling lambda over `tfTerm : Term γ (.fn .real codTy)`. -/
+def mkRescaledFnTerm (γExpr codTy taExpr tbExpr tfTerm : Expr) : Expr :=
+  let rTy := mkSTyExpr .real
+  let fnRC := mkApp2 (mkConst ``STy.fn) rTy codTy
+  let γ1 := mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) rTy γExpr
+  let wkStep := mkAppN (mkConst ``Wk.step) #[γExpr, γExpr, rTy, mkApp (mkConst ``Wk.id) γExpr]
+  let tfWk := mkAppN (mkConst ``Term.wk) #[γExpr, γ1, fnRC, wkStep, tfTerm]
+  let taWk := mkAppN (mkConst ``Term.wk) #[γExpr, γ1, rTy, wkStep, taExpr]
+  let tbWk := mkAppN (mkConst ``Term.wk) #[γExpr, γ1, rTy, wkStep, tbExpr]
+  let var0 := mkApp3 (mkConst ``Term.var) γ1 rTy (mkApp2 (mkConst ``Member.here) rTy γExpr)
+  let diffBA := mkAppN (mkConst ``Term.binaryOp) #[γ1, mkConst ``BinaryOp.sub, tbWk, taWk]
+  let scaled := mkAppN (mkConst ``Term.binaryOp) #[γ1, mkConst ``BinaryOp.mul, diffBA, var0]
+  let arg := mkAppN (mkConst ``Term.binaryOp) #[γ1, mkConst ``BinaryOp.add, taWk, scaled]
+  let appTerm := mkAppN (mkConst ``Term.app) #[γ1, rTy, codTy, tfWk, arg]
+  mkAppN (mkConst ``Term.lam) #[γExpr, rTy, codTy, appTerm]
+
 
 def mkRatLitRes (γExpr envExpr : Expr) (q : Rat) (rExpr hCast : Expr) :
     MetaM RealCoreRes := do

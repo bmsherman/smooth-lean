@@ -3,6 +3,7 @@ module
 public import Smooth.Cert.Basic
 public import Smooth.Cert.Generate
 public import Smooth.Cert.Probability
+meta import Smooth.Tactic.AxiomCheck
 import Mathlib.Tactic.FunProp
 import Mathlib.Tactic.Linarith
 
@@ -263,33 +264,21 @@ theorem gamma_inv_three_halves_cert :
 
 section AxiomCheck
 
-private meta def assertStandardAxioms (thmNames : List Lean.Name) :
-    Lean.Elab.Command.CommandElabM Unit := do
-  for nm in thmNames do
-    let axs ← Lean.Elab.Command.liftCoreM (Lean.collectAxioms nm)
-    for ax in axs do
-      if ax != ``propext && ax != ``Classical.choice && ax != ``Quot.sound then
-        throwError "theorem '{nm}' depends on non-standard axiom '{ax}'"
-
-local elab "#check_prob_cert_axioms" : command =>
-  assertStandardAxioms [
-    ``Smooth.Cert.checkErfBoundCert_sound,
-    ``Smooth.Cert.checkGammaFnBoundCert_sound,
-    ``Smooth.Cert.checkGaussianMomentCert_sound,
-    ``Smooth.Cert.checkGaussianIntCert_sound,
-    ``Smooth.Cert.checkPoissonExpCert_sound,
-    ``Smooth.Cert.checkGammaExpCert_sound,
-    ``Smooth.Cert.mem_gammaEulerOn12,
-    ``Smooth.Cert.mem_gammaKernelPoint,
-    ``Smooth.Cert.gaussian_fourth_moment_cert,
-    ``Smooth.Cert.gaussian_cos_expectation_cert,
-    ``Smooth.Cert.poisson_inv_expectation_cert,
-    ``Smooth.Cert.erf_one_cert,
-    ``Smooth.Cert.gamma_three_halves_cert,
-    ``Smooth.Cert.gamma_inv_three_halves_cert
-  ]
-
-#check_prob_cert_axioms
+#assert_standard_axioms
+  Smooth.Cert.checkErfBoundCert_sound
+  Smooth.Cert.checkGammaFnBoundCert_sound
+  Smooth.Cert.checkGaussianMomentCert_sound
+  Smooth.Cert.checkGaussianIntCert_sound
+  Smooth.Cert.checkPoissonExpCert_sound
+  Smooth.Cert.checkGammaExpCert_sound
+  Smooth.Cert.mem_gammaEulerOn12
+  Smooth.Cert.mem_gammaKernelPoint
+  Smooth.Cert.gaussian_fourth_moment_cert
+  Smooth.Cert.gaussian_cos_expectation_cert
+  Smooth.Cert.poisson_inv_expectation_cert
+  Smooth.Cert.erf_one_cert
+  Smooth.Cert.gamma_three_halves_cert
+  Smooth.Cert.gamma_inv_three_halves_cert
 
 end AxiomCheck
 

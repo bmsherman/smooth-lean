@@ -1,6 +1,7 @@
 module
 
 public import Smooth.Dynamics.Lohner
+meta import Smooth.Tactic.AxiomCheck
 
 @[expose] public section
 
@@ -298,4 +299,4 @@ theorem lorenz_exists :
 
 end Smooth.Examples.LorenzLohner
 
-#print axioms Smooth.Examples.LorenzLohner.lorenz_exists
+#assert_standard_axioms Smooth.Examples.LorenzLohner.lorenz_exists

@@ -21,19 +21,7 @@ jobs:
       # the runner's RAM and gets the job killed (exit 143). Extra swap lets the peaks spill to disk.
       # The root disk is too small for the swap file plus Lean and Mathlib, so first delete
       # preinstalled SDKs this build never uses.
-      - name: Free disk space and add swap
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
-          sudo swapoff -a
-          sudo rm -f /mnt/swapfile /swapfile
-          sudo fallocate -l 16G /swapfile.ci
-          sudo chmod 600 /swapfile.ci
-          sudo mkswap /swapfile.ci
-          sudo swapon /swapfile.ci
-          free -h
-          df -h /
+      - uses: ./.github/actions/setup-disk-swap
       - uses: leanprover/lean-action@v1
         with:
           build: false

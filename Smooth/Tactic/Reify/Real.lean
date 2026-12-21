@@ -74,19 +74,7 @@ def mkRatLeProof (qLo qHi : Rat) (a b hLo hHi : Expr) : MetaM Expr := do
   return mkAppN (mkConst ``rat_le_of_eq_of_decide) #[qLoExpr, qHiExpr, a, b, hDec, hLo, hHi]
 
 private def mkRescaledRealFnTerm (γExpr taExpr tbExpr tfTerm : Expr) : Expr :=
-  let rTy := mkSTyExpr .real
-  let fnRR := mkSTyExpr (.fn .real .real)
-  let γ1 := mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) rTy γExpr
-  let wkStep := mkAppN (mkConst ``Wk.step) #[γExpr, γExpr, rTy, mkApp (mkConst ``Wk.id) γExpr]
-  let tfWk := mkAppN (mkConst ``Term.wk) #[γExpr, γ1, fnRR, wkStep, tfTerm]
-  let taWk := mkAppN (mkConst ``Term.wk) #[γExpr, γ1, rTy, wkStep, taExpr]
-  let tbWk := mkAppN (mkConst ``Term.wk) #[γExpr, γ1, rTy, wkStep, tbExpr]
-  let var0 := mkApp3 (mkConst ``Term.var) γ1 rTy (mkApp2 (mkConst ``Member.here) rTy γExpr)
-  let diffBA := mkAppN (mkConst ``Term.binaryOp) #[γ1, mkConst ``BinaryOp.sub, tbWk, taWk]
-  let scaled := mkAppN (mkConst ``Term.binaryOp) #[γ1, mkConst ``BinaryOp.mul, diffBA, var0]
-  let arg := mkAppN (mkConst ``Term.binaryOp) #[γ1, mkConst ``BinaryOp.add, taWk, scaled]
-  let appTerm := mkAppN (mkConst ``Term.app) #[γ1, rTy, rTy, tfWk, arg]
-  mkAppN (mkConst ``Term.lam) #[γExpr, rTy, rTy, appTerm]
+  mkRescaledFnTerm γExpr (mkSTyExpr .real) taExpr tbExpr tfTerm
 
 private def resolveDenoteTerm (t : Expr) : MetaM Expr := do
   let t := (← instantiateMVars t).consumeMData

@@ -1,6 +1,7 @@
 module
 
 public import Smooth.Dynamics.Flow
+meta import Smooth.Tactic.AxiomCheck
 
 @[expose] public section
 
@@ -163,5 +164,6 @@ theorem lorenz_unique {z₁ z₂ : ℝ → Fin 3 → ℝ}
 
 end Smooth.Examples.LorenzFlow
 
-#print axioms Smooth.Examples.LorenzFlow.lorenz_exists
-#print axioms Smooth.Examples.LorenzFlow.lorenz_unique
+#assert_standard_axioms
+  Smooth.Examples.LorenzFlow.lorenz_exists
+  Smooth.Examples.LorenzFlow.lorenz_unique

@@ -3,20 +3,21 @@ module
 public import Smooth.Tactic.Ode
 public meta import Smooth.Tactic.Ode
 public import Smooth.Dynamics.Lift
+meta import Smooth.Tactic.AxiomCheck
 import Mathlib.Analysis.Calculus.Deriv.Prod
 
 @[expose] public section
 
 /-!
-# Elementary ODE Flagships (`Smooth.Dynamics.Elementary`)
+# Elementary ODE Flagships (`Smooth.Examples.ElementaryOde`)
 
 Examples of ODEs with `sin`, `exp`, and division, proved by adding those terms as polynomial state
 variables. The lifting theorems are in `Smooth.Dynamics.Lift`.
 -/
 
-namespace Smooth.Dynamics.Elementary
+namespace Smooth.Examples.ElementaryOde
 
-open Set
+open Set Smooth.Dynamics.Elementary
 
 /-! ### Flagships -/
 
@@ -103,8 +104,9 @@ theorem reciprocal_growth :
     exact hlift t ht
   rwa [e] at h
 
-end Smooth.Dynamics.Elementary
+end Smooth.Examples.ElementaryOde
 
-#print axioms Smooth.Dynamics.Elementary.damped_pendulum
-#print axioms Smooth.Dynamics.Elementary.exp_growth
-#print axioms Smooth.Dynamics.Elementary.reciprocal_growth
+#assert_standard_axioms
+  Smooth.Examples.ElementaryOde.damped_pendulum
+  Smooth.Examples.ElementaryOde.exp_growth
+  Smooth.Examples.ElementaryOde.reciprocal_growth

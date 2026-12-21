@@ -1,22 +1,11 @@
 module
 
-public import Smooth.Lang.Eval
 public meta import Smooth.Lang.Eval
-public import Smooth.Lang.Elab
-public meta import Smooth.Lang.Elab
-public import Smooth.Cert.Basic
 public meta import Smooth.Cert.Basic
-public import Smooth.Cert.Generate
-public meta import Smooth.Cert.Generate
-public import Smooth.Tactic.Reify
 public meta import Smooth.Tactic.Reify
 public meta import Smooth.Tactic.Rat
-public import Smooth.Tactic.Reflect
 public meta import Smooth.Tactic.Reflect
-public import Smooth.Lang.Typed
-public meta import Smooth.Lang.Typed
 public meta import Lean
-public meta import Lean.Meta.Native
 
 /-!
 # Term Quoting, Evaluation, and Normalization (`Smooth.Tactic.SmoothDecide.TermNorm`)
@@ -289,35 +278,23 @@ def evalOptionMaxCert (e : Expr) : MetaM (Option Smooth.Cert.Max01Cert) :=
   unsafe evalExpr (Option Smooth.Cert.Max01Cert)
     (mkApp (mkConst ``Option [Level.zero]) (mkConst ``Smooth.Cert.Max01Cert)) e
 
-/-- Evaluate a `Sigma (Term [])`-typed closed `Expr` in compiled `MetaM`. -/
+/-- Evaluate an `Option (List (Int × Int))`-typed closed `Expr` in compiled `MetaM`. -/
 def evalOptionCells (e : Expr) : MetaM (Option (List (Int × Int))) :=
   unsafe evalExpr (Option (List (Int × Int))) (toTypeExpr (Option (List (Int × Int)))) e
 
 def evalOptionInt (e : Expr) : MetaM (Option Int) :=
   unsafe evalExpr (Option Int) (toTypeExpr (Option Int)) e
 
+/-- Evaluate a `Sigma (Term [])`-typed closed `Expr` in compiled `MetaM`. -/
 def evalBetaNormSigma (e : Expr) : MetaM (Sigma (Term [])) :=
   let sigmaTy := mkApp2 (mkConst ``Sigma [Level.zero, Level.zero])
     (mkConst ``STy) (mkApp (mkConst ``Smooth.Lang.Term) mkNilSTy)
   unsafe evalExpr (Sigma (Term [])) sigmaTy e
 
-private def quoteSTy : STy → Expr
-  | .unit => mkConst ``STy.unit
-  | .real => mkConst ``STy.real
-  | .sbool => mkConst ``STy.sbool
-  | .int => mkConst ``STy.int
-  | .bool => mkConst ``STy.bool
-  | .prod α β => mkApp2 (mkConst ``STy.prod) (quoteSTy α) (quoteSTy β)
-  | .fn α β => mkApp2 (mkConst ``STy.fn) (quoteSTy α) (quoteSTy β)
-
-private def quoteSTyList : List STy → Expr
-  | [] => mkNilSTy
-  | α :: Γ => mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``STy) (quoteSTy α) (quoteSTyList Γ)
-
 private def quoteMember : {τ : STy} → {Γ : List STy} → Member τ Γ → Expr
-  | τ, _ :: Γ, .here => mkApp2 (mkConst ``Member.here) (quoteSTy τ) (quoteSTyList Γ)
+  | τ, _ :: Γ, .here => mkApp2 (mkConst ``Member.here) (mkSTyExpr τ) (mkSTyList Γ)
   | τ, σ :: Γ, .there m =>
-      mkApp4 (mkConst ``Member.there) (quoteSTy τ) (quoteSTy σ) (quoteSTyList Γ) (quoteMember m)
+      mkApp4 (mkConst ``Member.there) (mkSTyExpr τ) (mkSTyExpr σ) (mkSTyList Γ) (quoteMember m)
 
 private def quoteUnaryOp : UnaryOp → Expr
   | .neg => mkConst ``UnaryOp.neg
@@ -353,70 +330,70 @@ private def quoteBinaryOp : BinaryOp → Expr
   | .positivePow => mkConst ``BinaryOp.positivePow
 
 private def quoteTerm : {Γ : List STy} → {τ : STy} → Term Γ τ → Expr
-  | Γ, τ, .var m => mkApp3 (mkConst ``Term.var) (quoteSTyList Γ) (quoteSTy τ) (quoteMember m)
+  | Γ, τ, .var m => mkApp3 (mkConst ``Term.var) (mkSTyList Γ) (mkSTyExpr τ) (quoteMember m)
   | Γ, _, @Term.lam _ α β body =>
-      mkApp4 (mkConst ``Term.lam) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β) (quoteTerm body)
+      mkApp4 (mkConst ``Term.lam) (mkSTyList Γ) (mkSTyExpr α) (mkSTyExpr β) (quoteTerm body)
   | Γ, _, @Term.app _ α β f a =>
-      mkApp5 (mkConst ``Term.app) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β)
+      mkApp5 (mkConst ``Term.app) (mkSTyList Γ) (mkSTyExpr α) (mkSTyExpr β)
         (quoteTerm f) (quoteTerm a)
   | Γ, _, @Term.letE _ α β e body =>
-      mkApp5 (mkConst ``Term.letE) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β)
+      mkApp5 (mkConst ``Term.letE) (mkSTyList Γ) (mkSTyExpr α) (mkSTyExpr β)
         (quoteTerm e) (quoteTerm body)
-  | Γ, _, .unitLit => mkApp (mkConst ``Term.unitLit) (quoteSTyList Γ)
+  | Γ, _, .unitLit => mkApp (mkConst ``Term.unitLit) (mkSTyList Γ)
   | Γ, _, @Term.pair _ α β a b =>
-      mkApp5 (mkConst ``Term.pair) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β)
+      mkApp5 (mkConst ``Term.pair) (mkSTyList Γ) (mkSTyExpr α) (mkSTyExpr β)
         (quoteTerm a) (quoteTerm b)
   | Γ, _, @Term.fst _ α β p =>
-      mkApp4 (mkConst ``Term.fst) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β) (quoteTerm p)
+      mkApp4 (mkConst ``Term.fst) (mkSTyList Γ) (mkSTyExpr α) (mkSTyExpr β) (quoteTerm p)
   | Γ, _, @Term.snd _ α β p =>
-      mkApp4 (mkConst ``Term.snd) (quoteSTyList Γ) (quoteSTy α) (quoteSTy β) (quoteTerm p)
-  | Γ, _, .ratLit q => mkApp2 (mkConst ``Term.ratLit) (quoteSTyList Γ) (mkRatExpr q)
-  | Γ, _, .pi => mkApp (mkConst ``Term.pi) (quoteSTyList Γ)
-  | Γ, _, .intLit n => mkApp2 (mkConst ``Term.intLit) (quoteSTyList Γ) (toExpr n)
-  | Γ, _, .intToReal e => mkApp2 (mkConst ``Term.intToReal) (quoteSTyList Γ) (quoteTerm e)
-  | Γ, _, .intAdd a b => mkApp3 (mkConst ``Term.intAdd) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
-  | Γ, _, .intSub a b => mkApp3 (mkConst ``Term.intSub) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
-  | Γ, _, .intMul a b => mkApp3 (mkConst ``Term.intMul) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
-  | Γ, _, .intLe a b => mkApp3 (mkConst ``Term.intLe) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
-  | Γ, _, .intEq a b => mkApp3 (mkConst ``Term.intEq) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
-  | Γ, _, .boolLit b => mkApp2 (mkConst ``Term.boolLit) (quoteSTyList Γ) (toExpr b)
+      mkApp4 (mkConst ``Term.snd) (mkSTyList Γ) (mkSTyExpr α) (mkSTyExpr β) (quoteTerm p)
+  | Γ, _, .ratLit q => mkApp2 (mkConst ``Term.ratLit) (mkSTyList Γ) (mkRatExpr q)
+  | Γ, _, .pi => mkApp (mkConst ``Term.pi) (mkSTyList Γ)
+  | Γ, _, .intLit n => mkApp2 (mkConst ``Term.intLit) (mkSTyList Γ) (toExpr n)
+  | Γ, _, .intToReal e => mkApp2 (mkConst ``Term.intToReal) (mkSTyList Γ) (quoteTerm e)
+  | Γ, _, .intAdd a b => mkApp3 (mkConst ``Term.intAdd) (mkSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .intSub a b => mkApp3 (mkConst ``Term.intSub) (mkSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .intMul a b => mkApp3 (mkConst ``Term.intMul) (mkSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .intLe a b => mkApp3 (mkConst ``Term.intLe) (mkSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .intEq a b => mkApp3 (mkConst ``Term.intEq) (mkSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .boolLit b => mkApp2 (mkConst ``Term.boolLit) (mkSTyList Γ) (toExpr b)
   | Γ, τ, .ifBool c t e =>
-      mkApp5 (mkConst ``Term.ifBool) (quoteSTyList Γ) (quoteSTy τ)
+      mkApp5 (mkConst ``Term.ifBool) (mkSTyList Γ) (mkSTyExpr τ)
         (quoteTerm c) (quoteTerm t) (quoteTerm e)
   | Γ, τ, .natRec n z step =>
-      mkApp5 (mkConst ``Term.natRec) (quoteSTyList Γ) (quoteSTy τ)
+      mkApp5 (mkConst ``Term.natRec) (mkSTyList Γ) (mkSTyExpr τ)
         (mkNatLit n) (quoteTerm z) (quoteTerm step)
   | Γ, _, .unaryOp op e =>
-      mkApp3 (mkConst ``Term.unaryOp) (quoteSTyList Γ) (quoteUnaryOp op) (quoteTerm e)
+      mkApp3 (mkConst ``Term.unaryOp) (mkSTyList Γ) (quoteUnaryOp op) (quoteTerm e)
   | Γ, _, .binaryOp op a b =>
-      mkApp4 (mkConst ``Term.binaryOp) (quoteSTyList Γ) (quoteBinaryOp op)
+      mkApp4 (mkConst ``Term.binaryOp) (mkSTyList Γ) (quoteBinaryOp op)
         (quoteTerm a) (quoteTerm b)
   | Γ, _, .powNat n e =>
-      mkApp3 (mkConst ``Term.powNat) (quoteSTyList Γ) (mkNatLit n) (quoteTerm e)
-  | Γ, _, .sboolLit b => mkApp2 (mkConst ``Term.sboolLit) (quoteSTyList Γ) (toExpr b)
-  | Γ, _, .ltReal a b => mkApp3 (mkConst ``Term.ltReal) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
-  | Γ, _, .gtReal a b => mkApp3 (mkConst ``Term.gtReal) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
-  | Γ, _, .sNot x => mkApp2 (mkConst ``Term.sNot) (quoteSTyList Γ) (quoteTerm x)
-  | Γ, _, .sAnd a b => mkApp3 (mkConst ``Term.sAnd) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
-  | Γ, _, .sOr a b => mkApp3 (mkConst ``Term.sOr) (quoteSTyList Γ) (quoteTerm a) (quoteTerm b)
-  | Γ, _, .deriv f x => mkApp3 (mkConst ``Term.deriv) (quoteSTyList Γ) (quoteTerm f) (quoteTerm x)
+      mkApp3 (mkConst ``Term.powNat) (mkSTyList Γ) (mkNatLit n) (quoteTerm e)
+  | Γ, _, .sboolLit b => mkApp2 (mkConst ``Term.sboolLit) (mkSTyList Γ) (toExpr b)
+  | Γ, _, .ltReal a b => mkApp3 (mkConst ``Term.ltReal) (mkSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .gtReal a b => mkApp3 (mkConst ``Term.gtReal) (mkSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .sNot x => mkApp2 (mkConst ``Term.sNot) (mkSTyList Γ) (quoteTerm x)
+  | Γ, _, .sAnd a b => mkApp3 (mkConst ``Term.sAnd) (mkSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .sOr a b => mkApp3 (mkConst ``Term.sOr) (mkSTyList Γ) (quoteTerm a) (quoteTerm b)
+  | Γ, _, .deriv f x => mkApp3 (mkConst ``Term.deriv) (mkSTyList Γ) (quoteTerm f) (quoteTerm x)
   | Γ, _, .nthDeriv n f x =>
-      mkApp4 (mkConst ``Term.nthDeriv) (quoteSTyList Γ) (mkNatLit n) (quoteTerm f) (quoteTerm x)
-  | Γ, _, .integral01 f => mkApp2 (mkConst ``Term.integral01) (quoteSTyList Γ) (quoteTerm f)
-  | Γ, _, .max01 f => mkApp2 (mkConst ``Term.max01) (quoteSTyList Γ) (quoteTerm f)
-  | Γ, _, .min01 f => mkApp2 (mkConst ``Term.min01) (quoteSTyList Γ) (quoteTerm f)
-  | Γ, _, .argmax01 f => mkApp2 (mkConst ``Term.argmax01) (quoteSTyList Γ) (quoteTerm f)
-  | Γ, _, .argmin01 f => mkApp2 (mkConst ``Term.argmin01) (quoteSTyList Γ) (quoteTerm f)
-  | Γ, _, .forall01 p => mkApp2 (mkConst ``Term.forall01) (quoteSTyList Γ) (quoteTerm p)
-  | Γ, _, .exists01 p => mkApp2 (mkConst ``Term.exists01) (quoteSTyList Γ) (quoteTerm p)
-  | Γ, _, .cutRoot f => mkApp2 (mkConst ``Term.cutRoot) (quoteSTyList Γ) (quoteTerm f)
-  | Γ, _, .firstRoot f => mkApp2 (mkConst ``Term.firstRoot) (quoteSTyList Γ) (quoteTerm f)
+      mkApp4 (mkConst ``Term.nthDeriv) (mkSTyList Γ) (mkNatLit n) (quoteTerm f) (quoteTerm x)
+  | Γ, _, .integral01 f => mkApp2 (mkConst ``Term.integral01) (mkSTyList Γ) (quoteTerm f)
+  | Γ, _, .max01 f => mkApp2 (mkConst ``Term.max01) (mkSTyList Γ) (quoteTerm f)
+  | Γ, _, .min01 f => mkApp2 (mkConst ``Term.min01) (mkSTyList Γ) (quoteTerm f)
+  | Γ, _, .argmax01 f => mkApp2 (mkConst ``Term.argmax01) (mkSTyList Γ) (quoteTerm f)
+  | Γ, _, .argmin01 f => mkApp2 (mkConst ``Term.argmin01) (mkSTyList Γ) (quoteTerm f)
+  | Γ, _, .forall01 p => mkApp2 (mkConst ``Term.forall01) (mkSTyList Γ) (quoteTerm p)
+  | Γ, _, .exists01 p => mkApp2 (mkConst ``Term.exists01) (mkSTyList Γ) (quoteTerm p)
+  | Γ, _, .cutRoot f => mkApp2 (mkConst ``Term.cutRoot) (mkSTyList Γ) (quoteTerm f)
+  | Γ, _, .firstRoot f => mkApp2 (mkConst ``Term.firstRoot) (mkSTyList Γ) (quoteTerm f)
   | Γ, _, .gaussianIntegral f =>
-      mkApp2 (mkConst ``Term.gaussianIntegral) (quoteSTyList Γ) (quoteTerm f)
+      mkApp2 (mkConst ``Term.gaussianIntegral) (mkSTyList Γ) (quoteTerm f)
   | Γ, _, .gammaExpectation α f =>
-      mkApp3 (mkConst ``Term.gammaExpectation) (quoteSTyList Γ) (quoteTerm α) (quoteTerm f)
+      mkApp3 (mkConst ``Term.gammaExpectation) (mkSTyList Γ) (quoteTerm α) (quoteTerm f)
   | Γ, _, .poissonExpectation rate f =>
-      mkApp3 (mkConst ``Term.poissonExpectation) (quoteSTyList Γ) (quoteTerm rate) (quoteTerm f)
+      mkApp3 (mkConst ``Term.poissonExpectation) (mkSTyList Γ) (quoteTerm rate) (quoteTerm f)
 
 def mkRoot01CertExpr (c : Smooth.Cert.Root01Cert) : Expr :=
   mkApp3 (mkConst ``Smooth.Cert.Root01Cert.mk)

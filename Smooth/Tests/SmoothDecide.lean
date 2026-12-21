@@ -3,6 +3,7 @@ module
 public import Smooth.Tactic.SmoothDecide
 public meta import Smooth.Tactic.SmoothDecide
 public import Smooth.Lang.Stdlib
+meta import Smooth.Tactic.AxiomCheck
 
 @[expose] public section
 
@@ -330,62 +331,50 @@ local elab "#test_prove_regular " stx:term : command =>
 #test_prove_regular smooth[
   !(forall01 (fun x => x < exp x)) || (gtReal (integral01 (fun x => exp (-x))) 0) ]
 
-private meta def assertStandardAxioms (thmNames : List Lean.Name) :
-    Lean.Elab.Command.CommandElabM Unit := do
-  for nm in thmNames do
-    let axs ← Lean.Elab.Command.liftCoreM (Lean.collectAxioms nm)
-    for ax in axs do
-      if ax != ``propext && ax != ``Classical.choice && ax != ``Quot.sound then
-        throwError "theorem '{nm}' depends on non-standard axiom '{ax}'"
-
-local elab "#check_smooth_decide_axioms" : command =>
-  assertStandardAxioms [
-    ``Smooth.Tactic.smoke_sqrt2_mem_Icc,
-    ``Smooth.Tactic.smoke_forall_exp_sub_id,
-    ``Smooth.Tactic.smoke_iteratedDeriv3_sin_exp,
-    ``Smooth.Tactic.smoke_integral01_exp_neg_sq,
-    ``Smooth.Tactic.smoke_config_override,
-    ``Smooth.Tactic.smoke_one_sided_bound,
-    ``Smooth.Tactic.smoke_one_sided_upper,
-    ``Smooth.Tactic.smoke_arith_endpoints,
-    ``Smooth.Tactic.smoke_and_bounds,
-    ``Smooth.Tactic.smoke_integral_Iab,
-    ``Smooth.Tactic.smoke_forall_Iab_log,
-    ``Smooth.Tactic.smoke_forall_nested_2d,
-    ``Smooth.Tactic.smoke_exists_Icc01,
-    ``Smooth.Tactic.smoke_compound_sAnd,
-    ``Smooth.Tactic.smoke_deriv_log,
-    ``Smooth.Tactic.smoke_pi_bound,
-    ``Smooth.Tactic.smoke_open_interval_and_ne,
-    ``Smooth.Tactic.smoke_arctan_and_gamma,
-    ``Smooth.Tactic.smoke_swapped_and_ge_bounds,
-    ``Smooth.Tactic.smoke_ge_bound,
-    ``Smooth.Tactic.smoke_compound_sOr,
-    ``Smooth.Tactic.smoke_fresnel_sin_integral,
-    ``Smooth.Tactic.smoke_second_deriv_parametric_integral,
-    ``Smooth.Tactic.smoke_max_sin_sub_sq,
-    ``Smooth.Tactic.smoke_dottie_number,
-    ``Smooth.Tactic.smoke_reflective_integral_tan,
-    ``Smooth.Tactic.smoke_reflective_first_root_witness,
-    ``Smooth.Tactic.smoke_reflective_cut_root_antitone,
-    ``Smooth.Tactic.smoke_reflective_forall_sbool,
-    ``Smooth.Tactic.smoke_nested_integral_captured,
-    ``Smooth.Tactic.smoke_nested_integral_mathlib,
-    ``Smooth.Tactic.smoke_first_root_cos5,
-    ``Smooth.Tactic.smoke_unique_root_left_endpoint,
-    ``Smooth.Tactic.smoke_unique_root_right_endpoint,
-    ``Smooth.Tactic.smoke_unique_root_vanishing_deriv_endpoint,
-    ``Smooth.Tactic.smoke_unique_root_vanishing_deriv_interior,
-    ``Smooth.Tactic.smoke_integral_three_captured_vars,
-    ``Smooth.Tactic.smoke_opt_budget_honored,
-    ``Smooth.Tactic.smoke_gaussian_fourth_moment,
-    ``Smooth.Tactic.smoke_gaussian_cos_expectation,
-    ``Smooth.Tactic.smoke_poisson_inv_expectation,
-    ``Smooth.Tactic.smoke_hausdorff_dsl,
-    ``Smooth.Tactic.smoke_raytrace_dsl
-  ]
-
-#check_smooth_decide_axioms
+#assert_standard_axioms
+  Smooth.Tactic.smoke_sqrt2_mem_Icc
+  Smooth.Tactic.smoke_forall_exp_sub_id
+  Smooth.Tactic.smoke_iteratedDeriv3_sin_exp
+  Smooth.Tactic.smoke_integral01_exp_neg_sq
+  Smooth.Tactic.smoke_config_override
+  Smooth.Tactic.smoke_one_sided_bound
+  Smooth.Tactic.smoke_one_sided_upper
+  Smooth.Tactic.smoke_arith_endpoints
+  Smooth.Tactic.smoke_and_bounds
+  Smooth.Tactic.smoke_integral_Iab
+  Smooth.Tactic.smoke_forall_Iab_log
+  Smooth.Tactic.smoke_forall_nested_2d
+  Smooth.Tactic.smoke_exists_Icc01
+  Smooth.Tactic.smoke_compound_sAnd
+  Smooth.Tactic.smoke_deriv_log
+  Smooth.Tactic.smoke_pi_bound
+  Smooth.Tactic.smoke_open_interval_and_ne
+  Smooth.Tactic.smoke_arctan_and_gamma
+  Smooth.Tactic.smoke_swapped_and_ge_bounds
+  Smooth.Tactic.smoke_ge_bound
+  Smooth.Tactic.smoke_compound_sOr
+  Smooth.Tactic.smoke_fresnel_sin_integral
+  Smooth.Tactic.smoke_second_deriv_parametric_integral
+  Smooth.Tactic.smoke_max_sin_sub_sq
+  Smooth.Tactic.smoke_dottie_number
+  Smooth.Tactic.smoke_reflective_integral_tan
+  Smooth.Tactic.smoke_reflective_first_root_witness
+  Smooth.Tactic.smoke_reflective_cut_root_antitone
+  Smooth.Tactic.smoke_reflective_forall_sbool
+  Smooth.Tactic.smoke_nested_integral_captured
+  Smooth.Tactic.smoke_nested_integral_mathlib
+  Smooth.Tactic.smoke_first_root_cos5
+  Smooth.Tactic.smoke_unique_root_left_endpoint
+  Smooth.Tactic.smoke_unique_root_right_endpoint
+  Smooth.Tactic.smoke_unique_root_vanishing_deriv_endpoint
+  Smooth.Tactic.smoke_unique_root_vanishing_deriv_interior
+  Smooth.Tactic.smoke_integral_three_captured_vars
+  Smooth.Tactic.smoke_opt_budget_honored
+  Smooth.Tactic.smoke_gaussian_fourth_moment
+  Smooth.Tactic.smoke_gaussian_cos_expectation
+  Smooth.Tactic.smoke_poisson_inv_expectation
+  Smooth.Tactic.smoke_hausdorff_dsl
+  Smooth.Tactic.smoke_raytrace_dsl
 
 end Tests
 

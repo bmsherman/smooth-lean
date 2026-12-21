@@ -3,6 +3,7 @@ module
 public import Smooth.Tactic.Reify
 public meta import Smooth.Tactic.Reify
 public import Smooth.Lang.Stdlib
+public meta import Smooth.Tactic.AxiomCheck
 
 @[expose] public section
 
@@ -132,13 +133,6 @@ private meta def assertReifyProp (label : String) (expectedKind : Smooth.Tactic.
         let expectedTy := mkForall `hpos .default hpos P
         if !(← isDefEq actualTy expectedTy) then
           throwError "test '{label}' failed: proof type{indentExpr actualTy}\nis not defeq to{indentExpr expectedTy}"
-
-private meta def assertStandardAxioms (thmNames : List Name) : CommandElabM Unit := do
-  for nm in thmNames do
-    let axs ← liftCoreM (Lean.collectAxioms nm)
-    for ax in axs do
-      if ax != ``propext && ax != ``Classical.choice && ax != ``Quot.sound then
-        throwError "theorem '{nm}' depends on non-standard axiom '{ax}'"
 
 local elab "#test_reify_suite" : command => do
   -- Real expressions

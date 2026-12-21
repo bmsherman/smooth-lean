@@ -140,45 +140,6 @@ theorem continuousOn_erf_denote {g : ℝ → ℝ} {s : Set ℝ} (hg : Continuous
     ContinuousOn (fun x => (2 / Real.sqrt Real.pi) * ∫ t in (0 : ℝ)..g x, Real.exp (-t ^ 2)) s :=
   (Smooth.Probability.contDiff_erfReal 0).continuous.comp_continuousOn hg
 
-theorem continuousOn_sInf01_param {F : ℝ → ℝ → ℝ}
-    (hF : ContinuousOn (fun q : ℝ × ℝ => F q.1 q.2) (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1)) :
-    ContinuousOn (fun x => sInf ((F x) '' Set.Icc (0 : ℝ) 1)) (Set.Icc (0 : ℝ) 1) := by
-  have huc : UniformContinuousOn (fun q : ℝ × ℝ => F q.1 q.2)
-      (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1) :=
-    IsCompact.uniformContinuousOn_of_continuous (isCompact_Icc.prod isCompact_Icc) hF
-  refine UniformContinuousOn.continuousOn ?_
-  rw [Metric.uniformContinuousOn_iff]
-  intro ε hε
-  obtain ⟨δ, hδ, hdist⟩ := Metric.uniformContinuousOn_iff.mp huc (ε / 2) (half_pos hε)
-  refine ⟨δ, hδ, fun x hx x' hx' hxx' => ?_⟩
-  have hcont_x : ContinuousOn (F x) (Set.Icc (0 : ℝ) 1) :=
-    hF.comp (continuousOn_const.prodMk continuousOn_id) (fun t ht => ⟨hx, ht⟩)
-  have hcont_x' : ContinuousOn (F x') (Set.Icc (0 : ℝ) 1) :=
-    hF.comp (continuousOn_const.prodMk continuousOn_id) (fun t ht => ⟨hx', ht⟩)
-  have himg_x : ((F x) '' Set.Icc (0 : ℝ) 1).Nonempty := ⟨F x 0, 0, ⟨le_rfl, zero_le_one⟩, rfl⟩
-  have himg_x' : ((F x') '' Set.Icc (0 : ℝ) 1).Nonempty := ⟨F x' 0, 0, ⟨le_rfl, zero_le_one⟩, rfl⟩
-  have hbdd_x : BddBelow ((F x) '' Set.Icc (0 : ℝ) 1) :=
-    (isCompact_Icc.image_of_continuousOn hcont_x).bddBelow
-  have hbdd_x' : BddBelow ((F x') '' Set.Icc (0 : ℝ) 1) :=
-    (isCompact_Icc.image_of_continuousOn hcont_x').bddBelow
-  have hbound : ∀ t ∈ Set.Icc (0 : ℝ) 1, dist (F x t) (F x' t) < ε / 2 := fun t ht => by
-    apply hdist (x, t) ⟨hx, ht⟩ (x', t) ⟨hx', ht⟩
-    simpa [Prod.dist_eq, dist_self, max_eq_left dist_nonneg] using hxx'
-  have h1 : sInf ((F x') '' Set.Icc (0 : ℝ) 1) - ε / 2 ≤ sInf ((F x) '' Set.Icc (0 : ℝ) 1) := by
-    apply le_csInf himg_x
-    rintro _ ⟨t, ht, rfl⟩
-    have hpt := abs_sub_lt_iff.mp (by simpa [Real.dist_eq] using hbound t ht)
-    have hinf := csInf_le hbdd_x' (Set.mem_image_of_mem (F x') ht)
-    linarith
-  have h2 : sInf ((F x) '' Set.Icc (0 : ℝ) 1) - ε / 2 ≤ sInf ((F x') '' Set.Icc (0 : ℝ) 1) := by
-    apply le_csInf himg_x'
-    rintro _ ⟨t, ht, rfl⟩
-    have hpt := abs_sub_lt_iff.mp (by simpa [Real.dist_eq] using hbound t ht)
-    have hinf := csInf_le hbdd_x (Set.mem_image_of_mem (F x) ht)
-    linarith
-  rw [Real.dist_eq, abs_sub_lt_iff]
-  constructor <;> linarith
-
 theorem continuousOn_sSup01_param {F : ℝ → ℝ → ℝ}
     (hF : ContinuousOn (fun q : ℝ × ℝ => F q.1 q.2) (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1)) :
     ContinuousOn (fun x => sSup ((F x) '' Set.Icc (0 : ℝ) 1)) (Set.Icc (0 : ℝ) 1) := by
@@ -217,6 +178,17 @@ theorem continuousOn_sSup01_param {F : ℝ → ℝ → ℝ}
     linarith
   rw [Real.dist_eq, abs_sub_lt_iff]
   constructor <;> linarith
+
+theorem continuousOn_sInf01_param {F : ℝ → ℝ → ℝ}
+    (hF : ContinuousOn (fun q : ℝ × ℝ => F q.1 q.2) (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1)) :
+    ContinuousOn (fun x => sInf ((F x) '' Set.Icc (0 : ℝ) 1)) (Set.Icc (0 : ℝ) 1) := by
+  have hsup := (continuousOn_sSup01_param (F := fun x t => -F x t) hF.neg).neg
+  refine hsup.congr fun x _ => ?_
+  rw [Real.sInf_def]
+  congr 2
+  ext y
+  simp only [Set.mem_neg, Set.mem_image]
+  exact exists_congr fun _ => and_congr_right fun _ => neg_eq_iff_eq_neg.symm.trans (by simp [eq_comm])
 
 theorem continuousOn_integral01_param {F : ℝ → ℝ → ℝ}
     (hF : ContinuousOn (fun q : ℝ × ℝ => F q.1 q.2) (Set.Icc (0 : ℝ) 1 ×ˢ Set.Icc (0 : ℝ) 1)) :

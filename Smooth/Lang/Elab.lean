@@ -444,8 +444,7 @@ partial def elabSmoothTerm (ctx : List (Name × Expr)) (stx : TSyntax `smooth_te
 
   | `(smooth_term| $a:smooth_term ^ $b:smooth_term) =>
       let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.real))
-      if isBareNumLit b then
-        let `(smooth_term| $n:num) := b | unreachable!
+      if let `(smooth_term| $n:num) := b then
         finish ⟨mkConst ``STy.real, mkApp3 (mkConst ``Term.powNat) γ (mkNatLit n.getNat) aRes.tm⟩
       else
         let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.real))
@@ -496,72 +495,12 @@ partial def elabSmoothTerm (ctx : List (Name × Expr)) (stx : TSyntax `smooth_te
       finish ⟨mkConst ``STy.bool, mkApp3 (mkConst ``Term.intEq) γ aRes.tm bRes.tm⟩
 
   | `(smooth_term| $a:smooth_term && $b:smooth_term) =>
-      if ← isKnownConst expectedTy? ``STy.bool then
-        let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.bool))
-        let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.bool))
-        let ff := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.false)
-        let tm := mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm bRes.tm ff
-        finish ⟨mkConst ``STy.bool, tm⟩
-      else if ← isKnownConst expectedTy? ``STy.sbool then
-        let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.sbool))
-        let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.sbool))
-        finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sAnd) γ aRes.tm bRes.tm⟩
-      else if !isBareBoolLit a then
-        let aRes ← elabSmoothTerm ctx a none
-        if ← isKnownConst (some aRes.ty) ``STy.bool then
-          let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.bool))
-          let ff := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.false)
-          let tm := mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm bRes.tm ff
-          finish ⟨mkConst ``STy.bool, tm⟩
-        else
-          unifySTy a aRes.ty (mkConst ``STy.sbool)
-          let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.sbool))
-          finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sAnd) γ aRes.tm bRes.tm⟩
-      else
-        let bRes ← elabSmoothTerm ctx b none
-        if ← isKnownConst (some bRes.ty) ``STy.bool then
-          let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.bool))
-          let ff := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.false)
-          let tm := mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm bRes.tm ff
-          finish ⟨mkConst ``STy.bool, tm⟩
-        else
-          unifySTy b bRes.ty (mkConst ``STy.sbool)
-          let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.sbool))
-          finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sAnd) γ aRes.tm bRes.tm⟩
+      let res ← elabOverloadedLogic ctx ``Term.sAnd ``Bool.false true a b expectedTy?
+      finish res
 
   | `(smooth_term| $a:smooth_term || $b:smooth_term) =>
-      if ← isKnownConst expectedTy? ``STy.bool then
-        let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.bool))
-        let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.bool))
-        let tt := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.true)
-        let tm := mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm tt bRes.tm
-        finish ⟨mkConst ``STy.bool, tm⟩
-      else if ← isKnownConst expectedTy? ``STy.sbool then
-        let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.sbool))
-        let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.sbool))
-        finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sOr) γ aRes.tm bRes.tm⟩
-      else if !isBareBoolLit a then
-        let aRes ← elabSmoothTerm ctx a none
-        if ← isKnownConst (some aRes.ty) ``STy.bool then
-          let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.bool))
-          let tt := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.true)
-          let tm := mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm tt bRes.tm
-          finish ⟨mkConst ``STy.bool, tm⟩
-        else
-          unifySTy a aRes.ty (mkConst ``STy.sbool)
-          let bRes ← elabSmoothTerm ctx b (some (mkConst ``STy.sbool))
-          finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sOr) γ aRes.tm bRes.tm⟩
-      else
-        let bRes ← elabSmoothTerm ctx b none
-        if ← isKnownConst (some bRes.ty) ``STy.bool then
-          let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.bool))
-          let tt := mkApp2 (mkConst ``Term.boolLit) γ (mkConst ``Bool.true)
-          let tm := mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm tt bRes.tm
-          finish ⟨mkConst ``STy.bool, tm⟩
-        else
-          unifySTy b bRes.ty (mkConst ``STy.sbool)
-          let aRes ← elabSmoothTerm ctx a (some (mkConst ``STy.sbool))
-          finish ⟨mkConst ``STy.sbool, mkApp3 (mkConst ``Term.sOr) γ aRes.tm bRes.tm⟩
+      let res ← elabOverloadedLogic ctx ``Term.sOr ``Bool.true false a b expectedTy?
+      finish res
 
   | `(smooth_term| fun $bs:smooth_binder* => $body:smooth_term) =>
       let binders ← expandBinders bs
@@ -597,6 +536,38 @@ partial def elabSmoothTerm (ctx : List (Name × Expr)) (stx : TSyntax `smooth_te
       elabAppSpine ctx head args expectedTy?
 
   | _ => throwErrorAt stx "unsupported smooth term syntax"
+
+/-- Elaborate overloaded `&&` / `||` on `.bool` or `.sbool`. -/
+partial def elabOverloadedLogic (ctx : List (Name × Expr))
+    (sboolCtor shortCircuitBool : Name) (isAnd : Bool)
+    (a b : TSyntax `smooth_term) (expectedTy? : Option Expr) : TermElabM ElabRes := do
+  let γ := mkSTyList (ctx.map (·.2))
+  let mkBool (aRes bRes : ElabRes) : ElabRes :=
+    let sc := mkApp2 (mkConst ``Term.boolLit) γ (mkConst shortCircuitBool)
+    let (thenTm, elseTm) := if isAnd then (bRes.tm, sc) else (sc, bRes.tm)
+    ⟨mkConst ``STy.bool, mkApp5 (mkConst ``Term.ifBool) γ (mkConst ``STy.bool) aRes.tm thenTm elseTm⟩
+  let mkSBool (aRes bRes : ElabRes) : ElabRes :=
+    ⟨mkConst ``STy.sbool, mkApp3 (mkConst sboolCtor) γ aRes.tm bRes.tm⟩
+  if ← isKnownConst expectedTy? ``STy.bool then
+    return mkBool (← elabSmoothTerm ctx a (some (mkConst ``STy.bool)))
+                  (← elabSmoothTerm ctx b (some (mkConst ``STy.bool)))
+  else if ← isKnownConst expectedTy? ``STy.sbool then
+    return mkSBool (← elabSmoothTerm ctx a (some (mkConst ``STy.sbool)))
+                   (← elabSmoothTerm ctx b (some (mkConst ``STy.sbool)))
+  else if !isBareBoolLit a then
+    let aRes ← elabSmoothTerm ctx a none
+    if ← isKnownConst (some aRes.ty) ``STy.bool then
+      return mkBool aRes (← elabSmoothTerm ctx b (some (mkConst ``STy.bool)))
+    else
+      unifySTy a aRes.ty (mkConst ``STy.sbool)
+      return mkSBool aRes (← elabSmoothTerm ctx b (some (mkConst ``STy.sbool)))
+  else
+    let bRes ← elabSmoothTerm ctx b none
+    if ← isKnownConst (some bRes.ty) ``STy.bool then
+      return mkBool (← elabSmoothTerm ctx a (some (mkConst ``STy.bool))) bRes
+    else
+      unifySTy b bRes.ty (mkConst ``STy.sbool)
+      return mkSBool (← elabSmoothTerm ctx a (some (mkConst ``STy.sbool))) bRes
 
 /-- Elaborate overloaded `+`, `-`, `*` on `.int` or `.real`. -/
 partial def elabOverloadedArith (ctx : List (Name × Expr)) (stx : Syntax)

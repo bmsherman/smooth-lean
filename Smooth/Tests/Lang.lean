@@ -3,6 +3,7 @@ module
 public import Smooth.Lang.Eval
 public import Smooth.Lang.Typed
 public import Smooth.Probability.OpenSets
+meta import Smooth.Tactic.AxiomCheck
 
 @[expose] public section
 
@@ -309,23 +310,11 @@ end Smooth.Probability.OpenSets
 
 section AxiomCheck
 
-private meta def assertStandardAxioms (thmNames : List Lean.Name) :
-    Lean.Elab.Command.CommandElabM Unit := do
-  for nm in thmNames do
-    let axs ← Lean.Elab.Command.liftCoreM (Lean.collectAxioms nm)
-    for ax in axs do
-      if ax != ``propext && ax != ``Classical.choice && ax != ``Quot.sound then
-        throwError "theorem '{nm}' depends on non-standard axiom '{ax}'"
-
-local elab "#check_lang_test_axioms" : command =>
-  assertStandardAxioms [
-    ``Smooth.Lang.Typed.nestedExpProd_mem,
-    ``Smooth.Lang.termSecondDerivIntegralExpMul_mem_Icc,
-    ``Smooth.Probability.OpenSets.sin_event_enclosure,
-    ``Smooth.Probability.OpenSets.exp_event_enclosure,
-    ``Smooth.Probability.OpenSets.sq_law_event_enclosure
-  ]
-
-#check_lang_test_axioms
+#assert_standard_axioms
+  Smooth.Lang.Typed.nestedExpProd_mem
+  Smooth.Lang.termSecondDerivIntegralExpMul_mem_Icc
+  Smooth.Probability.OpenSets.sin_event_enclosure
+  Smooth.Probability.OpenSets.exp_event_enclosure
+  Smooth.Probability.OpenSets.sq_law_event_enclosure
 
 end AxiomCheck

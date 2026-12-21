@@ -1,22 +1,12 @@
 module
 
-public import Smooth.Lang.Eval
 public meta import Smooth.Lang.Eval
-public import Smooth.Lang.Elab
-public meta import Smooth.Lang.Elab
-public import Smooth.Cert.Basic
 public meta import Smooth.Cert.Basic
-public import Smooth.Cert.Generate
 public meta import Smooth.Cert.Generate
-public import Smooth.Tactic.Reify
 public meta import Smooth.Tactic.Reify
 public meta import Smooth.Tactic.Rat
-public import Smooth.Tactic.Reflect
 public meta import Smooth.Tactic.Reflect
-public import Smooth.Lang.Typed
-public meta import Smooth.Lang.Typed
 public meta import Lean
-public meta import Lean.Meta.Native
 public meta import Smooth.Tactic.SmoothDecide.TermNorm
 public meta import Smooth.Tactic.SmoothDecide.Regularity
 
@@ -183,7 +173,7 @@ private def trySolveDynamicMax01? (configs : List EvalConfig) (native : Bool)
       let certExpr := mkMax01CertExpr cert
       let chkExpr := mkAppN (mkConst ``checkMax01InIcc) #[certExpr, tf, qLoExpr, qHiExpr]
       if ← evalBoolExpr chkExpr then
-        let hreg ← proveTermRegular (mkEvalConfigExpr { prec := cert.p }) tf
+        let hreg ← proveTermRegular (mkEvalConfigExpr { prec := cert.p }) tf native
         let hchk ← mkBoolTrueProof native chkExpr
         return some (mkAppN (mkConst ``mem_Icc_of_checkMax01InIcc)
           #[certExpr, tf, qLoExpr, qHiExpr, hreg, hchk])
@@ -208,7 +198,7 @@ private def trySolveDynamicMin01? (configs : List EvalConfig) (native : Bool)
       let certExpr := mkMax01CertExpr cert
       let chkExpr := mkAppN (mkConst ``checkMax01InIcc) #[certExpr, negTf, nLoExpr, nHiExpr]
       if ← evalBoolExpr chkExpr then
-        let hreg ← proveTermRegular (mkEvalConfigExpr { prec := cert.p }) negTf
+        let hreg ← proveTermRegular (mkEvalConfigExpr { prec := cert.p }) negTf native
         let hchk ← mkBoolTrueProof native chkExpr
         return some (mkAppN (mkConst ``mem_Icc_of_checkMin01InIcc)
           #[certExpr, tf, qLoExpr, qHiExpr, hreg, hchk])
@@ -231,7 +221,7 @@ private def trySolveDynamicFirstRoot? (configs : List EvalConfig) (native : Bool
       let certExpr := mkRoot01CertExpr cert
       let chkExpr := mkAppN (mkConst ``checkFirstRootInIcc) #[certExpr, tf, qLoExpr, qHiExpr]
       if ← evalBoolExpr chkExpr then
-        let hreg ← proveTermRegular (mkEvalConfigExpr { prec := cert.p }) tf
+        let hreg ← proveTermRegular (mkEvalConfigExpr { prec := cert.p }) tf native
         let fDen := mkApp4 (mkConst ``Term.denote) mkNilSTy
           (mkApp2 (mkConst ``STy.fn) (mkConst ``STy.real) (mkConst ``STy.real)) tf mkDenoteEnvNil
         let contTy ← do
@@ -390,7 +380,7 @@ private def solveUniqueRoot (configs : List EvalConfig) (native : Bool)
   let fDen := mkApp4 (mkConst ``Term.denote) mkNilSTy fnTy tfWork mkDenoteEnvNil
   let finish (certPrec : Nat) (mkUnique : Expr → Expr → Expr → Expr → Expr) (chkExpr : Expr) :
       MetaM Expr := do
-    let hreg ← proveTermRegular (mkEvalConfigExpr { prec := certPrec }) tfWork
+    let hreg ← proveTermRegular (mkEvalConfigExpr { prec := certPrec }) tfWork native
     let iccTy ← mkAppM ``Set.Icc #[loCast, hiCast]
     let contTy ← mkAppM ``ContinuousOn #[fDen, iccTy]
     let contMVar ← mkFreshExprMVar contTy
@@ -456,41 +446,26 @@ private def tryMatchSingleSideLe? (P : Expr) : MetaM (Option (Expr × Expr)) := 
       if ← isDefEq α (mkConst ``Real) then return some (b, a) else return none
   | _ => return none
 
+private def solveIntervalMem (configs : List EvalConfig) (native : Bool)
+    (lemmaName : Name) (lo x hi : Expr) : MetaM (Option Expr) := do
+  let (tlo, hlo) ← reifyRealExpr [] mkDenoteEnvNil lo
+  let (tx, hx) ← reifyRealExpr [] mkDenoteEnvNil x
+  let (thi, hhi) ← reifyRealExpr [] mkDenoteEnvNil hi
+  let lt1 := mkApp3 (mkConst ``Term.ltReal) mkNilSTy tlo tx
+  let lt2 := mkApp3 (mkConst ``Term.ltReal) mkNilSTy tx thi
+  let term := mkApp3 (mkConst ``Term.sAnd) mkNilSTy lt1 lt2
+  let pf := mkAppN (mkConst lemmaName)
+    #[mkNilSTy, mkDenoteEnvNil, tlo, tx, thi, lo, x, hi, hlo, hx, hhi]
+  return some (← solveClosedSBoolPos configs native term pf)
+
 private def trySolveSpecialProp? (configs : List EvalConfig) (native : Bool) (P : Expr) :
     MetaM (Option Expr) := do
   match_expr P with
   | Membership.mem _ _ _ s x =>
       match_expr s with
-      | Set.Ioo _ _ lo hi =>
-          let (tlo, hlo) ← reifyRealExpr [] mkDenoteEnvNil lo
-          let (tx, hx) ← reifyRealExpr [] mkDenoteEnvNil x
-          let (thi, hhi) ← reifyRealExpr [] mkDenoteEnvNil hi
-          let lt1 := mkApp3 (mkConst ``Term.ltReal) mkNilSTy tlo tx
-          let lt2 := mkApp3 (mkConst ``Term.ltReal) mkNilSTy tx thi
-          let term := mkApp3 (mkConst ``Term.sAnd) mkNilSTy lt1 lt2
-          let pf := mkAppN (mkConst ``reify_mem_Ioo_of_pos)
-            #[mkNilSTy, mkDenoteEnvNil, tlo, tx, thi, lo, x, hi, hlo, hx, hhi]
-          return some (← solveClosedSBoolPos configs native term pf)
-      | Set.Ioc _ _ lo hi =>
-          let (tlo, hlo) ← reifyRealExpr [] mkDenoteEnvNil lo
-          let (tx, hx) ← reifyRealExpr [] mkDenoteEnvNil x
-          let (thi, hhi) ← reifyRealExpr [] mkDenoteEnvNil hi
-          let lt1 := mkApp3 (mkConst ``Term.ltReal) mkNilSTy tlo tx
-          let lt2 := mkApp3 (mkConst ``Term.ltReal) mkNilSTy tx thi
-          let term := mkApp3 (mkConst ``Term.sAnd) mkNilSTy lt1 lt2
-          let pf := mkAppN (mkConst ``reify_mem_Ioc_of_pos)
-            #[mkNilSTy, mkDenoteEnvNil, tlo, tx, thi, lo, x, hi, hlo, hx, hhi]
-          return some (← solveClosedSBoolPos configs native term pf)
-      | Set.Ico _ _ lo hi =>
-          let (tlo, hlo) ← reifyRealExpr [] mkDenoteEnvNil lo
-          let (tx, hx) ← reifyRealExpr [] mkDenoteEnvNil x
-          let (thi, hhi) ← reifyRealExpr [] mkDenoteEnvNil hi
-          let lt1 := mkApp3 (mkConst ``Term.ltReal) mkNilSTy tlo tx
-          let lt2 := mkApp3 (mkConst ``Term.ltReal) mkNilSTy tx thi
-          let term := mkApp3 (mkConst ``Term.sAnd) mkNilSTy lt1 lt2
-          let pf := mkAppN (mkConst ``reify_mem_Ico_of_pos)
-            #[mkNilSTy, mkDenoteEnvNil, tlo, tx, thi, lo, x, hi, hlo, hx, hhi]
-          return some (← solveClosedSBoolPos configs native term pf)
+      | Set.Ioo _ _ lo hi => solveIntervalMem configs native ``reify_mem_Ioo_of_pos lo x hi
+      | Set.Ioc _ _ lo hi => solveIntervalMem configs native ``reify_mem_Ioc_of_pos lo x hi
+      | Set.Ico _ _ lo hi => solveIntervalMem configs native ``reify_mem_Ico_of_pos lo x hi
       | _ => return none
   | Ne α a b =>
       if !(← isDefEq α (mkConst ``Real)) then return none

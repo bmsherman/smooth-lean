@@ -1,6 +1,7 @@
 module
 
 public import Smooth.Lang.Optimize
+meta import Smooth.Tactic.AxiomCheck
 
 @[expose] public section
 
@@ -114,9 +115,10 @@ theorem bernsteinRegression_best_passes :
 
 end Smooth.Lang.Opt
 
-#print axioms Smooth.Lang.Opt.majoritySensitivity_unoptimized_fails
-#print axioms Smooth.Lang.Opt.majoritySensitivity_optimized_passes
-#print axioms Smooth.Lang.Opt.majority9_peak_sensitivity
-#print axioms Smooth.Lang.Opt.majority9_sensitivity_le
-#print axioms Smooth.Lang.Opt.bernsteinRegression_optimized_fails
-#print axioms Smooth.Lang.Opt.bernsteinRegression_best_passes
+#assert_standard_axioms
+  Smooth.Lang.Opt.majoritySensitivity_unoptimized_fails
+  Smooth.Lang.Opt.majoritySensitivity_optimized_passes
+  Smooth.Lang.Opt.majority9_peak_sensitivity
+  Smooth.Lang.Opt.majority9_sensitivity_le
+  Smooth.Lang.Opt.bernsteinRegression_optimized_fails
+  Smooth.Lang.Opt.bernsteinRegression_best_passes

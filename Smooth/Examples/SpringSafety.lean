@@ -2,6 +2,7 @@ module
 
 public import Smooth.Tactic.Ode
 public meta import Smooth.Tactic.Ode
+meta import Smooth.Tactic.AxiomCheck
 
 @[expose] public section
 
@@ -29,6 +30,6 @@ theorem spring_safe : ∀ a b k : ℝ, 9 / 10 ≤ a → a ≤ 11 / 10 → -1 / 1
       (-1 / 2 ≤ y 2 0 ∧ y 2 0 ≤ 0) := by
   smooth_ode
 
-#print axioms spring_safe
+#assert_standard_axioms spring_safe
 
 end Smooth.Examples.SpringSafety

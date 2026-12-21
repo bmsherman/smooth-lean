@@ -7,6 +7,7 @@ public import Smooth.Cert.Generate
 public import Smooth.Lang.Typed
 public import Smooth.Lang.Optimize
 public import Smooth.Probability.OpenSets
+meta import Smooth.Tactic.AxiomCheck
 
 @[expose] public section
 
@@ -307,53 +308,41 @@ theorem raytrace_first_hit_tStar :
 
 section AxiomCheck
 
-private meta def assertStandardAxioms (thmNames : List Lean.Name) :
-    Lean.Elab.Command.CommandElabM Unit := do
-  for nm in thmNames do
-    let axs ← Lean.Elab.Command.liftCoreM (Lean.collectAxioms nm)
-    for ax in axs do
-      if ax != ``propext && ax != ``Classical.choice && ax != ``Quot.sound then
-        throwError "theorem '{nm}' depends on non-standard axiom '{ax}'"
-
-local elab "#check_showcase_axioms" : command =>
-  assertStandardAxioms [
-    ``Smooth.Examples.sqrt_two_bounds,
-    ``Smooth.Examples.exp_pi_gt_pi_exp,
-    ``Smooth.Examples.sin_exp_cos_log,
-    ``Smooth.Examples.cos_quad_pos_on_unit,
-    ``Smooth.Examples.cos_quad_dips_neg,
-    ``Smooth.Examples.unit_square_pos,
-    ``Smooth.Examples.deriv_sin_exp_at_one,
-    ``Smooth.Examples.third_deriv_sin_exp_zero,
-    ``Smooth.Examples.fifth_deriv_atan_exp_zero,
-    ``Smooth.Examples.gaussian_unit_integral,
-    ``Smooth.Examples.fresnel_sin_integral,
-    ``Smooth.Examples.second_deriv_parametric_integral,
-    ``Smooth.Examples.max_sin_sub_sq,
-    ``Smooth.Examples.dottie_number,
-    ``Smooth.Examples.first_root_cos5,
-    ``Smooth.Examples.lambert_ift_deriv,
-    ``Smooth.Examples.exp_add_surjective,
-    ``Smooth.Examples.lambert_concrete_ift_deriv,
-    ``Smooth.Examples.gaussian_fourth_moment,
-    ``Smooth.Examples.gaussian_cos_expectation,
-    ``Smooth.Examples.poisson_inv_expectation,
-    ``Smooth.Examples.hausdorff_unit_shifted_bounds,
-    ``Smooth.Examples.sin_exp_third_deriv_dsl,
-    ``Smooth.Examples.normal_mean_dsl,
-    ``Smooth.Examples.unit_circle_dist_dsl,
-    ``Smooth.Examples.raytrace_first_hit_bounds,
-    ``Smooth.Examples.raytrace_first_hit_tStar,
-    ``Smooth.Lang.Typed.eval_sound_typed,
-    ``Smooth.Lang.Typed.termRegular_of_checkReg,
-    ``Smooth.Lang.Opt.optimize_denote,
-    ``Smooth.Lang.Opt.mem_Icc_of_checkBestBound,
-    ``Smooth.Probability.OpenSets.Valuation.ofMeasure,
-    ``Smooth.Probability.OpenSets.event_lower,
-    ``Smooth.Probability.OpenSets.event_upper
-  ]
-
-#check_showcase_axioms
+#assert_standard_axioms
+  Smooth.Examples.sqrt_two_bounds
+  Smooth.Examples.exp_pi_gt_pi_exp
+  Smooth.Examples.sin_exp_cos_log
+  Smooth.Examples.cos_quad_pos_on_unit
+  Smooth.Examples.cos_quad_dips_neg
+  Smooth.Examples.unit_square_pos
+  Smooth.Examples.deriv_sin_exp_at_one
+  Smooth.Examples.third_deriv_sin_exp_zero
+  Smooth.Examples.fifth_deriv_atan_exp_zero
+  Smooth.Examples.gaussian_unit_integral
+  Smooth.Examples.fresnel_sin_integral
+  Smooth.Examples.second_deriv_parametric_integral
+  Smooth.Examples.max_sin_sub_sq
+  Smooth.Examples.dottie_number
+  Smooth.Examples.first_root_cos5
+  Smooth.Examples.lambert_ift_deriv
+  Smooth.Examples.exp_add_surjective
+  Smooth.Examples.lambert_concrete_ift_deriv
+  Smooth.Examples.gaussian_fourth_moment
+  Smooth.Examples.gaussian_cos_expectation
+  Smooth.Examples.poisson_inv_expectation
+  Smooth.Examples.hausdorff_unit_shifted_bounds
+  Smooth.Examples.sin_exp_third_deriv_dsl
+  Smooth.Examples.normal_mean_dsl
+  Smooth.Examples.unit_circle_dist_dsl
+  Smooth.Examples.raytrace_first_hit_bounds
+  Smooth.Examples.raytrace_first_hit_tStar
+  Smooth.Lang.Typed.eval_sound_typed
+  Smooth.Lang.Typed.termRegular_of_checkReg
+  Smooth.Lang.Opt.optimize_denote
+  Smooth.Lang.Opt.mem_Icc_of_checkBestBound
+  Smooth.Probability.OpenSets.Valuation.ofMeasure
+  Smooth.Probability.OpenSets.event_lower
+  Smooth.Probability.OpenSets.event_upper
 
 end AxiomCheck
 
